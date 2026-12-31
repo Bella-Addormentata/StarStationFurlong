@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import type { Held } from './arms';
 import { barHtml, noSeatWords, notDownWords, staysWords, wasWithThem, withThem, type BarState } from './armsBar';
 import type { NotDown, Stays } from './armsHere';
-import type { Cargo } from './cargo';
+import type { Cargo, SomeCargo } from './cargo';
 import { noOre, oreOf } from './ore';
 
 const words = (state: BarState): string => barHtml(state).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -25,7 +25,7 @@ it('says what is in the arms, and has it turned and set down', () => {
 });
 
 it('🛢️ says how much of what is in a gas can, and where that goes', () => {
-  const can = (inside: Partial<Cargo> = {}, more = {}): Held => jack({ kind: 'gas-can', crate: { label: { by: { key: 'k', name: 'Ann' }, at: 1, opens: [], ...more }, ore: { ...noOre(), ...inside } } });
+  const can = (inside: SomeCargo = {}, more = {}): Held => jack({ kind: 'gas-can', crate: { label: { by: { key: 'k', name: 'Ann' }, at: 1, opens: [], ...more }, ore: { ...noOre(), ...inside } } });
   const to = { station: 'moon', room: 'moon-dock', name: 'Moon base', at: 9 };
   expect([can(), can({ hydrogen: 1000 }), can({ carbondioxide: 7 }, { to })].map(withThem)).toEqual([
     '🛒 On your pallet jack: an empty gas can.', '🛒 On your pallet jack: a gas can with 1,000 hydrogen.', '🛒 On your pallet jack: a gas can with 7 CO₂ for Moon base.']);

@@ -1,8 +1,9 @@
 /**
  * 🧶 The KNITTING MACHINE, and the rug that a roll of fabric is once it is laid out.
  *
- * The machine is a long bed of needles on a stand. Its carriage goes across, a row at a time, four cones of yarn stand
- * over it in the colours that it is loaded with, and the fabric hangs down in front as far as it is (knitting.ts rowsDone).
+ * The machine is a long bed of needles on a stand. Its carriage goes across, a row at a time, and the fabric hangs down in
+ * front as far as it is (knitting.ts rowsDone). Over it is a shelf with four places for yarn, each with its number, and what
+ * players have put there: who is at the machine clicks one of them (knittingUI.ts).
  *
  * Local frame (rot 0): the player stands at −z, so their left is +x. (World shows every part of a piece anew in each
  * frame: what is not to be seen is as good as nothing in size.)
@@ -10,13 +11,16 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { buildCone, digit } from './coneBuild';
 import { boxOf, type Crate } from './crates';
 import type { PropAnimHandle } from './devices';
 import type { BuildCtx } from './furniture';
-import { KNIT_H, KNIT_W, dyeOf, type Yarns } from './knit';
+import { FABRIC_TAKES, KNIT_H, KNIT_W, countsOf, type YarnNo } from './knit';
 import { knitCloth, type KnitCloth } from './knitCloth';
 import { RUG_SIZE, rowsDone } from './knitting';
-import { knittingAt, yarnsOn } from './knittingDoc';
+import { knittingAt } from './knittingDoc';
+import { onMachine } from './knitterState';
+import { yarnInfo, type YarnKind } from './yarn';
 
 const NONE = 1e-4;
 type Box = readonly [w: number, h: number, d: number, x: number, y: number, z: number];
@@ -30,6 +34,19 @@ const OWN_LIGHT = 0.22;
 const WIDE = 1.28;
 const TALL = (WIDE * KNIT_H) / KNIT_W;
 const BED = { y: 1.08, z: -0.26 } as const;
+
+/** The places for yarn on a machine, for whoever is at it. */
+export interface KnitPlaces {
+  /** Which one a ray goes to, or null. */
+  pick(ray: THREE.Raycaster): YarnNo | null;
+  /** They point at this one, with that yarn in their paws. */
+  point(no: YarnNo | null, hand: YarnKind | null): void;
+}
+export function knitPlacesOf(item: THREE.Object3D | undefined): KnitPlaces | null {
+  let found: KnitPlaces | null = null;
+  item?.traverse((part) => { found ??= (part.userData.knitPlaces as KnitPlaces | undefined) ?? null; });
+  return found;
+}
 
 export function buildKnittingMachine({ itemId, m, flat, place, attach }: BuildCtx): void {
   const steel = (): THREE.MeshStandardMaterial => m(0x4a5568, 0.55, 0.5);
@@ -60,14 +77,30 @@ export function buildKnittingMachine({ itemId, m, flat, place, attach }: BuildCt
   place(boxes([
     ...[-0.6, 0.6].map((x): Box => [0.03, 0.62, 0.03, x, 1.36, 0.17]), [1.3, 0.025, 0.2, 0, 1.4, 0.17], [1.24, 0.016, 0.016, 0, 1.74, 0.02], ...[-0.6, 0.6].map((x): Box => [0.02, 0.02, 0.17, x, 1.67, 0.1]),
   ]), steel(), 0, 0, 0);
-  const at = [0.42, 0.14, -0.14, -0.42];
-  const yarn = at.map(() => m(0xf3ecdc, 0.95, 0));
-  at.forEach((x, i) => {
-    place(new THREE.CylinderGeometry(0.035, 0.085, 0.22, 16), yarn[i], x, 1.525, 0.17);
-    place(new THREE.CylinderGeometry(0.018, 0.022, 0.045, 8), dark(), x, 1.655, 0.17);
-    // (From the cone up to the arm.)
-    place(new THREE.CylinderGeometry(0.004, 0.004, 0.185, 5).rotateX(-1.08), yarn[i], x, 1.71, 0.1);
+  const at = [0.45, 0.15, -0.15, -0.45] as const;
+  const cones = at.map((x) => {
+    const cone = buildCone(m);
+    cone.group.position.set(x, 1.525, 0.17);
+    attach(cone.group);
+    return cone;
   });
+  // (The pin that it goes on, and the thread from there up to the arm.)
+  place(mergeGeometries(at.map((x) => new THREE.CylinderGeometry(0.008, 0.008, 0.2, 8).translate(x, 1.5, 0.17))), bright(), 0, 0, 0);
+  const lines = at.map((x) => place(new THREE.CylinderGeometry(0.004, 0.004, 0.185, 5).rotateX(-1.08), m(0xf3ecdc, 0.95, 0), x, 1.71, 0.1));
+  // Their numbers, on the edge of the shelf: brighter where somebody points.
+  place(boxes(at.map((x): Box => [0.13, 0.09, 0.012, x, 1.385, 0.062])), dark(), 0, 0, 0);
+  const numbers = at.map((x, no) => place(digit(no as YarnNo, 0.055), flat(0xffb84d), x, 1.385, 0.053));
+  // (Something to click on that is larger than a cone. It is not to be seen.)
+  const hits = at.map((x) => place(new THREE.BoxGeometry(0.28, 0.4, 0.2), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }), x, 1.52, 0.15));
+  let [pointed, held]: [YarnNo | null, YarnKind | null] = [null, null];
+  const places: KnitPlaces = {
+    pick(ray) {
+      const hit = ray.intersectObjects(hits, false)[0]?.object;
+      return hit ? (hits.indexOf(hit as THREE.Mesh) as YarnNo) : null;
+    },
+    point(no, hand) { [pointed, held] = [no, hand]; },
+  };
+  hits[0].userData.knitPlaces = places;
 
   // The carriage, with the thread that runs down to it.
   const carriage = new THREE.Group();
@@ -81,7 +114,7 @@ export function buildKnittingMachine({ itemId, m, flat, place, attach }: BuildCt
   on(boxes([[0.245, 0.012, 0.325, 0, -0.012, 0]]), m(0xd4a84b, 0.45, 0.45));
   on(boxes([[0.12, 0.03, 0.04, 0, 0.08, -0.1]]), cream());
   carriage.position.set(0, BED.y + 0.07, 0.0);
-  const thread = place(new THREE.CylinderGeometry(0.004, 0.004, 1, 5), yarn[0], 0, 0, 0);
+  const thread = place(new THREE.CylinderGeometry(0.004, 0.004, 1, 5), m(0xf3ecdc, 0.95, 0), 0, 0, 0);
 
   // The fabric, that hangs from the needles, the first row at the bottom, and a bar that pulls it down.
   const fabric = m(0xffffff, 0.95, 0);
@@ -90,17 +123,28 @@ export function buildKnittingMachine({ itemId, m, flat, place, attach }: BuildCt
   const sheet = place(new THREE.PlaneGeometry(WIDE, 1).rotateY(Math.PI).translate(0, -0.5, 0), fabric, 0, BED.y - 0.005, BED.z);
   const weight = place(boxes([[WIDE + 0.06, 0.03, 0.03, 0, 0, 0]]), steel(), 0, 0, BED.z);
 
-  let loaded: Yarns | null = null;
+  const colored = (part: THREE.Mesh, kind: YarnKind): void => { (part.material as THREE.MeshStandardMaterial).color.setHex(yarnInfo(kind).color); };
   const anim: PropAnimHandle = {
     update() {
       const one = knittingAt(itemId);
       const rows = one ? rowsDone(one, Date.now()) : 0;
       const works = one !== null && rows < KNIT_H;
       if (one) cloth.show(one.knit);
-      const yarns = one?.knit.yarns ?? yarnsOn(itemId);
-      if (yarns !== loaded) yarns.forEach((id, i) => yarn[i].color.setHex(dyeOf(id).color));
-      loaded = yarns;
       const part = rows / KNIT_H;
+      // What is on it, or, as it is at work, what that is made of and what is left of it.
+      const there = onMachine(itemId);
+      at.forEach((_, no) => {
+        const knits = one && countsOf(one.knit.stitches)[no] > 0 ? one.knit.yarns[no] : null;
+        const kind = knits ?? there.places[no];
+        // (Whoever points at a place with a spool sees it there already.)
+        const seen = !one && no === pointed && held ? held : kind;
+        cones[no].show(seen, knits ? 1 - 0.8 * part : seen === kind && kind ? Math.min(1, 0.4 + (0.6 * there.spools[kind]) / FABRIC_TAKES) : 1);
+        lines[no].scale.setScalar(kind ? 1 : NONE);
+        if (kind) colored(lines[no], kind);
+        (numbers[no].material as THREE.MeshBasicMaterial).color.setHex(no === pointed ? 0xfff3d0 : 0xffb84d);
+        numbers[no].scale.setScalar(no === pointed ? 1.35 : 1);
+      });
+      if (one) colored(thread, one.knit.yarns[0]);
       sheet.scale.set(part > 0 ? 1 : NONE, Math.max(NONE, part * TALL), part > 0 ? 1 : NONE);
       // (The rows that are done are at the bottom of the picture.)
       cloth.upTo(Math.max(NONE, part));

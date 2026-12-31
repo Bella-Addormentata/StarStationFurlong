@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import type { Cargo } from './cargo';
+import type { SomeCargo } from './cargo';
 import type { CrateLabel } from './crates';
 import { FURNITURE_DEFS, disposeItemGroup } from './furniture';
 import type { BuildCtx } from './furniture';
@@ -42,7 +42,7 @@ function build(itemId = 'can-a'): THREE.Group {
   group.updateMatrixWorld(true);
   return group;
 }
-const can = (inside: Partial<Cargo> = {}, more: Partial<CrateLabel> = {}): Parameters<typeof showCan>[1] =>
+const can = (inside: SomeCargo = {}, more: Partial<CrateLabel> = {}): Parameters<typeof showCan>[1] =>
   ({ label: { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [], ...more }, ore: { ...noOre(), ...inside } });
 type Part = THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
 const parts = (group: THREE.Group): Array<{ part: Part; box: THREE.Box3 }> => (group.children as Part[]).map((part) => ({ part, box: new THREE.Box3().setFromObject(part, true) }));

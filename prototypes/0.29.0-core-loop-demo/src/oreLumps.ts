@@ -1,5 +1,5 @@
 /**
- * ◆ The ore and ice in 🗄️ a drawer (drawerBuild.ts) or 🧰 a trunk (trunkBuild.ts): a lump for
+ * ◆ The ore, ice, balls of yarn and rolls of fabric in 🗄️ a drawer (drawerBuild.ts) or 🧰 a trunk (trunkBuild.ts): a lump for
  * each unit, in its colour, the first in the first spot.
  */
 
@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import type { Cargo } from './cargo';
 import type { BuildCtx } from './furniture';
 import { heap } from './minerGear';
-import { eachOre } from './ore';
+import { eachOre, madeIn } from './ore';
 
 export interface OreLumps {
   mesh: THREE.InstancedMesh;
@@ -29,7 +29,7 @@ export function oreLumps(m: BuildCtx['m'], size: number, spots: readonly THREE.M
   return {
     mesh,
     show(ore) {
-      const colors = heap(eachOre((kind) => ore[kind]), spots.length, spots.length);
+      const colors = heap(eachOre((kind) => ore[kind], madeIn(ore)), spots.length, spots.length);
       for (const [i, color] of colors.entries()) mesh.setColorAt(i, new THREE.Color(color));
       mesh.instanceColor!.needsUpdate = true;
       return (mesh.count = colors.length);

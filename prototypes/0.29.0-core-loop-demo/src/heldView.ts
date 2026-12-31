@@ -15,6 +15,10 @@ import { showCan } from './gasCanBuild';
 import { isAlong } from './jackFloor';
 import { mountedGroup } from './platedHull';
 import { PAW_REACH, SHOULDER } from './voxelCharacter';
+import { buildCone } from './coneBuild';
+import { ROLL, buildRolls } from './rollBuild';
+import type { RollKind } from './rollKinds';
+import type { YarnKind } from './yarn';
 
 /** How far the arms are lifted to hold something, radians, and where the paws are then, m
  *  over the floor. */
@@ -139,6 +143,41 @@ export function buildPiece({ kind, crate, turn = 0 }: Held): { piece: THREE.Grou
       disposeItemGroup(piece);
       for (const light of lights) light.dispose();
       piece.removeFromParent();
+    },
+  };
+}
+
+/** 🧵 A spool of yarn, between its paws. */
+export function buildSpool(kind: YarnKind): HeldView {
+  const cone = buildCone((color, roughness, metalness) => new THREE.MeshStandardMaterial({ color, roughness, metalness }));
+  cone.show(kind);
+  cone.group.scale.setScalar(1.5);
+  cone.group.position.set(0, PAWS_Y + 0.04, BELLY_Z + 0.16);
+  cone.group.traverse((part) => { if (part instanceof THREE.Mesh) part.raycast = () => {}; });
+  const inwards = Math.asin((SHOULDER.x - 0.2) / PAW_REACH);
+  return {
+    group: new THREE.Group().add(cone.group),
+    arms: [{ x: LIFTED, z: inwards }, { x: LIFTED, z: -inwards }],
+    dispose() {
+      disposeItemGroup(cone.group);
+      cone.group.parent?.removeFromParent();
+    },
+  };
+}
+
+/** 🧶 A roll of fabric, that lies across its arms. */
+export function buildRoll(kind: RollKind): HeldView {
+  const { mesh, show } = buildRolls((color, roughness, metalness) => new THREE.MeshStandardMaterial({ color, roughness, metalness }), 1);
+  show([kind]);
+  mesh.position.set(0, PAWS_Y + 0.05, BELLY_Z + ROLL.thick / 2 + 0.05);
+  mesh.raycast = () => {};
+  const group = new THREE.Group().add(mesh);
+  return {
+    group,
+    arms: [{ x: LIFTED, z: -0.06 }, { x: LIFTED, z: 0.06 }],
+    dispose() {
+      disposeItemGroup(mesh);
+      group.removeFromParent();
     },
   };
 }

@@ -46,7 +46,7 @@ export function cratesToFill(doc: Y.Doc): Crate[] {
   };
   return cratesIn(doc)
     .filter((crate) => crate.stands && isCrate(crate.id) && !goesTo(crate.label) && outOf(crate) !== null
-      && (owner === undefined ? crate.label.opens === 'all' : mayOpen(crate.label, owner)) && oreTotal(crate.ore) < CRATE_LIMIT && !boxOf(crate))
+      && (owner === undefined ? crate.label.opens === 'all' : mayOpen(crate.label, owner)) && oreTotal(crate.ore) < CRATE_LIMIT && !boxOf(crate) && !crate.label.pile)
     .sort((a, b) => Number(outOf(b)) - Number(outOf(a)) || oreTotal(b.ore) - oreTotal(a.ore) || (a.id < b.id ? -1 : 1));
 }
 

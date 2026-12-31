@@ -9,8 +9,8 @@
 import { ARM, DEEP, SIDE, armBow, bowed } from './foxTorso';
 import type { Cut } from './garment';
 import { ARM_AT, bodyCloth, collarCloth, join, sleeveCloth, type Cloth, type Edges } from './garmentShape';
-import { KNIT_H, KNIT_W, at, isPurl, unpackStitches, yarnOf, type Knit, type Seen } from './knit';
-import { colorsOf } from './knitPaint';
+import { KNIT_H, KNIT_W, at, isPurl, lookOf, unpackStitches, yarnNoOf, type Seen } from './knit';
+import { lookAt, looksOf } from './knitPaint';
 
 /** A net around the y axis, for what is round on a fox. */
 function round(rings: ReadonlyArray<readonly [r: number, y: number]>, place: (x: number, y: number, z: number) => [number, number, number], n = 24): Cloth {
@@ -62,7 +62,7 @@ export function paintGarment(size: { w: number; h: number }, { cut, knit, edges 
   const out = new Uint8ClampedArray(w * h * 4);
   const near = new Float32Array(w * h).fill(-Infinity);
   const stitches = unpackStitches(knit.stitches);
-  const colors = colorsOf(knit.yarns);
+  const looks = looksOf(knit);
   const [mid, half] = close ? CLOSE : [MID_Y, HALF_H];
   const m = h / 2 / half;
   const draw = ({ at: points, on, faces }: Cloth, color: number | null): void => {
@@ -92,8 +92,9 @@ export function paintGarment(size: { w: number; h: number }, { cut, knit, edges 
           if (color === null && stitches) {
             const u = p * on[i * 2] + q * on[j * 2] + r * on[k * 2];
             const v = 1 - (p * on[i * 2 + 1] + q * on[j * 2 + 1] + r * on[k * 2 + 1]);
-            const stitch = stitches[at(Math.min(KNIT_W - 1, Math.max(0, Math.floor(u * KNIT_W))), Math.min(KNIT_H - 1, Math.max(0, Math.floor(v * KNIT_H))))];
-            rgb = colors[yarnOf(stitch)];
+            const [col, row] = [Math.min(KNIT_W - 1, Math.max(0, Math.floor(u * KNIT_W))), Math.min(KNIT_H - 1, Math.max(0, Math.floor(v * KNIT_H)))];
+            const stitch = stitches[at(col, row)];
+            rgb = lookAt(looks[yarnNoOf(stitch)], col, row).color;
             if (isPurl(stitch)) shade *= 0.86;
           }
           out[n * 4] = ((rgb >> 16) & 0xff) * shade;
@@ -106,9 +107,9 @@ export function paintGarment(size: { w: number; h: number }, { cut, knit, edges 
   };
   draw(theFox(), fur);
   if (!back) for (const eye of EYES) draw(eye, 0x2a2622);
-  draw(bodyCloth(cut, edges), null);
+  draw(bodyCloth(cut, { knit, edges }), null);
   if (cut.shape.collar > 0) draw(collarCloth(cut), null);
-  if (cut.shape.sleeve > 0) for (const side of [-1, 1] as const) draw(hung(sleeveCloth(cut, side, edges), side), null);
+  if (cut.shape.sleeve > 0) for (const side of [-1, 1] as const) draw(hung(sleeveCloth(cut, side, { knit, edges }), side), null);
   return out;
 }
 
@@ -118,8 +119,8 @@ const MOST_PICTURES = 60;
 const SIZE = { w: 84, h: 110 };
 
 /** A small picture of a fox in a garment, as the address of an image; '' where none can be drawn. */
-export function garmentPicture({ cut, knit, edges }: { cut: Pick<Cut, 'shape' | 'lay'>; knit: Pick<Knit, 'yarns' | 'stitches'>; edges?: Edges }, back = false): string {
-  const key = JSON.stringify([cut.shape, cut.lay, knit.yarns, knit.stitches, edges, back]);
+export function garmentPicture({ cut, knit, edges }: { cut: Pick<Cut, 'shape' | 'lay'>; knit: Seen; edges?: Edges }, back = false): string {
+  const key = JSON.stringify([cut.shape, cut.lay, lookOf(knit), edges, back]);
   const had = pictures.get(key);
   if (had !== undefined) return had;
   if (pictures.size >= MOST_PICTURES) pictures.clear();

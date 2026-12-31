@@ -3,14 +3,16 @@
  * layout. It is written once, as somebody begins, and is gone as the box is put down or it is called off: how far it is
  * follows from when it was begun, the same in every game.
  *
- * Beside that, under `yarns:` and its name, are the yarns that somebody has loaded it with, for whoever comes next, too.
+ * Beside that, under `yarns:` and its name, is which yarn is on each of its four places. (How much of it there is goes by what
+ * was put on it: loadsDoc.ts.)
  *
  * Rebinds per join from main.ts.
  */
 
 import * as Y from 'yjs';
-import { YARNS_AT_FIRST, asYarns, type Yarns } from './knit';
+import { NO_YARNS, YARNS, type Loaded } from './knit';
 import { asKnitting, type Knitting } from './knitting';
+import { isYarn } from './yarn';
 
 let boundDoc: Y.Doc | null = null;
 let all: ReadonlyMap<string, Knitting> | null = null;
@@ -39,10 +41,13 @@ export function noteKnitting(machine: string, one: Knitting | null): void {
 }
 
 const yarnsKey = (machine: string): string => `yarns:${machine}`;
-/** What colours the yarns on a machine are. The same object for as long as nobody loads it with others. */
-export const yarnsOn = (machine: string): Yarns => (docAlive() ? asYarns(boundDoc!.getMap('knitting').get(yarnsKey(machine))) : null) ?? YARNS_AT_FIRST;
-export function loadYarns(machine: string, yarns: Yarns): void {
-  if (docAlive()) boundDoc!.getMap('knitting').set(yarnsKey(machine), [...yarns]);
+/** Which yarn was put on each of its places last. */
+export function placesOn(machine: string): Loaded {
+  const four = docAlive() ? boundDoc!.getMap('knitting').get(yarnsKey(machine)) : null;
+  return Array.isArray(four) && four.length === YARNS ? four.map((one) => (isYarn(one) ? one : null)) as unknown as Loaded : NO_YARNS;
+}
+export function notePlaces(machine: string, places: Loaded): void {
+  if (docAlive()) boundDoc!.getMap('knitting').set(yarnsKey(machine), [...places]);
 }
 
 /** The boxes that are in a machine still: they are nobody's to put out. */

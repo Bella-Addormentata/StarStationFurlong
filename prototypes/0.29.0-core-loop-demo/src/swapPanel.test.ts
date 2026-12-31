@@ -1,9 +1,11 @@
 // swapPanel.ts tests: what the panel at a mat says to either of two players, with no more buttons
 // than there is something for, and what they hear of.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { KNITS } from './knitTestKit';
 import type { OreCount } from './ore';
 import { noOre, oreAndMore, oreOf } from './ore';
+import { rollOf } from './rolls';
 import { betweenTwo, okTo, swapLines, swapPanelHtml, swapWords } from './swapPanel';
 import type { SwapState } from './swapPanel';
 import type { Swap } from './swapsHere';
@@ -30,6 +32,16 @@ describe('the panel at a mat', () => {
     // What is on whose side is the same to both of them.
     expect(words({ lie, side: 'b' })).toMatch(/YOU GIVE 2 ice\..* GIVES 4 iron ore\./);
     expect(buttons()).toEqual([]);
+  });
+
+  it('has a picture of what is on each roll of fabric, on either side', () => {
+    vi.stubGlobal('document', { createElement: () => ({ getContext: () => null, toDataURL: () => 'data:image/png;base64,x' }) });
+    const [plain, , isle] = KNITS.map(rollOf);
+    const html = swapPanelHtml(state({ lie: { a: oreOf({ [isle]: 1 }), b: oreOf({ [plain]: 2, iron: 1 }) } }));
+    const [mine, theirs] = html.split('GIVES<');
+    expect([mine, theirs].map((side) => side.match(/<img /g)?.length)).toEqual([1, 1]);
+    expect(swapPanelHtml(state({ lie }))).not.toContain('<img');
+    vi.unstubAllGlobals();
   });
 
   it('has a button for each kind that can go there, or come back, with as much as goes at a press', () => {

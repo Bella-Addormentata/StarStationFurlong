@@ -21,7 +21,7 @@ import { armsWords } from './arms';
 import { crateToFill, endMake, callOffMake, materialsAt, mayCallOff, ownMake, pieceOf, putTogether, repairBox, startMaking, takeApartBox, takeToolOut, tendMakes, tendSkills, toRepair, unpack, whyShut, workOn } from './benchHere';
 import { workingAt } from './benchUI';
 import { benchSteps, recipeFor } from './benchRecipes';
-import { NO_GADGETS, asCargo, partsIn, type Cargo } from './cargo';
+import { NO_GADGETS, asCargo, partsIn, type SomeCargo } from './cargo';
 import { boxOf, type Named } from './crates';
 import { bindCratesDoc, crateOf, crates, noteCrateCount, writeCrate } from './cratesDoc';
 import { atHand, letOpen, mayPutOut, movable, moveCargo, newCrate, putOutAgain, settleCrates, type FindSpot } from './cratesHere';
@@ -49,7 +49,7 @@ const mats = (more: Partial<Materials>): Materials => ({ ...noMaterials(), ...mo
 const NEEDS = recipeFor('workbench')!.needs;
 
 /** This player's browser. Ann may edit the room. */
-function play(who: Named, ore?: Partial<Cargo>): void {
+function play(who: Named, ore?: SomeCargo): void {
   player.me = who;
   if (!stores.has(who.key)) stores.set(who.key, new Map());
   if (ore) stores.get(who.key)!.set('ssf-ore-pack', JSON.stringify({ ...JSON.parse(stores.get(who.key)!.get('ssf-ore-pack') ?? '{}'), ...oreOf(ore), id: who.name }));
@@ -838,7 +838,7 @@ describe('🔌 motors and control boards', () => {
   const lots = 20 * 60_000;
   beforeEach(() => { writeFurnitureItem({ id: 'fine', kind: 'electronics-bench', pos: { x: 12, z: 0 }, rot: 0, movable: true }); });
   /** What is in this crate, with nothing left out. */
-  const all = (id: string): Partial<Cargo> => Object.fromEntries(Object.entries(crateOf(id)!.ore).filter(([, n]) => n > 0));
+  const all = (id: string): SomeCargo => Object.fromEntries(Object.entries(crateOf(id)!.ore).filter(([, n]) => n > 0));
 
   it('are in a crate as they are done, two at a time, instead of what they were made of, and stay in crates', async () => {
     addMaterials(plenty);

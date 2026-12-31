@@ -129,6 +129,8 @@ import { isDeviceFocusActive } from './deviceFocus';
 import { writeFurnitureItem, deleteFurnitureItem, readAllFurniture } from './furnitureDoc';
 import { RUG } from './knit';
 import { knittingAt } from './knittingDoc';
+import { spinAt } from './spinningDoc';
+import { isLoaded } from './loadsHere';
 import { cuttingAt, sewingAt } from './sewingDoc';
 import { boardKindOf, forgetBoard } from './boardDoc';
 import { forgetChalkboard, isChalkboardKind } from './chalkDoc';
@@ -2856,8 +2858,13 @@ class RoomEditController {
       return;
     }
     // 🛠️ Nor a bench that something is being made at.
-    if (makeBuilds(itemId).length > 0 || knittingAt(itemId) || sewingAt(itemId) || cuttingAt(itemId)) {
+    if (makeBuilds(itemId).length > 0 || spinAt(itemId) || knittingAt(itemId) || sewingAt(itemId) || cuttingAt(itemId)) {
       showHint("CAN'T REMOVE — something is being made here. Have it finished, or called off, first.", 3200);
+      return;
+    }
+    // 🧵 …or that yarn is on, or in.
+    if (isLoaded(itemId)) {
+      showHint("CAN'T REMOVE — there is something in this machine. Take that out first.", 3200);
       return;
     }
     // 🚏 Nor what the ship's route needs aboard, or flies on.

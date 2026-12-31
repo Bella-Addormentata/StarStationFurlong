@@ -4,13 +4,13 @@
 import { expect, it } from 'vitest';
 import { asCrateLabel, boxOf, madeOf } from './crates';
 import { FABRIC, asPattern, dyed } from './knit';
-import { KNITS } from './knitTestKit';
-import { KNIT_MS, PATTERNS, ROW_MS, asKnitting, canKnit, goodsOf, isKnitted, isPattern, rowsDone } from './knitting';
+import { COLOURS, KNITS } from './knitTestKit';
+import { KNIT_MS, PATTERNS, ROW_MS, asKnitting, canKnit, goodsOf, isKnitted, isPattern, knitOf, rowsDone } from './knitting';
 import { noMaterials } from './moduleBuild';
 import { noOre } from './ore';
 
 const ANN = { key: 'ann-key', name: 'Ann' };
-const [PLAIN, STRIPES, ISLE] = KNITS;
+const [PLAIN, , ISLE] = KNITS;
 
 it('comes with patterns that make sense, for whoever has drawn none', () => {
   for (const pattern of PATTERNS) expect(asPattern(pattern), pattern.name).toEqual(pattern);
@@ -18,16 +18,22 @@ it('comes with patterns that make sense, for whoever has drawn none', () => {
   expect(isPattern({ by: ANN })).toBe(false);
 });
 
-it('takes cotton for any piece, and each of its colours once', () => {
-  expect(goodsOf(PLAIN)).toEqual({ ...noOre(), cotton: 4 });
-  expect(goodsOf(ISLE)).toEqual({ ...noOre(), cotton: 4, iron: 1, copper: 1 });
-  const pack = { ...noOre(), cotton: 4, iron: 1, copper: 1 };
-  // (Black is out of the tanks.)
-  expect([canKnit(ISLE, pack, 1), canKnit(ISLE, pack, 0), canKnit(PLAIN, pack, 0)]).toEqual([true, false, true]);
-  expect([canKnit(STRIPES, { ...pack, iron: 0 }, 9), canKnit(PLAIN, { ...pack, cotton: 3 }, 9)]).toEqual([false, false]);
-  // The same pattern takes something else of other yarns, and only cotton where all of them are white.
-  expect(goodsOf(dyed(STRIPES, ['gold', 'violet', 'gold', 'white']))).toEqual({ ...noOre(), cotton: 4, gold: 1, cobalt: 1 });
-  expect(goodsOf(dyed(STRIPES, ['white', 'white', 'white', 'white']))).toEqual({ ...noOre(), cotton: 4 });
+it('takes four spools for any piece, of the yarns that are in it', () => {
+  const [white, rust, blue, black] = COLOURS;
+  expect(goodsOf(PLAIN)).toEqual({ ...noOre(), [white]: 4 });
+  expect(goodsOf(ISLE)).toEqual({ ...noOre(), [white]: 1, [rust]: 1, [blue]: 1, [black]: 1 });
+  // Of the same yarn on two places it takes as much as of both.
+  expect(goodsOf(dyed(PATTERNS[2], [white, white, rust, rust]))).toEqual({ ...noOre(), [white]: 2, [rust]: 2 });
+});
+
+it('is made of the yarns that are on the machine, and of nothing where one that is in it is missing', () => {
+  const [white, rust, blue, black] = COLOURS;
+  const on = { ...noOre(), [white]: 1, [rust]: 1, [blue]: 1, [black]: 1 };
+  expect(knitOf(PATTERNS[2], COLOURS)).toEqual(ISLE);
+  expect([knitOf(PATTERNS[2], [white, rust, blue, null]), knitOf(PATTERNS[0], [null, rust, null, null])]).toEqual([null, null]);
+  // (One that isn't in it is nobody's business.)
+  expect(knitOf(PATTERNS[0], [rust, null, null, null])).toEqual(dyed(PATTERNS[0], [rust, white, white, white]));
+  expect([canKnit(ISLE, on), canKnit(ISLE, { ...on, [blue]: 0 }), canKnit(PLAIN, on), canKnit(PLAIN, { ...on, [white]: 4 }), canKnit(null, on)]).toEqual([true, false, false, true, false]);
 });
 
 it('goes on by itself, a row at a time, whoever looks', () => {
@@ -50,9 +56,9 @@ it('a roll of fabric is a box with its knit on it, for as long as what it is mad
   expect(label.holds).toEqual(holds);
   expect(madeOf(label.holds!)).toMatchObject(goodsOf(ISLE));
   expect(boxOf({ label, ore: goodsOf(ISLE) })).toBe(label.holds);
-  expect(boxOf({ label, ore: { ...goodsOf(ISLE), cotton: 3 } })).toBeNull();
+  expect(boxOf({ label, ore: { ...goodsOf(ISLE), [COLOURS[0]]: 0 } })).toBeNull();
   // Without anything in it there is no box, and a knit that makes no sense is none.
   expect(asCrateLabel({ by: ANN, at: 5, opens: [], holds: { ...holds, goods: noOre() } })!.holds).toBeUndefined();
   expect(asCrateLabel({ by: ANN, at: 5, opens: [], holds: { ...holds, goods: { ...noOre(), cotton: 51 } } })!.holds).toBeUndefined();
-  expect(asCrateLabel({ by: ANN, at: 5, opens: [], holds: { ...holds, knit: { ...ISLE, yarns: ['white'] } } })!.holds).toEqual({ kind: FABRIC, parts: noMaterials(), goods: goodsOf(ISLE) });
+  expect(asCrateLabel({ by: ANN, at: 5, opens: [], holds: { ...holds, knit: { ...ISLE, yarns: [COLOURS[0]] } } })!.holds).toEqual({ kind: FABRIC, parts: noMaterials(), goods: goodsOf(ISLE) });
 });

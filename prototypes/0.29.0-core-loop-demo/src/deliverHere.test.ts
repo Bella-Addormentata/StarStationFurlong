@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Trader, some } from './dealTestKit';
 import { allHear, beginGames, endGames, pass } from './marketTestKit';
 import type { Listing } from './market';
+import type { SomeOre } from './ore';
 
 let ann: Trader;
 let ben: Trader;
@@ -345,12 +346,12 @@ describe('🛢️ a gas can', () => {
   it('gives its owner back what goes along with it, once nobody is to bring it any more', async () => {
     const can = ann.can({ oxygen: 600 });
     ann.carry({ iron: 30, ice: 20 });
-    const pay = (what: object, left = Infinity) => ann.as(({ gasCanHere, ore }) => gasCanHere.payWithCan(can, ore.oreOf(what), () => left));
+    const pay = (what: SomeOre, left = Infinity) => ann.as(({ gasCanHere, ore }) => gasCanHere.payWithCan(can, ore.oreOf(what), () => left));
     const has = () => [ann.inCrate(can), ann.pack(), ann.as(({ cratesDoc }) => cratesDoc.crateOf(can)!.label.pays)];
     // (It goes nowhere yet.)
     expect([await pay({ iron: 5 }), ...has()]).toEqual([null, { oxygen: 600 }, { iron: 30, ice: 20 }, undefined]);
     send(can, 'haven');
-    expect([await pay({ iron: 10 }, 9), await pay({ iron: 10 }, 10), some(has()[2] as object)]).toEqual(['load', null, { iron: 10 }]);
+    expect([await pay({ iron: 10 }, 9), await pay({ iron: 10 }, 10), some(has()[2] as SomeOre)]).toEqual(['load', null, { iron: 10 }]);
     expect([await pay({ ice: 5 }, 0), ...has().slice(0, 2)]).toEqual([null, { ice: 5, oxygen: 600 }, { iron: 30, ice: 15 }]);
     expect([await pay({}), ...has()]).toEqual([null, { oxygen: 600 }, { iron: 30, ice: 20 }, undefined]);
     // Their pack is full by then.

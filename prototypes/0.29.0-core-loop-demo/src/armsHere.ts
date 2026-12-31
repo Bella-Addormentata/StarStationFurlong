@@ -29,7 +29,9 @@ import type { FurnitureRecord } from './furnitureDoc';
 import { loadWithFare } from './gasCan';
 import { getIdentityPub } from './keypair';
 import { RUG } from './knit';
+import { isLoaded } from './loadsHere';
 import { knittingAt } from './knittingDoc';
+import { spinAt } from './spinningDoc';
 import { cuttingAt, sewingAt } from './sewingDoc';
 import { buildRoomId, makeBuilds } from './moduleBuildDoc';
 import { doMoves, isDone, lastMove, moveOfOthers, writersOf } from './movesDoc';
@@ -69,9 +71,9 @@ type Lifting = Omit<Around, 'left' | 'isAt'>;
  *  second one, somebody else has it by now, it is nothing that anybody moves, or too big for
  *  one's arms, or a crate that is too heavy for those, or not theirs to open, the room is not
  *  theirs to change, there is something in a drawer under it, or in the rack that it is, 🛠️ or
- *  something is being made at it (benchHere.ts), something has to stay in the room, somebody sits on it, the ship's route needs it, or the
+ *  something is being made at it (benchHere.ts), 🧵 or is in it (loadsHere.ts), something has to stay in the room, somebody sits on it, the ship's route needs it, or the
  *  pack can't be kept. */
-export type Stays = 'coming' | 'bare' | 'elsewhere' | 'full' | 'loaded' | 'second' | 'gone' | 'fixed' | 'big' | 'heavy' | 'shut' | 'not yours' | 'drawers' | 'crates' | 'making' | 'last' | 'in use' | 'route' | 'unsaved';
+export type Stays = 'coming' | 'bare' | 'elsewhere' | 'full' | 'loaded' | 'second' | 'gone' | 'fixed' | 'big' | 'heavy' | 'shut' | 'not yours' | 'drawers' | 'crates' | 'making' | 'filled' | 'last' | 'in use' | 'route' | 'unsaved';
 
 /** 🛒 The pallet jack that the player has by the handle, or null. */
 export function jackInHand(held = inArms()): Carried | null {
@@ -115,7 +117,8 @@ function whyThisStays(id: string, all: ReadonlyMap<string, FurnitureRecord>, { e
   } else if (!editsRoom()) return 'not yours';
   else if (piece.kind === 'bunk-bed' && fullDrawersOf(id).length > 0) return 'drawers';
   else if (inRack(id).size > 0) return 'crates';
-  else if ((isBench(piece.kind) && makeBuilds(id).length > 0) || knittingAt(id) || sewingAt(id) || cuttingAt(id)) return 'making';
+  else if ((isBench(piece.kind) && makeBuilds(id).length > 0) || spinAt(id) || knittingAt(id) || sewingAt(id) || cuttingAt(id)) return 'making';
+  else if (isLoaded(id)) return 'filled';
   if (hasToStay(id, all)) return 'last';
   return inUse(id) ? 'in use' : kept(id);
 }

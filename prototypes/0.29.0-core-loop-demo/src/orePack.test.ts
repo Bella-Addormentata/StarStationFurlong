@@ -2,7 +2,7 @@
 // and what storage may hold.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Cargo } from './cargo';
+import type { Cargo, SomeCargo } from './cargo';
 import { noCount, type CrateCount, type CrateLabel } from './crates';
 import { noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
@@ -121,7 +121,7 @@ describe('the ore pack', () => {
   it('🏷️ exchanges what is in several crates at once: all of it, or nothing', () => {
     const start = JSON.stringify({ iron: 0, copper: 6, ice: 40, id: 'a1' });
     store.set(KEY, start);
-    const leg = (id: string, way: 'in' | 'out', what: Partial<Cargo>): Leg => ({ id, label: { by: { key: 'bo', name: 'Bo' }, at: 1, opens: [] }, way, what: { ...noOre(), ...what }, known: () => noCount() });
+    const leg = (id: string, way: 'in' | 'out', what: SomeCargo): Leg => ({ id, label: { by: { key: 'bo', name: 'Bo' }, at: 1, opens: [] }, way, what: { ...noOre(), ...what }, known: () => noCount() });
     const goods = [leg('crate-1', 'out', { iron: 5 }), leg('crate-2', 'out', { iron: 1 })];
     expect(exchange([...goods, leg('sale-1', 'in', { copper: 7 })], 'home')).toBeNull();
     expect(exchange([leg('crate-1', 'out', { iron: 11 }), leg('sale-1', 'in', { copper: 6 })], 'home')).toBeNull();
@@ -362,10 +362,10 @@ describe('the ore pack', () => {
 
   it('counts building materials that go between a room and a crate with that crate, and by room, and never has any', () => {
     store.set(KEY, JSON.stringify({ iron: 50, id: 'p' }));
-    const cargo = (more: Partial<Cargo>): Cargo => ({ ...noOre(), ...more });
+    const cargo = (more: SomeCargo): Cargo => ({ ...noOre(), ...more });
     const none = (): CrateCount => ({ in: noOre(), out: noOre() });
     const label = { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [] };
-    const move = (id: string, room: string, way: 'in' | 'out', more: Partial<Cargo>, parts = none) => moveCrated({ id, label }, room, way, cargo(more), none, parts);
+    const move = (id: string, room: string, way: 'in' | 'out', more: SomeCargo, parts = none) => moveCrated({ id, label }, room, way, cargo(more), none, parts);
     expect(move('crate-a', 'home', 'in', { beam: 60 })).toEqual({ pack: 'p', all: { in: cargo({ beam: 60 }), out: noOre() }, gave: [], parts: { in: cargo({ beam: 60 }), out: noOre() } });
     // (The pack is full, and that is all the same to them.)
     expect(move('crate-b', 'home', 'out', { pipe: 9 })?.parts).toEqual({ in: cargo({ beam: 60 }), out: cargo({ pipe: 9 }) });
