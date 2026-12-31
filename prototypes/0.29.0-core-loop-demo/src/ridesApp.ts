@@ -18,7 +18,7 @@ import { pressOnce } from './phoneKeys';
 import {
   askForRide, comingFor, endTogether, myOffers, myRide, offerLift, offersHere, pickLift, pickedOffer, requestsHere, takeBackLift, takeBackRide, tendRides,
 } from './ridesHere';
-import { OFF_LIFT, OFF_RIDE, askedWords, firstOf, liftKey, nextFare, rideKey, rideWords, ridesPageHtml, type Asked, type RidesPage } from './ridesPage';
+import { OFF_LIFT, OFF_RIDE, askedWords, liftKey, nextFare, requestsShown, rideKey, rideWords, ridesPageHtml, type Asked, type RidesPage } from './ridesPage';
 import { hasGate, minsThere, stopOf, stopsFrom, wayFor } from './rideWays';
 import type { StationRecord } from './stations';
 import { dutyAround, fareNow, goOffDuty, goOnDuty, setFare, tendDuty } from './taxiDuty';
@@ -36,12 +36,13 @@ export interface RidesHere {
 let here: () => RidesHere = () => ({ station: null, region: '', ship: null });
 export const initRides = (reads: () => RidesHere): void => { here = reads; };
 
-/** Where they want to go, whether only friends are to come, why nothing came of the last button, and what they have to
- *  say yes to (ridesPage.ts RidesPage). */
+/** Where they want to go, whether only friends are to come, why nothing came of the last button, what they have to say
+ *  yes to, and are they about to change what they ask for (ridesPage.ts RidesPage)? */
 let to = '';
 let friends = false;
 let refused = '';
 let sure = '';
+let setsFare = false;
 
 const isFriend = (key: string): boolean => getContact(key)?.friend === true;
 
@@ -63,8 +64,9 @@ function pageNow(now: number): RidesPage {
   const from = station && stopOf(station, now);
   const stops = station && from ? stopsFrom(station, now) : [];
   const duty = dutyAround();
-  const { shown, more } = firstOf(duty ? requestsHere(duty, now) : []);
   const [offers, at] = [myOffers(now), ship && from];
+  const mine = ship && { name: ship.name, tank: ship.tank, at };
+  const asked = duty ? requestsHere(duty, now).map((ride) => askedOf(ride, offers, at, now)) : [];
   return {
     now, region, board: whatBoard(), refused, sure, isFriend,
     wants: {
@@ -72,8 +74,7 @@ function pageNow(now: number): RidesPage {
       ride: myRide(now), picked: pickedOffer(now), offers: offersHere(now),
     },
     drives: {
-      ship: ship && { name: ship.name, tank: ship.tank, at }, duty, fare: fareNow(),
-      requests: shown.map((ride) => askedOf(ride, offers, at, now)), more, coming: comingFor(now),
+      ship: mine, duty, fare: fareNow(), setsFare, ...requestsShown(asked, mine, now), coming: comingFor(now),
     },
   };
 }
@@ -102,8 +103,8 @@ function offer(key: string, now: number): string | null {
   const [ride, at] = [requestsHere(dutyAround(), now).find((one) => rideKey(one) === key), station && stopOf(station, now)];
   if (!ride) return 'THAT REQUEST IS OVER.';
   const way = ship && at && wayFor(at, ride, now);
-  const mins = way && minsThere(way, now);
-  return ship && mins !== null ? offerLift(ride, { fare: fareNow(), ship: { room: ship.room, name: ship.name }, mins }) : 'YOUR SHIP CAN’T GET THERE FROM HERE NOW.';
+  const mins = way && minsThere(way, ship.tank, now);
+  return ship && typeof mins === 'number' ? offerLift(ride, { fare: fareNow(), ship: { room: ship.room, name: ship.name }, mins }) : 'YOUR SHIP CAN’T GET THERE FROM HERE NOW.';
 }
 
 /** What a button does. Why that can't be, or null. */
@@ -125,6 +126,7 @@ function does(what: string, about: string, now: number): string | null | void {
       return;
     case 'there': return endTogether(about === 'lift' ? 'driver' : 'rider');
     case 'duty': return dutyAround() ? goOffDuty() : goOnDuty(here().region);
+    case 'fares': setsFare = !setsFare; return;
     case 'fare': return setFare(nextFare(fareNow(), about));
     case 'offer': return offer(about, now);
     case 'unoffer': return myOffers(now).filter((lift) => liftKey(lift) === about).forEach(takeBackLift);
@@ -162,7 +164,7 @@ let show: () => void = () => {};
 
 /** The part of the page that has it. `whereTo`: they have a station in mind already, by its welcome room. */
 export function ridesPart(whereTo?: string): HTMLElement {
-  [refused, sure] = ['', ''];
+  [refused, sure, setsFare] = ['', '', false];
   if (whereTo) to = whereTo;
   wantBoard();
   if (host) {
@@ -191,7 +193,7 @@ export function ridesNews(now = Date.now()): string[] {
 }
 
 export function forgetRidesPageForTest(): void {
-  [to, friends, refused, sure, host] = ['', false, '', '', null];
+  [to, friends, refused, sure, setsFare, host] = ['', false, '', '', false, null];
   buttons = { all: '', since: -Infinity };
   isRead = false;
   show = () => {};

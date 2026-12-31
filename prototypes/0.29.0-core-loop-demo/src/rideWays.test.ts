@@ -82,18 +82,23 @@ describe('what it takes a driver', () => {
     const way = wayFor(docks, trip, NOW)!;
     expect(way.there!.departAt).toBeGreaterThanOrEqual(NOW);
     expect(way.on.departAt).toBeGreaterThanOrEqual(way.there!.arriveAt + 2 * MINUTE);
-    expect(minsThere(way, NOW)).toBe(Math.ceil((way.there!.arriveAt + MINUTE - NOW) / MINUTE));
+    expect(minsThere(way, 200, NOW)).toBe(Math.ceil((way.there!.arriveAt + MINUTE - NOW) / MINUTE));
   });
 
   it('is only that one, from where they are', () => {
     const way = wayFor({ ...hub }, trip, NOW)!;
-    expect([way.there, minsThere(way, NOW)]).toEqual([null, 0]);
+    expect([way.there, minsThere(way, 100, NOW)]).toEqual([null, 0]);
     expect(way.on.departAt).toBeGreaterThanOrEqual(NOW + 2 * MINUTE);
   });
 
   it('is nothing that somebody would wait a day for', () => {
     const at = (ms: number) => ({ there: { departAt: NOW, arriveAt: NOW + ms, fuelCost: 1 }, on: { departAt: NOW, arriveAt: NOW, fuelCost: 1 } });
-    expect([minsThere(at(1439 * MINUTE), NOW), minsThere(at(1439 * MINUTE + 1), NOW)]).toEqual([1440, null]);
+    expect([minsThere(at(1439 * MINUTE), 1, NOW), minsThere(at(1439 * MINUTE + 1), 1, NOW)]).toEqual([1440, null]);
+  });
+
+  it('is nothing for a ship whose tank is too small for one of the flights', () => {
+    const takes = (there: number, on: number) => ({ there: { departAt: NOW, arriveAt: NOW, fuelCost: there }, on: { departAt: NOW, arriveAt: NOW, fuelCost: on } });
+    expect([takes(100, 100), takes(101, 1), takes(1, 101), { ...takes(0, 101), there: null }].map((way) => minsThere(way, 100, NOW))).toEqual([1, null, null, null]);
   });
 
   it('is not known where one of the flights is none', () => {

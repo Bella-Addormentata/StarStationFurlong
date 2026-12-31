@@ -57,8 +57,11 @@ export function wayFor(ship: Stop, { region, from, to }: Trip, now: number): Way
   return on && { there, on };
 }
 
-/** In how many minutes they can be there, docked: or null for a time that nobody waits for. */
-export function minsThere({ there }: Way, now: number): number | null {
-  const ms = there ? there.arriveAt - now + DOCKING_MS : 0;
-  return ms <= LATEST_MS ? Math.ceil(ms / MINUTE) : null;
+/** Does it take no more fuel at a time than their tank holds? (It is filled up at a station.) */
+export const isInTank = ({ there, on }: Way, tank: number): boolean => Math.max(there?.fuelCost ?? 0, on.fuelCost) <= tank;
+
+/** In how many minutes they can be there, docked: or null where they can't, or not before nobody waits for them any more. */
+export function minsThere(way: Way, tank: number, now: number): number | null {
+  const ms = way.there ? way.there.arriveAt - now + DOCKING_MS : 0;
+  return isInTank(way, tank) && ms <= LATEST_MS ? Math.ceil(ms / MINUTE) : null;
 }

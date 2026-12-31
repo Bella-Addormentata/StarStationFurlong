@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Fare, Lift, Ride, Stop } from './marketRides';
 import type { RideNews } from './ridesHere';
-import { OFF_LIFT, OFF_RIDE, askedWords, firstOf, liftKey, nextFare, rideKey, rideWords, ridesPageHtml, type Drives, type RidesPage, type Wants } from './ridesPage';
+import { OFF_LIFT, OFF_RIDE, askedWords, liftKey, nextFare, requestsShown, rideKey, rideWords, ridesPageHtml, type Asked, type Drives, type RidesPage, type Wants } from './ridesPage';
 
 const NOW = new Date(2027, 0, 15, 8, 0).getTime();
 const MINUTE = 60_000;
@@ -13,7 +13,7 @@ const iron = (units: number): Fare => ({ kind: 'iron', units });
 const ride = (over: Partial<Ride> = {}): Ride => ({ region: 'planet-sovereign', from: hub, to: mill, friends: false, picked: null, who: ANN, name: 'Ann <3', entry: { id: 'ride-1234567', rev: 1, from: NOW, until: NOW + 57 * MINUTE }, ...over });
 const lift = (over: Partial<Lift> = {}): Lift => ({ rider: ANN, ride: 'ride-1234567', from: 'hub', to: 'mill', fare: iron(10), ship: { room: 'ship', name: 'The <Ben>' }, mins: 6, comes: 0, who: BEN, name: 'Ben <b>', entry: { id: 'lift-1234567', rev: 1, from: NOW, until: NOW + 30 * MINUTE }, ...over });
 const wants = (over: Partial<Wants> = {}): Partial<RidesPage> => ({ wants: { from: hub, hasGate: true, stops: [mill, docks], to: null, friends: false, ride: null, picked: null, offers: [], ...over } });
-const drives = (over: Partial<Drives> = {}): Partial<RidesPage> => ({ drives: { ship: null, duty: '', fare: iron(10), requests: [], more: 0, coming: null, ...over } });
+const drives = (over: Partial<Drives> = {}): Partial<RidesPage> => ({ drives: { ship: null, duty: '', fare: iron(10), setsFare: false, requests: [], more: 0, coming: null, ...over } });
 const page = (...over: Partial<RidesPage>[]): RidesPage => Object.assign({ now: NOW, region: 'planet-sovereign', board: '', refused: '', sure: '', isFriend: () => false, ...wants(), ...drives() }, ...over);
 
 const words = (...over: Partial<RidesPage>[]): string => ridesPageHtml(page(...over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -79,17 +79,18 @@ describe('for whoever drives', () => {
   });
 
   it('has what they ask for, and who wants a ride', () => {
-    expect(half('DRIVE OTHERS', on())).toMatch(/^🚖 DRIVE OTHERS You are on duty around \S.*, until you say so or close the game\. GO OFF DUTY You ask for 10 iron ore NOTHING IRON ORE .* −10 −1 \+1 \+10 Nobody asks for a ride now\. You will hear of it\.$/);
+    expect(half('DRIVE OTHERS', on())).toMatch(/^🚖 DRIVE OTHERS You are on duty around \S.*, until you say so or close the game\. GO OFF DUTY For a ride you ask for 10 iron ore ASK FOR SOMETHING ELSE Nobody asks for a ride now\. You will hear of it\.$/);
+    expect(half('DRIVE OTHERS', on({ setsFare: true }))).toMatch(/For a ride you ask for 10 iron ore NOTHING IRON ORE .* WILLEMITE −10 −1 \+1 \+10 THAT IS IT Nobody/);
     expect(words(on()).startsWith('🚖 DRIVE OTHERS')).toBe(true);
     expect(words(on(), wants({ ride: ride() })).startsWith('🚕 GET A RIDE')).toBe(true);
-    expect(half('DRIVE OTHERS', on({ fare: null }))).toMatch(/You ask for nothing NOTHING IRON ORE .* WILLEMITE Nobody asks/);
+    expect(half('DRIVE OTHERS', on({ fare: null, setsFare: true }))).toMatch(/For a ride you ask for nothing NOTHING IRON ORE .* WILLEMITE THAT IS IT Nobody asks/);
     const asks = on({ requests: [{ ride: ride(), offered: null, way }], more: 3 });
-    expect(half('DRIVE OTHERS', asks)).toMatch(/ \+10 Ann &lt;3 Hub &lt;1&gt; → Mill To them: leaves in 4 min, 1 min in flight, 33 fuel\. With them: 2 min in flight, 31 fuel\. OFFER TO COME FOR 10 IRON ORE And 3 more\.$/);
+    expect(half('DRIVE OTHERS', asks)).toMatch(/ ELSE Ann &lt;3 Hub &lt;1&gt; → Mill To them: leaves in 4 min, 1 min in flight, 33 fuel\. With them: 2 min in flight, 31 fuel\. OFFER TO COME FOR 10 IRON ORE And 3 more\.$/);
     expect(half('DRIVE OTHERS', asks, { isFriend: (key) => key === ANN })).toContain('Ann &lt;3 , a friend of yours');
     expect(rideKey(ride())).toBe(`${ANN}:ride-1234567:1`);
-    expect(buttons(asks).slice(-1 - 3).at(0)).toBe(`offer:${rideKey(ride())}`);
-    expect(half('DRIVE OTHERS', on({ requests: [{ ride: ride(), offered: null, way: { there: null, on: hop(0, 2, 101) } }] }))).toContain('To them: you are at their station. With them: 2 min in flight, 101 fuel. Your tank holds only 100.');
-    expect(half('DRIVE OTHERS', on({ requests: [{ ride: ride(), offered: null, way: { there: hop(0, 2, 120), on: hop(5, 1, 20) } }] }))).toContain('leaves right away, 2 min in flight, 120 fuel. With them: 1 min in flight, 20 fuel. Your tank holds only 100.');
+    expect(buttons(asks).slice(0, 3)).toEqual(['duty', 'fares', `offer:${rideKey(ride())}`]);
+    expect(half('DRIVE OTHERS', on({ requests: [{ ride: ride(), offered: null, way: { there: null, on: hop(0, 2, 101) } }] }))).toMatch(/To them: you are at their station\. With them: 2 min in flight, 101 fuel\. Your ship can’t do that: its tank holds 100\.$/);
+    expect(half('DRIVE OTHERS', on({ requests: [{ ride: ride(), offered: null, way: { there: hop(0, 2, 120), on: hop(5, 1, 20) } }] }))).toMatch(/leaves right away, 2 min in flight, 120 fuel\. With them: 1 min in flight, 20 fuel\. Your ship can’t do that: its tank holds 100\.$/);
   });
 
   it('says what they offered, and has it changed or taken back', () => {
@@ -104,8 +105,8 @@ describe('for whoever drives', () => {
 
   it('can offer nothing from elsewhere', () => {
     const requests = [{ ride: ride(), offered: null, way: null }];
-    expect(half('DRIVE OTHERS', on({ ship: null, requests }))).toMatch(/ \+10 Go aboard your ship to offer somebody a ride\. Ann &lt;3 Hub &lt;1&gt; → Mill$/);
-    expect(half('DRIVE OTHERS', on({ ship: { ...ship, at: null }, requests }))).toMatch(/ \+10 You can offer somebody a ride once your ship is at a station\. Ann &lt;3 Hub &lt;1&gt; → Mill$/);
+    expect(half('DRIVE OTHERS', on({ ship: null, requests }))).toMatch(/ ELSE Go aboard your ship to offer somebody a ride\. Ann &lt;3 Hub &lt;1&gt; → Mill$/);
+    expect(half('DRIVE OTHERS', on({ ship: { ...ship, at: null }, requests }))).toMatch(/ ELSE You can offer somebody a ride once your ship is at a station\. Ann &lt;3 Hub &lt;1&gt; → Mill$/);
     expect(half('DRIVE OTHERS', on({ requests }))).toMatch(/→ Mill Your ship can’t get there from here within a day\.$/);
     const late = { ...way, there: hop(1440, 1, 7) };
     expect(half('DRIVE OTHERS', on({ requests: [{ ride: ride(), offered: null, way: late }] }))).toMatch(/Your ship can’t get there from here within a day\.$/);
@@ -127,9 +128,14 @@ describe('for whoever drives', () => {
   });
 });
 
-it('has only so many requests at once', () => {
-  const all = Array.from({ length: 14 }, (_, i) => i);
-  expect([firstOf(all), firstOf([1])]).toEqual([{ shown: all.slice(0, 12), more: 2 }, { shown: [1], more: 0 }]);
+it('has only so many requests at once, and those first that their ship can do', () => {
+  const [ship, there] = [{ name: 'S', tank: 100, at: hub }, hop(1, 1, 30)];
+  const all: Asked[] = Array.from({ length: 14 }, (_, i) => ({ ride: ride({ name: `${i}` }), offered: null, way: i % 7 === 0 ? null : { there, on: hop(5, 1, i % 7 === 1 ? 101 : 30) } }));
+  const names = (of: readonly Asked[]): string[] => of.map((one) => one.ride.name);
+  const { requests, more } = requestsShown(all, ship, NOW);
+  expect([names(requests), more]).toEqual([['2', '3', '4', '5', '6', '9', '10', '11', '12', '13', '0', '1'], 2]);
+  expect(names(requestsShown(all, null, NOW).requests)).toEqual(names(all.slice(0, 12)));
+  expect(requestsShown(all.slice(2, 3), ship, NOW)).toEqual({ requests: [all[2]], more: 0 });
 });
 
 it('says what the board does, and why nothing came of a button', () => {

@@ -331,8 +331,10 @@ describe('🚖 on duty', () => {
     const fare = (): unknown => ben.as(({ duty }) => duty.fareNow());
     await ben.press('duty');
     expect(fare()).toEqual({ kind: 'iron', units: 10 });
+    await ben.press('fares');
     for (const what of ['ice', '10', '1']) await ben.press(`fare:${what}`);
-    expect(ben.page()).toContain('You ask for 21 ice');
+    expect(ben.page()).toContain('For a ride you ask for 21 ice');
+    expect(await ben.press('fares')).toContain('21 ice ASK FOR SOMETHING ELSE');
     ben.as(({ duty }) => duty.forgetDutyForTest());
     expect(fare()).toEqual({ kind: 'ice', units: 21 });
     ben.as(({ duty }) => duty.setFare(null));
@@ -352,6 +354,7 @@ describe('🚖 on duty', () => {
     await ben.press('offer:');
     await live();
     const [pick] = ann.buttons();
+    await ben.press('fares');
     await ben.press('fare:1');
     expect(await ben.press('offer:')).toContain('You offered to come for 11 iron ore.');
     await live();

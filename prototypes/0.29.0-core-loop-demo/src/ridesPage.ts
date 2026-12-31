@@ -15,7 +15,7 @@ import { span } from './marketList';
 import { MOST_FARE, flightFrom, isSameFare, type Fare, type Lift, type Ride, type Stop } from './marketRides';
 import { ORES, oreInfo, upper } from './ore';
 import type { RideNews } from './ridesHere';
-import { minsThere, type Way } from './rideWays';
+import { isInTank, minsThere, type Way } from './rideWays';
 import { speakClock } from './shipPilot';
 import type { HopPlan } from './stationDirectory';
 import { planetById } from './stations';
@@ -44,6 +44,8 @@ export interface Drives {
   /** The planet around which they are on duty, or ''. */
   duty: string;
   fare: Fare | null;
+  /** They are about to change that. */
+  setsFare: boolean;
   requests: readonly Asked[];
   /** So many more there are. */
   more: number;
@@ -76,7 +78,14 @@ export interface RidesPage {
 
 /** So many requests are shown at once: the rest are only counted. */
 const MOST_SHOWN = 12;
-export const firstOf = <T>(all: readonly T[]): { shown: readonly T[]; more: number } => ({ shown: all.slice(0, MOST_SHOWN), more: Math.max(0, all.length - MOST_SHOWN) });
+/** Can their ship do that from where it is? */
+const isDoable = ({ way }: Asked, ship: Drives['ship'], now: number): boolean => way !== null && ship !== null && minsThere(way, ship.tank, now) !== null;
+/** Those that it can do come first. */
+export function requestsShown(all: readonly Asked[], ship: Drives['ship'], now: number): Pick<Drives, 'requests' | 'more'> {
+  const doable = new Set(all.filter((one) => isDoable(one, ship, now)));
+  const inOrder = [...doable, ...all.filter((one) => !doable.has(one))];
+  return { requests: inOrder.slice(0, MOST_SHOWN), more: Math.max(0, all.length - MOST_SHOWN) };
+}
 
 /** (As it was when they saw it: another fare makes it another one.) */
 export const liftKey = ({ who, entry }: Pick<Lift, 'who' | 'entry'>): string => `${listingKey({ seller: who, id: entry.id })}:${entry.rev}`;
@@ -195,33 +204,39 @@ export function nextFare(fare: Fare | null, what: string): Fare | null {
   const ore = ORES.find(({ kind }) => kind === what);
   return ore ? { kind: ore.kind, units: fare?.units ?? 10 } : null;
 }
-const farePart = (fare: Fare | null): string => card([
-  panelLine(`You ask for <b>${fareWords(fare)}</b>`, 'color:#f0c060;'),
+const farePart = ({ fare, setsFare }: Drives): string => card([
+  panelLine(`For a ride you ask for <b>${fareWords(fare)}</b>`, 'color:#f0c060;'),
+  ...(setsFare ? fareChips(fare) : []),
+  panelChips([panelChip(setsFare ? 'THAT IS IT' : 'ASK FOR SOMETHING ELSE', 'fares')]),
+]);
+const fareChips = (fare: Fare | null): string[] => [
   panelChips([panelChip('NOTHING', 'fare:none', !fare), ...ORES.map(({ kind, name, css }) => panelChip(esc(name.toUpperCase()), `fare:${kind}`, fare?.kind === kind, css))]),
   fare ? panelChips(STEPS.map((n) => panelChip(n < 0 ? `−${-n}` : `+${n}`, `fare:${n}`))) : '',
-]);
+];
 
-function wayLines({ there, on }: Way, tank: number, now: number): string {
-  const most = Math.max(there?.fuelCost ?? 0, on.fuelCost);
+function wayLines(way: Way, tank: number, now: number): string {
+  const { there, on } = way;
   return panelLine(`To them: ${there ? flightWords(there, now) : 'you are at their station'}.<br>With them: ${roughly(on.arriveAt - on.departAt)} in flight, ${on.fuelCost} fuel.`, 'color:#e0e2ee;')
-    + says(most > tank ? `Your tank holds only ${tank}.` : '');
+    + says(isInTank(way, tank) ? '' : `Your ship can’t do that: its tank holds ${tank}.`);
 }
 
-function requestCard({ ride, offered, way }: Asked, { drives: { ship, fare }, isFriend, now }: RidesPage): string {
+function requestCard(asked: Asked, { drives: { ship, fare }, isFriend, now }: RidesPage): string {
+  const { ride, offered, way } = asked;
   const [key, isSame] = [rideKey(ride), !!offered && isSameFare(offered.fare, fare)];
-  const canCome = way !== null && minsThere(way, now) !== null;
+  const canCome = isDoable(asked, ship, now);
   return card([
     panelLine(`<b>${esc(ride.name)}</b>${isFriend(ride.who) ? ', a friend of yours' : ''}`, 'color:#f0c060;'),
     panelLine(route(ride.from, ride.to), 'color:#e0e2ee;'),
     way && ship ? wayLines(way, ship.tank, now) : '',
-    ship?.at && !canCome ? panelLine('Your ship can’t get there from here within a day.', PANEL_BAD) : '',
+    ship?.at && !canCome && !(way && !isInTank(way, ship.tank)) ? panelLine('Your ship can’t get there from here within a day.', PANEL_BAD) : '',
     offered ? panelLine(`You offered to come for ${fareWords(offered.fare)}. They will say.`, PANEL_GOOD) : '',
     canCome && !isSame ? panelButton(`${offered ? 'OFFER IT' : 'OFFER TO COME'} FOR ${fareWords(fare).toUpperCase()}${offered ? ' INSTEAD' : ''}`, `offer:${key}`) : '',
     offered ? panelChips([panelChip('TAKE IT BACK', `unoffer:${liftKey(offered)}`)]) : '',
   ]);
 }
 
-function dutyPart({ ship, duty, fare, requests, more, coming }: Drives, page: RidesPage): string[] {
+function dutyPart(drives: Drives, page: RidesPage): string[] {
+  const { ship, duty, requests, more, coming } = drives;
   if (coming) {
     const { lift, ride } = coming;
     const who = ride?.name ?? 'them';
@@ -240,7 +255,7 @@ function dutyPart({ ship, duty, fare, requests, more, coming }: Drives, page: Ri
   return [
     panelLine(`You are on duty around ${planetName(duty)}, until you say so or close the game.`, PANEL_GOOD),
     panelButton('GO OFF DUTY', 'duty'),
-    farePart(fare),
+    farePart(drives),
     !ship ? panelLine('Go aboard your ship to offer somebody a ride.', PANEL_BAD) : !ship.at ? panelLine('You can offer somebody a ride once your ship is at a station.', PANEL_BAD) : '',
     ...(requests.length > 0 ? requests.map((one) => requestCard(one, page)) : [panelLine('Nobody asks for a ride now. You will hear of it.')]),
     more > 0 ? panelLine(`And ${more} more.`) : '',
