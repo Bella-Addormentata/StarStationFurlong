@@ -27,6 +27,7 @@ import { inArms, readPack, waiting } from './orePack';
 import { outRefusal } from './cratePanel';
 import { keepPackAppUp, packPageHtml, renderPackApp } from './packApp';
 import type { PackAppDeps, PackPage } from './packApp';
+import { rollOf } from './rolls';
 import { bindSwapsDoc, noteMade } from './swapsDoc';
 import { movePart, swapWith, swaps, type Swap } from './swapsHere';
 import { useTrunk } from './trunksHere';
@@ -34,7 +35,7 @@ import { useTrunk } from './trunksHere';
 const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo <b>' }];
 const crate = (id: string, over: Partial<Crate> = {}): Crate => ({ id, label: { by: ann, at: 1, opens: [] }, ore: noOre(), owes: noOre(), stands: true, ...over });
 const page = (over: Partial<PackPage> = {}): PackPage => ({
-  pack: noOre(), paws: null, arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), earned: crate('pay-1'), paid: noOre(), waits: [], elsewhere: [], clothes: [], hand: null, pieces: { metalwork: 0, assembly: 0, tailoring: 0, electronics: 0 }, me: ann.key, mayTake: () => false, mayPutOut: () => false, notGiven: '', refused: '', ...over,
+  pack: noOre(), paws: null, ravels: false, lays: true, arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), earned: crate('pay-1'), paid: noOre(), waits: [], elsewhere: [], clothes: [], hand: null, pieces: { metalwork: 0, assembly: 0, tailoring: 0, electronics: 0 }, me: ann.key, mayTake: () => false, mayPutOut: () => false, notGiven: '', refused: '', ...over,
 });
 const words = (over?: Partial<PackPage>): string => packPageHtml(page(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<PackPage>): string[] => [...packPageHtml(page(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
@@ -368,7 +369,7 @@ describe('the page as it is on the phone', () => {
     const deps = {
       editsRoom: () => edits, find: vi.fn(() => ({ x: 1, z: 1 })), done: vi.fn(), pick: vi.fn(), jack: vi.fn(), fetch: vi.fn(),
       toCrate: vi.fn(), toDrawer: vi.fn(), freeDrawer: () => freeDrawerNear({ x: 0, z: 0 }), people, findFor: vi.fn((_: Named | undefined): FindSpot => () => spot), left,
-      findMat: vi.fn((_: Named): FindSpot => () => spot), toMat: vi.fn(), roomName: (id: string) => ({ annex: 'The Annex' })[id] ?? '',
+      findMat: vi.fn((_: Named): FindSpot => () => spot), toMat: vi.fn(), roomName: (id: string) => ({ annex: 'The Annex' })[id] ?? '', laysRugs: () => edits,
     };
     return { deps, show: (whom?: string) => renderPackApp(host as unknown as HTMLElement, deps, whom) };
   };
@@ -407,6 +408,34 @@ describe('the page as it is on the phone', () => {
     deps.find.mockReturnValue(null as never);
     await press('can');
     expect([crates().length, deps.done.mock.calls.length, reads().includes('There is no free floor for a gas can here.')]).toEqual([1, 2, true]);
+  });
+
+  it('🧶 takes a roll in the paws, puts it down, lays it out as a rug, and unravels it at the second press', async () => {
+    const { deps, show } = phone();
+    const isle = rollOf(KNITS[2]);
+    store.set('ssf-ore-pack', JSON.stringify({ id: 'p', [isle]: 3 }));
+    vi.stubGlobal('document', { ...document, createElement: () => ({ getContext: () => null, toDataURL: () => '' }) });
+    show();
+    expect(reads()).toMatch(/3 rolls of FAIR ISLE .*🧶 TAKE A ROLL IN YOUR PAWS FAIR ISLE/);
+    expect(host.innerHTML).not.toContain(`lay:${isle}`);
+    await press(`hold:${isle}`);
+    expect(reads()).toMatch(/Walk up to a SEWING BENCH .* PUT IT DOWN HERE LAY IT OUT AS A RUG UNRAVEL IT/);
+    await press(`lay:${isle}`);
+    expect([crates().map(({ stands, label, ore }) => [stands, label.pile, ore[isle]]), readPack()[isle]]).toEqual([[[true, true, 1]], 2]);
+    await press(`rug:${isle}`);
+    expect([[...readAllFurniture().values()].filter(({ kind }) => kind === 'knit-rug').length, readPack()[isle]]).toEqual([1, 1]);
+    await press(`ravel:${isle}`);
+    expect([readPack()[isle], reads().includes('PRESS AGAIN: ONLY ITS YARN IS LEFT THEN')]).toEqual([1, true]);
+    await press(`ravel:${isle}`);
+    expect([readPack()[isle] ?? 0, crates().filter(({ stands }) => stands).length, deps.done.mock.calls.length, reads().includes('TAKE A ROLL')]).toEqual([0, 2, 3, false]);
+    // Not a rug, for who may not edit the room.
+    edits = false;
+    store.set('ssf-ore-pack', JSON.stringify({ id: 'p', [isle]: 1 }));
+    show();
+    await press(`hold:${isle}`);
+    await press(`rug:${isle}`);
+    expect([reads().includes('AS A RUG'), readPack()[isle]]).toEqual([false, 1]);
+    edits = true;
   });
 
   it('🧶 rolls up a rug that lies here, for who may edit the room', async () => {

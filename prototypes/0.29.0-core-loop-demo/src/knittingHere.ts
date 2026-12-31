@@ -4,14 +4,14 @@
  * 🧵 Players put spools of yarn on it by hand, each kind on one of its four places (loadsHere.ts): they are YARN 1 to YARN 4
  * of whatever is knitted. Anybody may use one, with what is on it. That goes into the box of the roll as they begin, a crate
  * of theirs that stands nowhere yet, just as with what is made at a bench (benchHere.ts). The machine does the rest by
- * itself. Once it is done, whoever is in the room, their game puts the box down beside it; and if somebody took the
+ * itself. Once it is done, whoever is in the room, their game puts the roll down beside it (pilesHere.ts); and if somebody took the
  * machine away meanwhile, it is a crate with the yarn in it again.
  *
  * Pinned by knittingHere.test.ts.
  */
 
 import { boxDown, moveInto } from './benchHere';
-import { MAX_NAMED, boxOf, type CrateLabel } from './crates';
+import { MAX_NAMED, isPile, type CrateLabel } from './crates';
 import { crateCountOf, crateOf, writeCrate } from './cratesDoc';
 import { inTurn, me, newName, type FindSpot } from './cratesHere';
 import { roomStateHere } from './croupier';
@@ -27,6 +27,7 @@ import { noMaterials } from './moduleBuild';
 import { buildRoomId } from './moduleBuildDoc';
 import { lessOre, noOre, oreTotal } from './ore';
 import { packRoom, readPack } from './orePack';
+import { rollUp } from './pilesHere';
 import type { YarnKind } from './yarn';
 
 /** Why a spool stays where it is: the room is still on its way, the machine is gone, or at work, there is nothing to put on, or
@@ -117,7 +118,10 @@ function boxOut(machine: string, one: Knitting, find: FindSpot, done: boolean): 
     return null;
   }
   const label = done ? { ...crate.label, holds: { kind: FABRIC, parts: noMaterials(), goods: goodsOf(one.knit), knit: one.knit } } : crate.label;
-  return boxDown(crate, label, find, over);
+  return boxDown(crate, label, find, () => {
+    over();
+    if (done) rollUp(crate.id);
+  });
 }
 
 /** Call it off: the yarn is in a crate of whose it is. (Where there is no floor for that, it is one that
@@ -153,6 +157,6 @@ export function tendKnitting(find: (machine: string) => FindSpot, now = Date.now
   own = { room, all: mine };
   return [...was].filter(([box]) => !mine.has(box)).flatMap(([box, name]) => {
     const crate = crateOf(box);
-    return crate?.stands && boxOf(crate)?.knit ? [`🧶 ${name} is knitted. The roll is in its box beside the machine: lay it out as a rug there, or carry it to where it is to lie.`] : [];
+    return crate?.stands && isPile(crate) ? [`🧶 ${name} is knitted. The roll lies beside the machine: take it to a SEWING BENCH, lay it on a rack, or lay it out as a rug.`] : [];
   });
 }

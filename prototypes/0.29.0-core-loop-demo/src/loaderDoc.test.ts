@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { cratesIn } from './cratesDoc';
-import { payIdOf } from './crates';
+import { isPile, payIdOf } from './crates';
 import { layoutIn } from './furnitureDoc';
 import { BACK_MS, HAUL_MS, KEEP_MS, haulsIn, isBusy, isFull, loadNoted, loaderLook } from './loaderDoc';
 import type { LoaderView } from './loaderDoc';
 import { BO, CAPTAIN, T0, addCrate, addRack, iron, label, pickUp, rooms, standing, stop, view } from './loaderTestKit';
+import { KNITS } from './knitTestKit';
+import { noOre, oreTotal } from './ore';
 import { loadIn } from './robotDigDoc';
+import { rollOf } from './rolls';
 
 /** Have the robots at it for so long, a look a second; what they did, in short. */
 function work(of: ReturnType<typeof rooms>, more: Partial<LoaderView> = {}, secs = 120, from = T0): string[] {
@@ -31,6 +34,19 @@ describe('loading', () => {
     // …with who took it along, for whose it is.
     expect(of.here.doc.getMap('crates').get('took:crate-a')).toEqual({ who: { key: 'ship-1', name: 'FERRY 1' }, at: T0 - 5000 });
     expect(haulsIn(of.here.doc)[0].over).toBe('there');
+  });
+
+  it('🧶 takes a pile of fabric along, and what is on its rolls', () => {
+    const of = rooms();
+    const [plain, , isle] = KNITS.map(rollOf);
+    const rolls = { ...noOre(), [plain]: 2, [isle]: 1 };
+    addCrate(of.here, 'crate-a', label('mine', { pile: true }), rolls);
+    // (Only the room that it comes from knows that.)
+    for (const [kind, knit] of [[plain, KNITS[0]], [isle, KNITS[2]]] as const) of.here.doc.getMap('rolls').set(kind, knit);
+    expect(taken(work(of))).toEqual(['here take']);
+    const [pile] = cratesIn(of.ship.doc);
+    expect([isPile(pile), pile.ore[plain], pile.ore[isle], oreTotal(pile.ore)]).toEqual([true, 2, 1, 3]);
+    expect(of.ship.doc.getMap('rolls').toJSON()).toEqual({ [plain]: KNITS[0], [isle]: KNITS[2] });
   });
 
   it('is on its way for as long as the robot walks, and in neither room', () => {

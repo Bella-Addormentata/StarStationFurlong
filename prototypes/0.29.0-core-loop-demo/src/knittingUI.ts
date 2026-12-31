@@ -20,7 +20,7 @@ import { knitPicture } from './knitPaint';
 import { keptKnits } from './knitsHere';
 import { createMachinePanel } from './machinePanel';
 import { readPack } from './orePack';
-import { inPaws, takeInPaws } from './spoolHere';
+import { yarnInPaws, takeInPaws } from './spoolHere';
 import { isYarn } from './yarn';
 
 export interface KnittingUIDeps {
@@ -38,7 +38,7 @@ export function createKnittingUI({ itemId, places, editsRoom, find }: KnittingUI
   /** They click a place: what is in their paws goes there, or, with nothing in them or more of the same than there is room
    *  for, what is on it comes off. */
   const click = async (no: YarnNo): Promise<void> => {
-    const [hand, there] = [inPaws(), onMachine(itemId).places[no]];
+    const [hand, there] = [yarnInPaws(), onMachine(itemId).places[no]];
     if (!hand && !there) refused = placeRefusal('none');
     else {
       const why = await (hand ? putSpool(itemId, no, hand, editsRoom()) : takeSpool(itemId, no, editsRoom()));
@@ -53,7 +53,7 @@ export function createKnittingUI({ itemId, places, editsRoom, find }: KnittingUI
       const on = knittingAt(itemId);
       return knittingPanelHtml({
         on, me: getIdentityPub(), now: Date.now(), blocked: knitBlocked(itemId), mayStop: !!on && mayCallOffKnit(on, editsRoom()), sure,
-        kept: on ? [] : keptKnits(), ...onMachine(itemId), hand: inPaws(), pack: readPack(), refused, picture: knitPicture,
+        kept: on ? [] : keptKnits(), ...onMachine(itemId), hand: yarnInPaws(), pack: readPack(), refused, picture: knitPicture,
       });
     },
     async press(what) {
@@ -87,7 +87,7 @@ export function createKnittingUI({ itemId, places, editsRoom, find }: KnittingUI
       capture.addEventListener('pointermove', (e) => {
         const no = under(e);
         capture!.style.cursor = no === null ? 'default' : 'pointer';
-        places?.point(no, inPaws());
+        places?.point(no, yarnInPaws());
       });
       capture.addEventListener('click', (e) => {
         e.stopPropagation();

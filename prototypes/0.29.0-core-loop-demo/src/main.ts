@@ -53,12 +53,13 @@ import { tendLoads } from "./loadsHere";
 import { bindSpinningDoc } from "./spinningDoc";
 import { tendSpinning } from "./spinningHere";
 import { bindSewingDoc } from "./sewingDoc";
+import { tendPiles } from "./pilesHere";
 import { tendSewing } from "./sewingHere";
 import { bindMachiningDoc } from "./machiningDoc";
 import { tendMachining } from "./machiningHere";
 import { spotForMat } from "./swapMatFloor";
 import { sideFor } from "./swaps";
-import { findSpawnSpot, spotAtHand, spotFacingPlayer, type SpawnSpot } from "./spawnSpot";
+import { findSpawnSpot, spotAtHand, spotFacingPlayer, spotForRug, type SpawnSpot } from "./spawnSpot";
 import { bindIceFuelDoc } from "./iceFuelDoc";
 import { bindTapsDoc } from "./tapsDoc";
 import { settleIceFuel } from "./iceFuelHere";
@@ -66,7 +67,7 @@ import { setWaterBeside, settleWater, waterBeside } from "./waterHere";
 import type { World } from "./world";
 import type { InputManager } from "./input";
 import { isFormFieldTarget } from "./typingFocus";
-import type { YarnKind } from "./yarn";
+import type { MadeKind } from "./ore";
 import type * as Y from "yjs";
 import { encodeStateVector } from "yjs";
 import { NetworkProvider } from "./network/NetworkProvider";
@@ -3447,6 +3448,7 @@ function tellWhatIsNew(): void {
   const beside = (machine: string): FindSpot => world?.dockingSystem?.boxSpot?.(machine) ?? (() => null);
   tendSewing(beside);
   tendMachining(beside);
+  tendPiles();
   tendLoads(beside);
   const news = [
     own && `🧬 ${waitsHere(own)}`,
@@ -7949,8 +7951,8 @@ interface PlayerEntry {
   snack?: Eating;
   /** ✋ What the fox has in its arms (arms.ts). */
   arms?: Held;
-  /** 🧵 The spool of yarn in its paws, if it has nothing in its arms (spoolHere.ts). */
-  yarn?: YarnKind;
+  /** 🧵 The spool of yarn or roll of fabric in its paws, if it has nothing in its arms (spoolHere.ts). */
+  yarn?: MadeKind;
   /** 🧱 Or so many metal blocks (blocksHere.ts). */
   blocks?: number;
   /** 🎒 What there is to see of its backpack (backpack.ts). */
@@ -11985,8 +11987,9 @@ function setupSpacePhoneOverlay() {
       const view = document.getElementById("phone-app-pack");
       if (view) {
         renderPackApp(view, {
-          find: (item) => world && spotFacingPlayer(world, item),
+          find: (item) => world && (item.kind === "knit-rug" ? spotForRug : spotFacingPlayer)(world, item),
           editsRoom: () => canEditRoom().ok,
+          laysRugs: () => canEditRoom().ok && !world.around.barred("knit-rug"),
           done: (text) => {
             putPhoneAway();
             showHint(text, 5000);

@@ -9,19 +9,23 @@ import { CRATE_LIMIT } from './crates';
 import type { Crate } from './crates';
 import { disposeItemGroup } from './furniture';
 import type { BuildCtx } from './furniture';
+import { KNITS } from './knitTestKit';
 import { MATERIAL_LOOKS } from './materialShapes';
 import { noOre, oreInfo, oreOf } from './ore';
+import { colorsOf, rollOf } from './rolls';
 import { plain, spun, yarnLook } from './yarn';
 
 /** What is written on the plate, with the size of each line, and what colour it is. */
 let written: string[] = [];
 const c2d: Record<string, unknown> = {
   font: '', fillRect: () => { ground = c2d.fillStyle; }, strokeRect: () => {},
+  putImageData: () => {}, drawImage: () => {}, beginPath: () => {}, arc: () => {}, fill: () => {}, stroke: () => {},
   measureText: (text: string) => ({ width: text.length * 0.6 * Number(/(\d+)px/.exec(c2d.font as string)![1]) }),
   fillText: (text: string) => { written.push(`${text} ${/\d+px/.exec(c2d.font as string)![0]}`); },
 };
 let ground: unknown;
 beforeAll(() => {
+  vi.stubGlobal('ImageData', class { constructor(readonly data: Uint8ClampedArray, readonly width: number) {} });
   vi.stubGlobal('document', { createElement: () => ({ width: 0, height: 0, getContext: () => c2d }) });
 });
 beforeEach(() => { written = []; });
@@ -118,6 +122,35 @@ it('has spools of yarn in it, each in its colour, and those of a tweed with band
   expect(all).toHaveLength(9 + 5); // (and the cardboard in each)
 });
 
+it('🧶 has rolls of fabric in it, each in its colour, with bands of another one if there is one', () => {
+  const group = build();
+  const [solid, , isle] = KNITS.map(rollOf);
+  showCrate(group, crate({ [solid]: 2, [isle]: 3 }));
+  const all = colors(group);
+  const of = (color: number): number => all.filter((one) => one === color).length;
+  const [main, band] = colorsOf(isle);
+  // (The first of both is the same white, and one of a single yarn has no bands.)
+  expect([colorsOf(solid), of(main), of(band)]).toEqual([[main], 5, 3]);
+  expect(all).toHaveLength(5 + 3 + 5); // (and the cardboard in each)
+});
+
+it('🧶 a pile is no crate, but rolls in a cradle', () => {
+  const group = build();
+  const big = (): THREE.Mesh[] => group.children.filter((o): o is THREE.Mesh => o instanceof THREE.Mesh && !(o instanceof THREE.InstancedMesh) && o.scale.x > 0.5);
+  const before = big();
+  const [solid, , isle] = KNITS.map(rollOf);
+  const pile = crate({ [solid]: 2, [isle]: 3 });
+  showCrate(group, { ...pile, label: { ...pile.label, pile: true } });
+  const parts = big();
+  expect([parts.length, parts.some((part) => before.includes(part)), colors(group)]).toEqual([2, false, []]);
+  group.updateMatrixWorld(true);
+  const all = parts.reduce((box, part) => box.union(new THREE.Box3().setFromObject(part)), new THREE.Box3());
+  expect([all.min.y > -0.001, all.max.y < 0.8, Math.max(-all.min.x, all.max.x, -all.min.z, all.max.z) < 0.5]).toEqual([true, true, true]);
+  // With something else in it, or none, it is a crate again.
+  showCrate(group, { ...crate({ [solid]: 2, iron: 1 }), label: { ...pile.label, pile: true } });
+  expect([big(), colors(group).length]).toEqual([before, 1 + 2 * 2]);
+});
+
 it('is drawn anew when something else is in it, and seen and clicked wherever it lies, though it was empty at first', () => {
   const group = build();
   const down = new THREE.Raycaster(new THREE.Vector3(0.273, 3, -0.273), new THREE.Vector3(0, -1, 0));
@@ -125,7 +158,7 @@ it('is drawn anew when something else is in it, and seen and clicked wherever it
   group.updateMatrixWorld(true);
   const versions = (): number[] => piles(group).flatMap(({ instanceMatrix, instanceColor }) => [instanceMatrix.version, ...(instanceColor ? [instanceColor.version] : [])]);
   const before = versions();
-  expect(before).toHaveLength(18);
+  expect(before).toHaveLength(23);
   expect(down.intersectObjects(piles(group))).toEqual([]);
   for (const many of piles(group)) view.intersectsObject(many);
   showCrate(group, crate({ iron: 25, beam: 25 }));
@@ -141,7 +174,7 @@ it('leaves nothing behind once it is gone', () => {
   const gone = vi.fn();
   for (const many of piles(group)) many.addEventListener('dispose', gone);
   disposeItemGroup(group);
-  expect(gone).toHaveBeenCalledTimes(15);
+  expect(gone).toHaveBeenCalledTimes(18);
 });
 
 it('says whose it is and for whom, long names smaller, and is painted again only for something new', () => {

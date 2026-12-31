@@ -29,6 +29,8 @@ describe('what fits in the arms', () => {
   it('has a name, each of them, and an empty crate says so', () => {
     for (const kind of KINDS.filter(isLight)) expect(armsWords({ kind })).toMatch(/^an? [a-z ]+$/);
     expect([armsWords(crate()), armsWords(crate(oreOf({ ice: 1 })))]).toEqual(['an empty crate', 'a crate']);
+    // 🧶 A pile of fabric is none.
+    expect(armsWords({ kind: 'cargo-crate', crate: { label: { ...label, pile: true }, ore: oreOf({ rollaaaaaaaaaaaa: 2 }) } })).toBe('a pile of fabric');
     expect(ARMS_UNITS * 2).toBe(CRATE_LIMIT);
   });
 });

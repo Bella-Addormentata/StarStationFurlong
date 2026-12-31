@@ -20,16 +20,17 @@
 import type { Fluid } from './gasCan';
 import { MATERIALS, eachKind } from './moduleBuild';
 import type { MaterialKind, Materials } from './moduleBuild';
-import { ORES, listed, noOre, spoolsIn } from './ore';
-import type { ListedKind, OreCount, OreKind, SomeOre } from './ore';
-import { isYarn, yarnInfo, type YarnKind } from './yarn';
+import { ORES, listed, madeIn, noOre, oreInfo } from './ore';
+import type { ListedKind, MadeKind, OreCount, OreKind, SomeOre } from './ore';
+import { isRoll } from './rollKinds';
+import { isYarn } from './yarn';
 
 /** A building material as a crate counts it: by its own name, but for the copper pipes, as
  *  `copper` is the ore there. */
 export type PartKind = Exclude<MaterialKind, 'copper'> | 'pipe';
 /** 🔌 What goes into the harder machines, beside building materials: ⚙️ the last five are of metal (machining.ts). */
 export type GadgetKind = 'motor' | 'board' | 'block' | 'nozzle' | 'bell' | 'cylinder' | 'valve';
-/** (All but 🧵 yarn, of which there are too many kinds for a list.) */
+/** (All but 🧵 yarn and 🧶 rolls of fabric, of which there are too many kinds for a list.) */
 export type ListedCargo = ListedKind | PartKind | GadgetKind;
 export type CargoKind = OreKind | ListedCargo;
 
@@ -75,10 +76,10 @@ export const CARGO: ReadonlyArray<CargoInfo & { kind: ListedCargo }> = [
   ...GADGETS,
 ];
 
-const ofYarn = (kind: YarnKind): CargoInfo => { const { name, css } = yarnInfo(kind); return { kind, one: name, many: name, css }; };
-export const cargoInfo = (kind: unknown): CargoInfo | undefined => (isYarn(kind) ? ofYarn(kind) : CARGO.find((one) => one.kind === kind));
-/** All that can be in these, one after the other: what is in the list, and what yarn there is in them. */
-export const cargoIn = (...all: Cargo[]): readonly CargoInfo[] => [...CARGO, ...spoolsIn(...all).map(ofYarn)];
+const ofMade = (kind: MadeKind): CargoInfo => { const { name, many = name, css } = oreInfo(kind); return { kind, one: name, many, css }; };
+export const cargoInfo = (kind: unknown): CargoInfo | undefined => (isYarn(kind) || isRoll(kind) ? ofMade(kind) : CARGO.find((one) => one.kind === kind));
+/** All that can be in these, one after the other: what is in the list, and what yarn and fabric there is in them. */
+export const cargoIn = (...all: Cargo[]): readonly CargoInfo[] => [...CARGO, ...madeIn(...all).map(ofMade)];
 
 export const unitsOf = (cargo: Cargo, kind: CargoKind): number => cargo[kind] ?? 0;
 

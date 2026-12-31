@@ -51,8 +51,10 @@ import { placedFurnitureIn, writeFurnitureItem } from './furnitureDoc';
 import { canLoad, loadWithFare, withoutFluids } from './gasCan';
 import { getPlayerName } from './identity';
 import { getIdentityPub } from './keypair';
-import { asOreCount, moreOre, noOre, oreTotal } from './ore';
+import { asOreCount, moreOre, noOre, oreTotal, rollsIn } from './ore';
 import { RACK, asBay } from './racks';
+import { forgetRolls, hearRollsOf, tellOfRollsIn, tellRollsTo } from './rollsDoc';
+import type { RollKind } from './rollKinds';
 import { allOn, matOf, shared, sideOf } from './swaps';
 import { dealsIn } from './swapsDoc';
 import { isMadeTool } from './tools';
@@ -94,7 +96,8 @@ const recordsHere = (): Records | null => (!docAlive() ? null : changing.size > 
 export function bindCratesDoc(doc: Y.Doc): void {
   boundDoc = doc;
   visit++;
-  const maps = ['crates', 'furniture', 'swaps'].map((of) => doc.getMap(of));
+  // (🧶 What a roll looks like may be known only after it is in a crate.)
+  const maps = ['crates', 'furniture', 'swaps', 'rolls'].map((of) => doc.getMap(of));
   const open = new Set<Y.Transaction>();
   changing = open;
   doc.on('beforeTransaction', (change: Y.Transaction) => open.add(change));
@@ -135,6 +138,7 @@ export const crates = (): readonly Crate[] => recordsHere()?.crates ?? [];
 const byAge = ([a, { at }]: [string, CrateLabel], [b, { at: other }]: [string, CrateLabel]): number => at - other || (a < b ? -1 : 1);
 
 function recordsIn(doc: Y.Doc): Records {
+  hearRollsOf(doc);
   const labels: Array<[string, CrateLabel]> = [];
   /** 🗄️ The drawers that somebody left, as they were then. */
   const left: Array<[string, CrateLabel]> = [];
@@ -254,7 +258,21 @@ export function noteCrateCount(id: string, pack: string, all: CrateCount): void 
   const was = crateCountOf(id, pack);
   const is = mostCount(was, all);
   const sum = ({ in: into, out, tally = 0 }: CrateCount): number => oreTotal(into) + oreTotal(out) + tally;
-  if (sum(is) > sum(was)) boundDoc!.getMap('crates').set(`pack:${id}:${pack}`, { ...is, by: getIdentityPub() });
+  if (sum(is) <= sum(was)) return;
+  boundDoc!.transact(() => {
+    boundDoc!.getMap('crates').set(`pack:${id}:${pack}`, { ...is, by: getIdentityPub() });
+    tellOfRollsIn(boundDoc!, is.in);
+  });
+}
+/** 🧶 The room is to know what is on all the rolls that are in its crates, and on this one that the player has in hand, as far as
+ *  this game does. */
+export function tellOfRolls(inHand: RollKind | null = null): void {
+  if (!docAlive()) return;
+  const here = [...rollsIn(...crates().map(({ ore }) => ore)), ...(inHand ? [inHand] : [])];
+  boundDoc!.transact(() => {
+    tellRollsTo(boundDoc!, here);
+    forgetRolls(boundDoc!, here);
+  });
 }
 
 /** All that some players ever put into a crate, and all that they took out, whichever computer

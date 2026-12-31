@@ -19,17 +19,21 @@ import type { Crate, CrateLabel, Named, Place } from './crates';
 import { crateOf } from './cratesDoc';
 import { atHand, isMine, letOpen, mayTakeAway, movable, moveCargo, takeAway } from './cratesHere';
 import type { AtCrate, FindSpot } from './cratesHere';
-import { AMOUNTS, cratePanelHtml, moveRefusal, quoted } from './cratePanel';
+import { AMOUNTS, cratePanelHtml, moveRefusal, outRefusal, quoted } from './cratePanel';
 import type { Amount, MovingState } from './cratePanel';
 import { sendingAt } from './deliverUI';
 import type { NotOn } from './closetHere';
 import type { DeviceUI } from './devices';
 import { getIdentityPub } from './keypair';
+import { RUG } from './knit';
 import { createMachinePanel, panelLine, panelTitle } from './machinePanel';
 import { noOre, oreTotal } from './ore';
 import { inArms } from './orePack';
 import { bayWith } from './racksHere';
 import { blocksIn, blocksInPaws, takeBlocks } from './blocksHere';
+import { layOutRoll, ownRolls, unravel } from './pilesHere';
+import { isRoll, type RollKind } from './rollKinds';
+import { rollRefusal } from './rollPanel';
 import { takeInPaws } from './spoolHere';
 import { buyingAt } from './stallUI';
 import { storesAt } from './storesUI';
@@ -93,15 +97,17 @@ export function movingAt({ left, editsRoom }: Omit<AtCrate, 'back'>) {
       refused = '';
       if (verb === 'paws') takeBlocks(id, Math.min(Number(of) || 0, blocksIn(crateOf(id))));
       else if (verb === 'amount') amount = AMOUNTS.find((n) => `${n}` === of) ?? amount;
-      else if (verb === 'in' || verb === 'out') {
+      else if (verb === 'in' || verb === 'out' || verb === 'in1' || verb === 'out1') {
+        // (🧶 Off a pile and onto it they go one at a time.)
+        const [way, most] = [verb.startsWith('in') ? 'in' : 'out', verb.endsWith('1') ? 1 : amount === 'all' ? Infinity : amount] as const;
         const cargo = cargoInfo(of);
         const before = gone;
         // (🏬 They were told how much of it is for the room, and that may have changed by now.)
-        const wants = (units: number, due: number): boolean => gone === before && still() && what === `${verb}:${of}${verb === 'in' ? quoted(units, due, asked(id)) : ''}`;
-        const moved = cargo ? await moveCargo(id, verb, cargo.kind, amount === 'all' ? Infinity : amount, atThe(id), wants) : 0;
+        const wants = (units: number, due: number): boolean => gone === before && still() && (most === 1 && verb.endsWith('1') ? due === 0 : what === `${verb}:${of}${way === 'in' ? quoted(units, due, asked(id)) : ''}`);
+        const moved = cargo ? await moveCargo(id, way, cargo.kind, most, atThe(id), wants) : 0;
         if (typeof moved === 'string') refused = moveRefusal(moved);
-        // (🧵 Yarn that they take out is in their fox's paws.)
-        else if (verb === 'out' && moved > 0 && cargo && isYarn(cargo.kind)) takeInPaws(cargo.kind);
+        // (🧵 Yarn that they take out is in their fox's paws, 🧶 and so is a roll of fabric.)
+        else if (way === 'out' && moved > 0 && cargo && (isYarn(cargo.kind) || isRoll(cargo.kind))) takeInPaws(cargo.kind);
       }
     },
     /** Who has left takes nothing back any more, and a press that still waits for its turn then
@@ -117,6 +123,8 @@ export function createCrateUI({ itemId, left, people, stops, find, editsRoom, st
   /** 🛠️ Why nothing came of unpacking what is in it, that they pressed once to take it apart, 📈 that they
    *  repaired it, and that they left. */
   let [shut, sure, whole, gone] = ['', false, false, false];
+  /** 🧶 The roll in a pile that they pressed once to unravel. */
+  let ravels: RollKind | null = null;
   const [moving, sale, sends, stores] = [movingAt({ left, editsRoom }), buyingAt(itemId, { left, find }), sendingAt(itemId, { stops, left }), storesAt(itemId)];
 
   const panel = createMachinePanel({
@@ -137,15 +145,28 @@ export function createCrateUI({ itemId, left, people, stops, find, editsRoom, st
         lift: why === 'heavy' ? why : why === null && (jackInHand() ? 'jack' : true),
         away: mayTakeAway(crate, editsRoom()),
         unpacks: { why: whyShut(crate, around), sure, whole, repair: toRepair(crate, editsRoom) },
+        rolls: { own: ownRolls(), sure: ravels, lays: editsRoom() && !around.barred(RUG) },
       });
     },
     async press(what) {
-      const wasSure = sure;
-      [shut, sure, whole] = ['', false, false];
+      const [wasSure, wasRavels] = [sure, ravels];
+      [shut, sure, whole, ravels] = ['', false, false, null];
       if (what === 'unpack') {
         const done = await unpack(itemId, find, around, () => !gone);
         if (typeof done !== 'string') unpacked(done.kind);
         else shut = unpackRefusal(done);
+        return;
+      }
+      const [verb, of] = what.split(':');
+      if ((verb === 'rug' || verb === 'ravel') && isRoll(of)) {
+        if (verb === 'ravel' && wasRavels !== of) {
+          ravels = of;
+          return;
+        }
+        if (verb === 'rug' && (!editsRoom() || around.barred(RUG))) return;
+        const why = await (verb === 'rug' ? layOutRoll : unravel)(of, itemId, find);
+        if (why) shut = why === 'bare' || why === 'many' || why === 'no floor' ? outRefusal(why, 'crate') : rollRefusal(why);
+        else if (verb === 'rug') unpacked(RUG);
         return;
       }
       if (what === 'wear') {

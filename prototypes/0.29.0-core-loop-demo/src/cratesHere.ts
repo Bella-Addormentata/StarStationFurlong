@@ -25,7 +25,7 @@ import type { Cargo, CargoKind } from './cargo';
 import { isIn, type Company } from './companyBook';
 import { companyBook } from './companyBooks';
 import { allowanceOf, companysLabel, managesIt, noteInStores, noteTaken } from './companyStores';
-import { CRATE_LIMIT, boxOf, inCrate, isCan, isCrate, isDrawer, isLeftBy, isPiece, isSack, isShare, isSwap, isTrunk, mayOpen, mayTake, moreCount, opened, shareIdOf } from './crates';
+import { CRATE_LIMIT, boxOf, inCrate, isCan, isCrate, isDrawer, isLeftBy, isPiece, isPile, isSack, isShare, isSwap, isTrunk, limitOf, mayOpen, mayTake, moreCount, opened, shareIdOf } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named, Place } from './crates';
 import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, isOnItsWay, noteCrateCount, trunkWith, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
@@ -41,11 +41,12 @@ import { rollsOnBenches } from './sewingDoc';
 import { eachKind, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { boxesInWork, buildRoomId, cratedLeft, cratedParts, noteCratedParts, noteMade, readRoomBuilds } from './moduleBuildDoc';
-import { eachOre, leastOre, lessOre, moreOre, noOre, oreTotal, spoolsIn } from './ore';
+import { eachOre, leastOre, lessOre, moreOre, noOre, oreTotal, madeIn } from './ore';
 import type { OreCount } from './ore';
 import { cratedAll, madeFor, moveCrated, noteOver, packRoom, readPack, withPack } from './orePack';
 import type { Along } from './orePack';
 import { bayWith } from './racksHere';
+import { isRoll } from './rollKinds';
 import { matOf, twinOf } from './swaps';
 import { noteMade as noteSwap } from './swapsDoc';
 import { noteTaps, tapsOf } from './tapsDoc';
@@ -102,11 +103,13 @@ export const forMe = (crate: Crate, back = noOre()): Cargo => mayTake(crate, get
  *  or they are sold.) */
 export function movable(crate: Crate, way: 'in' | 'out', kind: CargoKind, at: AtCrate, { pack, spare, takes } = atHand(at)): number {
   if (isCan(crate.id) || boxOf(crate) || isGadget(kind)) return 0;
+  // 🧶 (Nothing but rolls goes on a pile of those.)
+  if (way === 'in' && isPile(crate) && !isRoll(kind)) return 0;
   const part = partOf(kind);
   if (way === 'out') return Math.min(unitsOf(forMe(crate, at.back), kind), part ? takes[part] : packRoom(pack));
   if (part && !isCrate(crate.id)) return 0;
   if (bayWith(crate.id) && !mayUse(at.editsRoom())) return 0;
-  const room = Math.max(0, Math.min(CRATE_LIMIT - oreTotal(crate.ore), part ? Infinity : at.left()));
+  const room = Math.max(0, Math.min(limitOf(crate) - oreTotal(crate.ore), part ? Infinity : at.left()));
   return Math.min(part ? spare[part] : unitsOf(pack, kind), unitsOf(crate.owes, kind) + room);
 }
 
@@ -157,6 +160,8 @@ export async function moveCargo(
     const also = (): void => {
       if (bay) noteAtRack(bay, { did: way, crate: id, what: cargo, share: oreTotal(share) });
       noteInStores(crate, way, way === 'in' ? lessOre(cargo, share) : cargo);
+      // 🧶 (Of a pile nothing is left without the last roll.)
+      if (way === 'out' && isPile(crate) && oreTotal(crate.ore) === units) deleteFurnitureItem(id);
     };
     if (!writeMove(crate, way, cargo, { parts: !!partOf(kind), along, also })) return 'unsaved';
     if (way === 'out') noteTaken(crate, units - Math.min(units, unitsOf(at.back, kind)));
@@ -190,7 +195,7 @@ export function thatFits(cargo: Cargo, room: number): OreCount {
     const units = Math.min(cargo[kind], left);
     left -= units;
     return units;
-  }, spoolsIn(cargo));
+  }, madeIn(cargo));
 }
 
 /** What came out of a sack, 🗄️ a drawer, 🧰 a trunk or 🏬 the room's share, and what is still in
@@ -310,7 +315,8 @@ export function putOutAgain(id: string, find: FindSpot): { id: string } | NotOut
   return putOut(id, isCrate(id) ? label : crate.label, find);
 }
 
-function putOut(id: string, label: CrateLabel, find: FindSpot): { id: string } | NotOut {
+/** Put one down that has this on it. */
+export function putOut(id: string, label: CrateLabel, find: FindSpot): { id: string } | NotOut {
   const item = whereToStand(id, find);
   if (typeof item === 'string') return item;
   writeCrate(id, label, item);

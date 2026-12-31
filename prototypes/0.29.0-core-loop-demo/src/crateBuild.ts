@@ -1,9 +1,10 @@
 /**
  * 📦 A crate: an open bin with orange corners, like the storage trunk's, with all that is in
- * it for all to see, a lump of ore, 🧱 a beam, plate, blanket or pipe, or 🧵 a spool of yarn for each unit, and a
+ * it for all to see, a lump of ore, 🧱 a beam, plate, blanket or pipe, 🧵 a spool of yarn or 🧶 a roll of fabric for each unit, and a
  * plate on its front and back that says whose it is and who else it is for. 🛠️ The box of a
  * machine has a lid on it, and its plate says what is in there. 📈 If that came out broken, the lid
- * lies askew, and sparks fly out.
+ * lies askew, and sparks fly out. 🧶 And a pile of fabric is no bin at all: its rolls lie on one another in a cradle, each with its own
+ * knit all around it (rollBuild.ts).
  *
  * World shows what is in it with showCrate, and what is on the plate. Local frame (rot 0):
  * the front is at −z, as at every machine. Pinned by crateBuild.test.ts.
@@ -14,7 +15,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { CARGO, GADGETS, unitsOf, type CargoKind, type GadgetKind } from './cargo';
 import type { Cargo } from './cargo';
 import { lyingSpool } from './coneBuild';
-import { boxOf, type Crate } from './crates';
+import { boxOf, isPile, type Crate } from './crates';
 import { plateWords } from './cratePanel';
 import type { Offer } from './dealHere';
 import { goesTo } from './freight';
@@ -24,7 +25,10 @@ import { MATERIAL_LOOKS } from './materialShapes';
 import { heap } from './minerGear';
 import { MATERIALS } from './moduleBuild';
 import type { MaterialKind } from './moduleBuild';
-import { eachOre, noOre, spoolsIn } from './ore';
+import { eachOre, noOre, rollsIn, spoolsIn } from './ore';
+import { buildRolls, lyingRoll } from './rollBuild';
+import type { RollKind } from './rollKinds';
+import { colorsOf } from './rolls';
 import { yarnLook } from './yarn';
 
 /** The bin, m, and how thick its sides are. */
@@ -74,6 +78,8 @@ interface CrateLook {
   fill(cargo: Cargo): void;
   /** 🛠️ Whether there is a lid on it, 📈 and that askew. */
   shut(isBox: boolean, broken: boolean): void;
+  /** 🧶 These rolls lie there on one another, and no crate; or null. */
+  pile(rolls: readonly RollKind[] | null): void;
   /** What the plate says, in two lines, and in which colors, if not as on any other. */
   say(words: readonly [string, string], colors?: typeof SENT | typeof BROKEN): void;
 }
@@ -83,20 +89,26 @@ const SENT = { ground: '#f5c518', edge: '#14181e', ink: '#14181e', small: '#4a3a
 /** 📈 And of one with something broken in it, too. */
 const BROKEN = { ground: '#14181e', edge: '#ff5a3c', ink: '#f3e6c8', small: '#ff7a5c' } as const;
 
+/** 🧶 What keeps a pile of rolls from rolling away: two rails, with a stop at each end. */
+const CRADLE_Y = 0.045;
+const cradle = (): THREE.BufferGeometry => boxes([-0.27, 0.27].flatMap((x): Box[] => [
+  [0.07, CRADLE_Y, 0.86, x, CRADLE_Y / 2, 0], ...[-1, 1].map((s): Box => [0.07, 0.13, 0.03, x, 0.065, s * 0.425]),
+]));
+
 export function buildCrate({ m, place, attach }: BuildCtx): void {
   const [half, sideY] = [WIDE / 2, (TALL + FLOOR_Y) / 2];
   const high = TALL - FLOOR_Y;
-  place(boxes([
+  const feet = place(boxes([
     ...[-0.29, 0.29].map((x): Box => [0.1, 0.08, WIDE - 0.04, x, 0.04, 0]), [WIDE - 0.02, 0.05, WIDE - 0.02, 0, FLOOR_Y - 0.025, 0],
   ]), m(0x14181e, 0.9, 0.1), 0, 0, 0);
-  place(boxes([
+  const sides = place(boxes([
     // (Two of its sides reach into the others, or light shows through the seams.)
     ...[-1, 1].flatMap((s): Box[] => [[WIDE, high, SIDE, 0, sideY, s * (half - SIDE / 2)], [SIDE, high, WIDE - SIDE, s * (half - SIDE / 2), sideY, 0]]),
     // Ribs, clear of the plates.
     ...[-0.31, 0.31].flatMap((x) => [-1, 1].map((s): Box => [0.05, high - 0.08, 0.016, x, sideY, s * (half + 0.004)])),
     ...[-0.2, 0, 0.2].flatMap((z) => [-1, 1].map((s): Box => [0.016, high - 0.08, 0.05, s * (half + 0.004), sideY, z])),
   ]), m(0xb8bec6, 0.65, 0.35), 0, 0, 0);
-  place(boxes([
+  const corners = place(boxes([
     ...[-1, 1].flatMap((x) => [-1, 1].flatMap((z): Box[] => [
       [0.09, TALL - 0.08, 0.02, x * (half - 0.045), (TALL + 0.08) / 2, z * (half + 0.006)], [0.02, TALL - 0.08, 0.09, x * (half + 0.006), (TALL + 0.08) / 2, z * (half - 0.045)],
     ])),
@@ -123,7 +135,10 @@ export function buildCrate({ m, place, attach }: BuildCtx): void {
   const spool = lyingSpool(MADE_LONG, SPOOL_THICK);
   const [yarn, flecks] = [manyOf(spool.yarn, m(0xffffff, 0.8, 0)), manyOf(spool.flecks, m(0xffffff, 0.6, 0))];
   const cores = manyOf(spool.core, m(0xd8c39a, 0.9, 0));
-  for (const mesh of [yarn, flecks]) mesh.setColorAt(0, new THREE.Color());
+  // 🧶 Rolls of fabric, with bands of the yarn that there is most of beside the first.
+  const roll = lyingRoll(MADE_LONG, SPOOL_THICK);
+  const [cloth, bands, tubes] = [manyOf(roll.cloth, m(0xffffff, 0.95, 0)), manyOf(roll.bands, m(0xffffff, 0.95, 0)), manyOf(roll.core, m(0xb99b6b, 0.9, 0))];
+  for (const mesh of [yarn, flecks, cloth, bands]) mesh.setColorAt(0, new THREE.Color());
   for (const { kind } of GADGETS) made.set(kind, manyOf(GADGET_SHAPES[kind](MADE_LONG, GADGET_HIGH[kind]), gadgetSkin()));
 
   // 🛠️ The lid, with a strap across: as good as not there on any other. (World shows every part of a
@@ -149,6 +164,11 @@ export function buildCrate({ m, place, attach }: BuildCtx): void {
     return spark;
   });
 
+  const rolls = buildRolls(m);
+  rolls.mesh.position.y = CRADLE_Y;
+  attach(rolls.mesh);
+  const rails = place(cradle(), m(0xe8760a, 0.5, 0.4), 0, 0, 0);
+
   const canvas = document.createElement('canvas');
   canvas.width = PLATE.w;
   canvas.height = PLATE.h;
@@ -170,22 +190,27 @@ export function buildCrate({ m, place, attach }: BuildCtx): void {
           const { color, fleck } = yarnLook(kind);
           return Array.from({ length: Math.min(most, unitsOf(cargo, kind)) }, () => [yarn, color, fleck?.color] as const);
         }),
+        ...rollsIn(cargo).flatMap((kind) => {
+          const [color, band] = colorsOf(kind);
+          return Array.from({ length: Math.min(most, unitsOf(cargo, kind)) }, () => [cloth, color, band] as const);
+        }),
         ...heap(eachOre((kind) => cargo[kind]), most, most).map((color) => [ore, color] as const),
       ];
-      const all = [ore, yarn, flecks, cores, ...made.values()];
+      const all = [ore, yarn, flecks, cores, cloth, bands, tubes, ...made.values()];
       for (const mesh of all) mesh.count = 0;
       for (const [i, spot] of ACROSS.filter((at) => at < things.length).entries()) {
         const [mesh, color, fleck] = things[i];
         const at = (mesh === ore ? LUMP_AT : mesh === yarn ? SPOOL_AT : MADE_AT)[spot];
         if (color !== undefined) mesh.setColorAt(mesh.count, tint.set(color));
         mesh.setMatrixAt(mesh.count++, at);
-        if (mesh === yarn) cores.setMatrixAt(cores.count++, at);
+        const [inside, over] = mesh === cloth ? [tubes, bands] : [cores, flecks];
+        if (mesh === yarn || mesh === cloth) inside.setMatrixAt(inside.count++, at);
         if (fleck === undefined) continue;
-        flecks.setColorAt(flecks.count, tint.set(fleck));
-        flecks.setMatrixAt(flecks.count++, at);
+        over.setColorAt(over.count, tint.set(fleck));
+        over.setMatrixAt(over.count++, at);
       }
       for (const mesh of all) mesh.instanceMatrix.needsUpdate = true;
-      for (const { instanceColor } of [ore, yarn, flecks]) instanceColor!.needsUpdate = true;
+      for (const { instanceColor } of [ore, yarn, flecks, cloth, bands]) instanceColor!.needsUpdate = true;
     },
     shut(isBox, broken) {
       for (const part of lid) {
@@ -194,6 +219,11 @@ export function buildCrate({ m, place, attach }: BuildCtx): void {
         part.position.set(broken ? 0.02 : 0, broken ? 0.05 : 0, 0);
       }
       for (const spark of sparks) spark.scale.setScalar(isBox && broken ? 1 : 1e-4);
+    },
+    pile(kinds) {
+      for (const part of [feet, sides, corners, plates]) part.scale.setScalar(kinds ? 1e-4 : 1);
+      rails.scale.setScalar(kinds ? 1 : 1e-4);
+      rolls.show(kinds ?? []);
     },
     say(words, colors) {
       if (words.join('\n') === shown) return;
@@ -204,6 +234,7 @@ export function buildCrate({ m, place, attach }: BuildCtx): void {
   };
   look.fill(noOre());
   look.shut(false, false);
+  look.pile(null);
   plates.userData.crateLook = look;
 }
 
@@ -235,11 +266,13 @@ export function paintPlate(
  *  says nothing of itself. */
 export function showCrate(item: THREE.Object3D, crate: Pick<Crate, 'label' | 'ore'> | undefined, offers: readonly Offer[] = []): void {
   const box = crate ? boxOf(crate) : null;
+  const pile = crate && isPile(crate) ? rollsIn(crate.ore).flatMap((kind) => Array.from({ length: crate.ore[kind] }, () => kind)) : null;
   const colors = crate && goesTo(crate.label) !== null ? SENT : box?.broken ? BROKEN : undefined;
   item.traverse((part) => {
     const look = part.userData.crateLook as CrateLook | undefined;
-    look?.fill(box ? noOre() : crate?.ore ?? noOre());
+    look?.fill(box || pile ? noOre() : crate?.ore ?? noOre());
     look?.shut(box !== null, box?.broken === true);
+    look?.pile(pile);
     look?.say(crate ? plateWords(crate, offers) : ['', ''], colors);
   });
 }

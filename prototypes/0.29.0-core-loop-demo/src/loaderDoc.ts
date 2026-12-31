@@ -52,6 +52,7 @@ import { BAYS, RACK, asBay, bayOf, bayPlace } from './racks';
 import type { Place as Spot } from './racks';
 import { loadIn } from './robotDigDoc';
 import { robotsWorkingOn } from './robotDoc';
+import { hearRollsOf, tellOfRollsIn } from './rollsDoc';
 import { plainOwnerKey } from './roomDeedDoc';
 import { isOut } from './warehouseDoc';
 
@@ -280,7 +281,7 @@ export function loaderLook(view: LoaderView): LoaderLook {
       if (now - at >= HAUL_MS) {
         if (oreTotal(has) === 0 && oreTotal(haul.ore) > 0) return step(side.in, `off ${id} ${at}`, () => end(side.from, haul, 'off'));
         const yard = yardIn(side.to);
-        if (stay && yard.racks.length > 0) return step(side.in === 'here' ? 'ship' : 'here', `put ${as}`, () => put(side.to, yard, haul, has, ship.who));
+        if (stay && yard.racks.length > 0) return step(side.in === 'here' ? 'ship' : 'here', `put ${as}`, () => put(side.from, side.to, yard, haul, has, ship.who));
         if (stay || now - at >= BACK_MS) return step(side.in, `back ${id} ${at}`, () => end(side.from, haul, 'back'));
       }
       onWay = [...onWay, haul];
@@ -392,12 +393,15 @@ function takeUp(from: Side, to: Side, { id, label: was, ore }: Lot, haul: Omit<H
   });
 }
 
-function put({ room, doc }: Side, yard: Yard, { at, as, racks, label, pays }: Haul, has: Cargo, who: Named): void {
+function put({ doc: before }: Side, { room, doc }: Side, yard: Yard, { at, as, racks, label, pays }: Haul, has: Cargo, who: Named): void {
   const [all, some] = [racksFor(yard, racks), racksFor(yard, 'any')];
   // (Where somebody filled the last bay meanwhile it is on top of the rack: racks.ts settleBays.)
   const rack = [...all, ...some].find(({ free }) => free.length > 0) ?? [...all, ...some][0];
   const no = rack.free[0] ?? BAYS.length;
+  // 🧶 (What is on rolls of fabric goes along.)
+  hearRollsOf(before);
   doc.transact(() => {
+    tellOfRollsIn(doc, has);
     const gets = pays ? leastOre(pays.ore, has) : noOre();
     noteBack(label, doc);
     cratesOf(doc).set(`crate:${as}`, label);

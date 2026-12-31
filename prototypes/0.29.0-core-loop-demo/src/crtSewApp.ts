@@ -4,13 +4,13 @@
  * in it.
  *
  * What the buttons do is cutEditor.ts, and what the player keeps is cutsHere.ts, where the SEWING BENCH has it from. The
- * fabric that it lies on is one that they drew, one that every machine has, or a roll in this room.
+ * fabric that it lies on is one that they drew, one that every machine has, or a roll in this room or
+ * in their pack.
  *
  * Keys go to the drawing only while it has the focus: N takes the next piece, the arrows move it, Q and E turn it, and Z
  * takes a step back.
  */
 
-import { boxOf } from './crates';
 import { crates } from './cratesDoc';
 import { me } from './cratesHere';
 import { RULER, button, cellFor, createCadList, el, ensureCadStyles, keptWords, nameInput, pane, pointOn, statusLine } from './crtCad';
@@ -25,6 +25,9 @@ import { KNIT_H, KNIT_W, at, blank, lookOf, unpackStitches, yarnNoOf, type Stitc
 import { knitPicture } from './knitPaint';
 import { keptKnits } from './knitsHere';
 import { PATTERNS } from './knitting';
+import { rollsIn } from './ore';
+import { readPack } from './orePack';
+import { knitOn } from './rolls';
 import { drawPixelText, pixelTextWidth } from './pixelFont';
 
 export interface CrtSewDeps {
@@ -198,9 +201,9 @@ export function mountCrtSew(host: HTMLElement, deps: CrtSewDeps): CrtSewApp {
   };
 
   /** What it can lie on: their own patterns and those of every machine, which are in amber, as they have no colours yet, and
-   *  the rolls that are in this room. */
+   *  the rolls that are in this room, or that they have with them. */
   function allFabrics(): Fabric[] {
-    const rolls = crates().flatMap((crate) => (crate.stands && boxOf(crate)?.knit) || []);
+    const rolls = rollsIn(readPack(), ...crates().filter(({ stands }) => stands).map(({ ore }) => ore)).flatMap((kind) => knitOn(kind) ?? []);
     const all = [...keptKnits().map(({ knit }) => knit), ...rolls, ...PATTERNS];
     return all.filter((one, i) => all.findIndex((other) => isSame(one, other)) === i);
   }

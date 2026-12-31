@@ -1,6 +1,6 @@
 /**
  * 🎒 The backpack on a fox's back (backpack.ts): a sack of teal canvas, higher the fuller it
- * is, with lumps of what is in it at its top. The rig wears it (voxelCharacter.ts wearPack).
+ * is, with lumps of what is in it at its top, 🧵 or spools of yarn, 🧶 or rolls of fabric. The rig wears it (voxelCharacter.ts wearPack).
  *
  * Built in the frame of the torso: the fox looks along +z, and stands 1.03 m under the origin.
  * Pinned by backpackBuild.test.ts.
@@ -9,7 +9,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { LUMPS, type PackLook } from './backpack';
+import { lyingSpool } from './coneBuild';
 import { oreInfo } from './ore';
+import { lyingRoll } from './rollBuild';
+import { isRoll } from './rollKinds';
+import { colorsOf } from './rolls';
+import { isYarn, yarnLook } from './yarn';
 
 const CANVAS = 0x2f8f9d;
 const LEATHER = 0x8a5230;
@@ -34,24 +39,57 @@ const STRAP = [
   [0.36, -0.02, 0.27], [0.43, -0.11, 0.17], [0.46, -0.14, 0], [0.42, -0.14, -0.15], [0.33, -0.14, -0.25], [0.24, -0.12, -0.44],
 ] as const;
 
-/** Lumps of ore that look out of the top of a sack, none of them shown yet. `deep`: how much
- *  deeper it is than a backpack. */
-export function lumpsAtTop(material: THREE.Material, deep = 1): THREE.InstancedMesh {
-  const lumps = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.085, 0), material, LUMPS);
-  for (const [i, [x, y, z]] of TOP.entries()) {
-    lumps.setMatrixAt(i, new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(i * 1.7, i * 2.4, 0)).setPosition(x, y, z * deep));
-    lumps.setColorAt(i, new THREE.Color());
-  }
-  // As far as all of them go: that is worked out once, however few there are then.
-  lumps.computeBoundingSphere();
-  lumps.count = 0;
-  return lumps;
-}
+/** 🧵 A spool of yarn or 🧶 a roll of fabric is no lump there, but a small one of those: so long and so thick, m, and each lies a
+ *  little askew. */
+const MADE = { long: 0.23, thick: 0.13 } as const;
+const CARDBOARD = 0xc8ae7e;
 
-export function showLumps(lumps: THREE.InstancedMesh, look: PackLook): void {
-  lumps.count = look.length;
-  for (const [i, kind] of look.entries()) lumps.setColorAt(i, new THREE.Color(oreInfo(kind).color));
-  lumps.instanceColor!.needsUpdate = true;
+/** How to have the lumps of a sack be these. */
+const shows = new WeakMap<THREE.InstancedMesh, (look: PackLook) => void>();
+export const showLumps = (lumps: THREE.InstancedMesh, look: PackLook): void => shows.get(lumps)!(look);
+
+/** Lumps of ore that look out of the top of a sack, none of them shown yet, with the spools and rolls among them as parts of it.
+ *  `deep`: how much deeper it is than a backpack. */
+export function lumpsAtTop(material: THREE.Material, deep = 1): THREE.InstancedMesh {
+  const lumpAt = TOP.map(([x, y, z], i) => new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(i * 1.7, i * 2.4, 0)).setPosition(x, y, z * deep));
+  const madeAt = TOP.map(([x, y, z], i) => new THREE.Matrix4().makeRotationY(((i * 5) % 7 - 3) * 0.13).setPosition(x, y - MADE.thick / 2, z * deep));
+  const manyOf = (geometry: THREE.BufferGeometry, at: readonly THREE.Matrix4[]): THREE.InstancedMesh => {
+    const mesh = new THREE.InstancedMesh(geometry, material, LUMPS);
+    for (const [i, spot] of at.entries()) mesh.setMatrixAt(i, spot);
+    mesh.setColorAt(0, new THREE.Color());
+    // As far as all of them go: that is worked out once, however few there are then.
+    mesh.computeBoundingSphere();
+    mesh.count = 0;
+    return mesh;
+  };
+  const lumps = manyOf(new THREE.IcosahedronGeometry(0.085, 0), lumpAt);
+  const [spool, roll] = [lyingSpool(MADE.long, MADE.thick), lyingRoll(MADE.long, MADE.thick)];
+  const [yarn, cloth] = [[spool.yarn, spool.core, spool.flecks], [roll.cloth, roll.core, roll.bands]].map((of) => of.map((part) => manyOf(part, madeAt)));
+  for (const part of [...yarn, ...cloth]) part.userData.disposeInstances = () => part.dispose();
+  lumps.add(...yarn, ...cloth);
+
+  const all = [lumps, ...yarn, ...cloth];
+  const tint = new THREE.Color();
+  const put = (mesh: THREE.InstancedMesh, at: THREE.Matrix4, color: number): void => {
+    mesh.setMatrixAt(mesh.count, at);
+    mesh.setColorAt(mesh.count++, tint.set(color));
+  };
+  shows.set(lumps, (look) => {
+    for (const mesh of all) mesh.count = 0;
+    for (const [i, kind] of look.entries()) {
+      if (!isYarn(kind) && !isRoll(kind)) {
+        put(lumps, lumpAt[i], oreInfo(kind).color);
+        continue;
+      }
+      const [main, core, bands] = isYarn(kind) ? yarn : cloth;
+      const [color, band] = isYarn(kind) ? [yarnLook(kind).color, yarnLook(kind).fleck?.color] : colorsOf(kind);
+      put(main, madeAt[i], color);
+      put(core, madeAt[i], CARDBOARD);
+      if (band !== undefined) put(bands, madeAt[i], band);
+    }
+    for (const mesh of all) mesh.instanceMatrix.needsUpdate = mesh.instanceColor!.needsUpdate = true;
+  });
+  return lumps;
 }
 
 export class Backpack {
@@ -85,9 +123,9 @@ export class Backpack {
 
   dispose(): void {
     this.group.removeFromParent();
-    this.lumps.dispose();
     this.group.traverse((part) => {
       if (!(part instanceof THREE.Mesh)) return;
+      if (part instanceof THREE.InstancedMesh) part.dispose();
       part.geometry.dispose();
       if (part.material !== this.edge) part.material.dispose();
     });

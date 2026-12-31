@@ -9,7 +9,7 @@
  * players dig them (oreRocks.ts rareOn). Yarn is dyed with them, in colours that nothing else gives.
  * 🧵 Yarn is counted with them, too, spool by spool: a SPINNING MACHINE makes it (yarn.ts), and there are thousands of
  * kinds of it. So those are not in the list, and are no more in a count than there are any of: `kindsIn` has all that is
- * in one.
+ * in one. 🧶 And rolls of fabric, of which there are as many kinds as anybody draws (rolls.ts).
  *
  * Kept apart from the building materials themselves (moduleBuild.ts): those
  * are counted in a room's own records, whose reader refuses a kind it does not
@@ -19,6 +19,7 @@
  */
 
 import type { DigSite } from './stations';
+import { isRoll, rollInfo, type RollKind } from './rollKinds';
 import { isYarn, yarnInfo, type YarnKind } from './yarn';
 
 /** 🌟 What there is only now and then. */
@@ -27,17 +28,20 @@ export type RareKind = 'cobalt' | 'gold' | 'willemite';
 export type DugKind = 'iron' | 'silica' | 'copper' | 'anorthite' | 'ice' | RareKind;
 /** …and all that goes into a pack, and is in the list. */
 export type ListedKind = DugKind | 'cotton';
-/** 🧵 And yarn. */
-export type OreKind = ListedKind | YarnKind;
+/** 🧵 And yarn, and 🧶 rolls of fabric. */
+export type MadeKind = YarnKind | RollKind;
+export type OreKind = ListedKind | MadeKind;
 
-/** A count of each ore, 🧵 and of what yarn there is. */
-export type OreCount = Record<ListedKind, number> & { [yarn: YarnKind]: number };
+/** A count of each ore, 🧵 and of what yarn and fabric there is. */
+export type OreCount = Record<ListedKind, number> & { [yarn: YarnKind]: number } & { [roll: RollKind]: number };
 /** …or of some of that. */
-export type SomeOre = Partial<Record<ListedKind, number>> & { [yarn: YarnKind]: number };
+export type SomeOre = Partial<Record<ListedKind, number>> & { [yarn: YarnKind]: number } & { [roll: RollKind]: number };
 
 export interface OreInfo {
   kind: OreKind;
   name: string;
+  /** What more than one of them are called, if not the same. */
+  many?: string;
   /** Its seams and crystals, and its name on a screen. */
   color: number;
   css: string;
@@ -67,15 +71,22 @@ export const MINED = DUG.filter((ore) => !ore.rare);
 /** 🧵 The kinds of yarn that there are any of in these counts, by their names. */
 export const spoolsIn = (...counts: OreCount[]): YarnKind[] =>
   [...new Set(counts.flatMap((ore) => Object.keys(ore).filter((kind): kind is YarnKind => isYarn(kind) && ore[kind] > 0)))].sort((a, b) => (yarnInfo(a).name < yarnInfo(b).name ? -1 : 1));
-/** All that can be in such counts, one after the other: what is in the list, and what yarn there is of it. */
-export const kindsIn = (...counts: OreCount[]): readonly OreInfo[] => [...ORES, ...spoolsIn(...counts).map(yarnInfo)];
+/** 🧶 The same for rolls of fabric. */
+export const rollsIn = (...counts: OreCount[]): RollKind[] =>
+  [...new Set(counts.flatMap((ore) => Object.keys(ore).filter((kind): kind is RollKind => isRoll(kind) && ore[kind] > 0)))].sort((a, b) => (`${rollInfo(a).name} ${a}` < `${rollInfo(b).name} ${b}` ? -1 : 1));
+/** All of these that are not in the list. */
+export const madeIn = (...counts: OreCount[]): MadeKind[] => [...spoolsIn(...counts), ...rollsIn(...counts)];
+/** All that can be in such counts, one after the other: what is in the list, and what yarn and fabric there is of it. */
+export const kindsIn = (...counts: OreCount[]): readonly OreInfo[] => [...ORES, ...madeIn(...counts).map(oreInfo)];
+/** So many of a kind, in words. */
+export const oreName = ({ name, many = name }: OreInfo, units: number): string => (units === 1 ? name : many);
 
 export const isRare = (kind: OreKind): kind is RareKind => RARE.some((ore) => ore.kind === kind);
 
 export function oreInfo(kind: DugKind): (typeof DUG)[number];
 export function oreInfo(kind: OreKind): OreInfo;
 export function oreInfo(kind: OreKind): OreInfo {
-  return ORES.find((o) => o.kind === kind) ?? yarnInfo(kind as YarnKind);
+  return ORES.find((o) => o.kind === kind) ?? (isRoll(kind) ? rollInfo(kind) : yarnInfo(kind as YarnKind));
 }
 
 export function noOre(): OreCount {
@@ -87,10 +98,10 @@ export function oreOf(some: SomeOre): OreCount {
   return { ...noOre(), ...some };
 }
 
-/** One count out of whatever `of` says for each kind, 🧵 and for each yarn in `yarns`. */
-export function eachOre(of: (kind: OreKind) => number, yarns: readonly YarnKind[] = []): OreCount {
+/** One count out of whatever `of` says for each kind, 🧵 and for each yarn or roll in `made`. */
+export function eachOre(of: (kind: OreKind) => number, made: readonly MadeKind[] = []): OreCount {
   const out = noOre();
-  for (const kind of [...ORES.map((ore) => ore.kind), ...yarns]) out[kind] = of(kind);
+  for (const kind of [...ORES.map((ore) => ore.kind), ...made]) out[kind] = of(kind);
   return out;
 }
 
@@ -135,7 +146,7 @@ export function listed(parts: readonly string[]): string {
 export const upper = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
 
 /** "12 iron ore", "5 silica" and so on, of each kind that there is any of. */
-export const orePiles = (ore: OreCount): string[] => kindsIn(ore).filter((o) => ore[o.kind] > 0).map((o) => `${ore[o.kind]} ${o.name}`);
+export const orePiles = (ore: OreCount): string[] => kindsIn(ore).filter((o) => ore[o.kind] > 0).map((o) => `${ore[o.kind]} ${oreName(o, ore[o.kind])}`);
 
 /** "12 iron ore, 5 silica and 3 copper ore"; '' for none at all. */
 export function oreList(ore: OreCount): string {

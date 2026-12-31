@@ -65,7 +65,7 @@ export function benchKindOf(id: string): BenchKind | null {
 /** The player's own crates here that something can come out of: that stand here, and are neither on their
  *  way nor boxes. The fullest of building materials last, so that the small rests go first. */
 const ownCrates = (): Crate[] => crates()
-  .filter((crate) => crate.stands && isCrate(crate.id) && isMine(crate) && !crate.label.co && !goesTo(crate.label) && !boxOf(crate))
+  .filter((crate) => crate.stands && isCrate(crate.id) && isMine(crate) && !crate.label.co && !goesTo(crate.label) && !boxOf(crate) && !crate.label.pile)
   .sort((a, b) => unitsOfParts(partsIn(a.ore)) - unitsOfParts(partsIn(b.ore)));
 
 /** What a player can work with here. */

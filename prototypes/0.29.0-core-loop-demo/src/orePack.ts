@@ -22,7 +22,7 @@
  * knows which of the crates that were sent somewhere got there (freightHere.ts), 🧬 and what its
  * player had in their arms as they beamed out of a room where it can't stand (leftBehind.ts). 🧵 And
  * it has their clothes, each with its box as it was in their arms, and which of them they wear
- * (closetHere.ts).
+ * (closetHere.ts). 🧶 What is on the rolls of fabric in it is kept beside it (rollsKept.ts).
  *
  * All of this browser's tabs share it: they change it inside withPack, one at a
  * time. Whatever is stored is read as whole units within the limit.
@@ -36,6 +36,7 @@ import { addMaterialsTo, isMaterials, noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
 import { ORES, asOreCount, kindsIn, lessOre, moreOre, mostOre, noOre, oreOf, oreTotal } from './ore';
 import type { OreCount, OreKind, SomeOre } from './ore';
+import { hearOfRolls, keepRolls } from './rollsKept';
 import { asRound, type Round } from './swaps';
 
 /** Units of ore a pack holds. */
@@ -186,6 +187,7 @@ function read(): Pack {
   try {
     const text = localStorage.getItem(KEY) ?? 'null';
     if (text === seen?.text) return seen.pack;
+    hearOfRolls(text);
     const { id, made: from, took: out, melted, drawn, fuel, split, crates: crated, parts, arms, moved, moves: last, over, waits, closet, wears, ...held } = (JSON.parse(text) ?? {}) as Record<string, unknown>;
     let room = PACK_LIMIT;
     // An ore that only a later version knows stays in too: it would be lost as
@@ -220,11 +222,14 @@ function read(): Pack {
 
 function write({ ore, id, made, took, melted, drawn, fuel, split, crates, parts, arms, moved, moves, over, waits, closet, wears }: Pack): boolean {
   try {
-    localStorage.setItem(KEY, JSON.stringify({
+    const text = JSON.stringify({
       ...ore, id, made: Object.fromEntries(made), took: Object.fromEntries(took), melted: Object.fromEntries(melted), drawn: Object.fromEntries(drawn),
       fuel: Object.fromEntries(fuel), split: Object.fromEntries(split), crates: Object.fromEntries(crates), parts: Object.fromEntries(parts), arms, moved, moves,
       over: Object.fromEntries(over), waits, ...(closet.length > 0 && { closet, wears }),
-    }));
+    });
+    // 🧶 (What is on the rolls in it first: nobody could tell any more, otherwise.)
+    if (!keepRolls(text, () => JSON.stringify([ore, arms, waits]))) return false;
+    localStorage.setItem(KEY, text);
   } catch {
     return false;
   }
