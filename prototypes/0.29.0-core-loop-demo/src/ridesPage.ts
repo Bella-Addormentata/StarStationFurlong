@@ -38,6 +38,10 @@ export interface Wants {
   offers: readonly Lift[];
   /** Where the ship is that comes for them, if it is there. */
   isAt: Whereabouts;
+  /** What that driver asks for is in the fare box (faresHere.ts), as far as they can see, and so many units of it they
+   *  have with them. */
+  isPaid: boolean;
+  has: number;
 }
 
 /** Whoever drives others. */
@@ -58,6 +62,8 @@ export interface Drives {
   others: readonly { lift: Lift; ride: Ride | null }[];
   /** Whom they come for, and what that one's request says now, if that is known. */
   coming: { lift: Lift; ride: Ride | null } | null;
+  /** …is what they asked for in the fare box (faresHere.ts)? */
+  isPaid: boolean;
   /** …and has that one given them their passes? */
   hasPasses: boolean;
   /** The flight with their rider is under FLIGHT PLANS. */
@@ -185,11 +191,11 @@ function offerCard(lift: Lift, { sure, isFriend }: RidesPage): string {
 }
 
 /** The two ways in which a ride ends, each of them asked for twice: nobody can take that back. */
-function endings(over: string, off: string, sure: string, who: string): string[] {
+function endings(over: string, off: string, sure: string, who: string, pays = ''): string[] {
   if (sure !== over && sure !== off) return [panelButton('✓ WE ARE THERE', over), panelChips([panelChip('CALL IT OFF', off)])];
   const yes = sure === over ? 'YES, WE ARE THERE' : `YES, CALL IT OFF WITH ${esc(who.toUpperCase())}`;
   return [
-    panelLine(sure === over ? 'Then your ride together is over, for both of you.' : 'Then you don’t go together after all.', PANEL_BAD),
+    panelLine(sure === over ? `Then your ride together is over, for both of you.${pays}` : 'Then you don’t go together after all.', PANEL_BAD),
     panelChips([panelChip(yes, `yes:${sure}`), panelChip('NO', 'no')]),
   ];
 }
@@ -202,14 +208,26 @@ function comesWords(lift: Lift, isAt: Whereabouts): string {
   return `${name} comes for you with ${shipOf(lift)}, ${thereWords(lift)}.`;
 }
 
-function ridePart(ride: Ride, { picked, offers, isAt }: Wants, page: RidesPage): string[] {
+/** What the driver gets, and where that is now. */
+function fareLines({ fare, name }: Lift, { isPaid, has }: Wants): string[] {
+  if (!fare) return [panelLine('They ask for nothing.')];
+  if (isPaid) return [panelLine(`${fareWords(fare)} is in the fare box. ${esc(name)} gets it as you arrive together.`, PANEL_GOOD)];
+  return [
+    panelLine(`They ask for ${fareWords(fare)}. It goes into the fare box as you come aboard, and ${esc(name)} gets it as you arrive together.`),
+    says(has < fare.units ? `You have ${has > 0 ? `only ${fareWords({ ...fare, units: has })}` : 'none of that'} with you.` : ''),
+  ];
+}
+
+function ridePart(ride: Ride, wants: Wants, page: RidesPage): string[] {
+  const { picked, offers, isAt } = wants;
   const { now, sure } = page;
   const where = panelLine(route(ride.from, ride.to), 'color:#f0c060;');
   if (picked && picked.comes > 0) {
     return [
       where,
-      panelLine(`${comesWords(picked, isAt)} They ask for ${fareWords(picked.fare)}.`, PANEL_GOOD),
-      ...endings(OVER_RIDE, OFF_RIDE, sure, picked.name),
+      panelLine(comesWords(picked, isAt), PANEL_GOOD),
+      ...fareLines(picked, wants),
+      ...endings(OVER_RIDE, OFF_RIDE, sure, picked.name, wants.isPaid ? ` ${esc(picked.name)} gets the fare.` : ''),
     ];
   }
   if (ride.picked) {
@@ -277,6 +295,12 @@ const otherCard = ({ lift, ride }: Drives['others'][number]): string => card([
   takeBack(lift),
 ]);
 
+/** Is it in the box? (Aboard, their game knows.) */
+function driverFare(fare: Fare | null, who: string, { ship, isPaid }: Drives): string {
+  if (!fare || !ship) return '';
+  return isPaid ? panelLine(`${fareWords(fare)} is in the fare box. You get it as you arrive together.`, PANEL_GOOD) : panelLine(`The fare box is empty. The fare goes in as ${esc(who)} comes aboard with it.`);
+}
+
 function dutyPart(drives: Drives, page: RidesPage): string[] {
   const { ship, duty, requests, more, coming } = drives;
   if (coming) {
@@ -284,7 +308,11 @@ function dutyPart(drives: Drives, page: RidesPage): string[] {
     const who = ride?.name ?? 'them';
     return [
       ride ? panelLine(route(ride.from, ride.to), 'color:#f0c060;') : '',
-      panelLine(`You come for ${esc(who)}, for ${fareWords(lift.fare)}. Fly ${ride ? `to ${esc(ride.from.name)}` : 'there'}, dock, and take them along.`, PANEL_GOOD),
+      // (With the fare in the box, they have come aboard.)
+      panelLine(drives.isPaid
+        ? `You take ${esc(who)} along, for ${fareWords(lift.fare)}. Fly ${ride ? `to ${esc(ride.to.name)}` : 'there'}, and dock.`
+        : `You come for ${esc(who)}, for ${fareWords(lift.fare)}. Fly ${ride ? `to ${esc(ride.from.name)}` : 'there'}, dock, and take them along.`, PANEL_GOOD),
+      driverFare(lift.fare, who, drives),
       panelLine(drives.hasPasses ? `You have a pass to both stations${drives.hasPlan ? ', and where to fly is under FLIGHT PLANS' : ''}.` : 'Their game gives you a pass to both stations as soon as it can.'),
       ...endings(OVER_LIFT, OFF_LIFT, page.sure, who),
     ];

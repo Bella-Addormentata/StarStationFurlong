@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  DRAWERS, MAX_NAMED, asCrateCount, asCrateLabel, berthOf, bunkOf, drawerNoOf, inCrate, isCrate, isDrawer, isLeftBy, isMat, isPiece, isSack, isShare, isSwap, isTrunk, mayOpen, mayTake, moreCount, mostCount, noCount, opened, shareIdOf, toPickFrom, trunkIdOf, isTill, tillIdOf,
+  DRAWERS, MAX_NAMED, asCrateCount, asCrateLabel, berthOf, bunkOf, drawerNoOf, inCrate, isCrate, isDrawer, isLeftBy, isMat, isPiece, isSack, isShare, isSwap, isTrunk, mayOpen, mayTake, moreCount, mostCount, noCount, opened, shareIdOf, toPickFrom, trunkIdOf, isTill, tillIdOf, fareIdOf, isFare,
 } from './crates';
 import type { CrateLabel } from './crates';
 import { noOre, oreOf } from './ore';
@@ -198,5 +198,31 @@ describe('🗄️ the label of a drawer', () => {
     const ids = [tillIdOf('home', listing), tillIdOf('ship', listing), ...[{ seller: 'bo' }, { id: 'two' }, { seller: 'anno', id: 'ne' }].map((other) => tillIdOf('home', { ...listing, ...other }))];
     expect([new Set(ids).size, ids.every((id) => /^sale-[0-9a-f]{14}$/.test(id) && isTill(id) && !isPiece(id))]).toEqual([5, true]);
     expect(tillIdOf('home', { ...listing, rev: 2 } as typeof listing)).toBe(ids[0]);
+  });
+
+  it('🚕 is what the fare of a ride is called by every game, for each offer and ship another', () => {
+    // (And under this.)
+    const ids = [['ship', 'ben', 'one'], ['bus', 'ben', 'one'], ['ship', 'bo', 'one'], ['ship', 'ben', 'two'], ['ship', 'beno', 'ne']].map(([room, who, lift]) => fareIdOf(room, { who, lift }));
+    expect(ids[0]).toBe('fare-0a0c285091f19d');
+    expect([new Set(ids).size, ids.every((id) => /^fare-[0-9a-f]{14}$/.test(id) && isFare(id) && !isPiece(id))]).toEqual([5, true]);
+  });
+});
+
+describe('🚕 the fare of a ride', () => {
+  const [ann, ben] = [{ key: 'ann-key', name: 'Ann' }, { key: 'ben-key', name: 'Ben' }];
+  const fare = { who: ben, lift: 'lift-1', at: 'mill' };
+  const box = (more: object = {}) => ({ by: ann, at: 1, opens: [], fare: { ...fare, ...more } });
+
+  it('is whose it was until they are there, and then the driver\'s', () => {
+    for (const [more, whose] of [[{}, 'ann-key'], [{ rode: true }, 'ann-key'], [{ rode: true, there: true }, 'ben-key']] as const) {
+      expect(['ann-key', 'ben-key', 'cy-key'].filter((key) => mayOpen(box(more) as never, key))).toEqual([whose]);
+    }
+  });
+  it('is read as others wrote it, or as none', () => {
+    for (const more of [{}, { rode: true }, { rode: true, there: true }]) expect(asCrateLabel(box(more))).toEqual(box(more));
+    expect(asCrateLabel(box({ rode: 1, there: 'yes', more: 7 }))).toEqual(box());
+    const { fare: _, ...none } = box();
+    for (const junk of [{ who: null }, { who: { key: '' } }, { lift: 7 }, { lift: '' }, { at: undefined }, { at: 'x'.repeat(129) }]) expect(asCrateLabel(box(junk))).toEqual(none);
+    for (const junk of [null, 7, 'ben']) expect(asCrateLabel({ ...none, fare: junk })).toEqual(none);
   });
 });

@@ -62,7 +62,7 @@ describe('🚕 RIDES', () => {
     const news = await live(6);
     expect(news).toEqual([expect.stringMatching(/^Ben: 🚕 Ann takes your offer\./), expect.stringMatching(/^Ann: 🚕 Ben comes for you with The Ben, there at about \d\d:\d\d\.$/), 'Ben: 🚖 Ann gave you passes to Hub and Mill. Where to fly is in PLANS on your phone.']);
     expect(ann.page()).toMatch(/Ben comes for you with The Ben, there at about \d\d:\d\d\. They ask for 10 iron ore\./);
-    expect(ben.page()).toContain('Hub → Mill You come for Ann, for 10 iron ore. Fly to Hub, dock, and take them along. You have a pass to both stations, and');
+    expect(ben.page()).toContain('Hub → Mill You come for Ann, for 10 iron ore. Fly to Hub, dock, and take them along. The fare box is empty. The fare goes in as Ann comes aboard with it. You have a pass to both stations, and');
 
     expect(await ben.press('over lift')).toContain('YES, WE ARE THERE NO');
     await ben.press('yes:over lift');

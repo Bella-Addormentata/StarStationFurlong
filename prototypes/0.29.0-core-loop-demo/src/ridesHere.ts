@@ -31,7 +31,7 @@ export const LIFT_STANDS_MS = 10 * MINUTE;
 const LIFT_LASTS_MS = 30 * MINUTE;
 /** So long both stand, once they go together: more than any two flights take. (Between the highest two orbits one can
  *  leave every ten hours, and flies for almost two.) */
-const TOGETHER_MS = 48 * 60 * MINUTE;
+export const TOGETHER_MS = 48 * 60 * MINUTE;
 /** Whoever picked an offer waits so long for an answer, which the driver's game gives by itself. And so long a game has
  *  to have had the board open before it calls anything too late: it may not have heard yet of what was said while it was
  *  closed, or asleep. */
@@ -174,10 +174,11 @@ export function endTogether(as: 'rider' | 'driver'): void {
   if (lift) endLift(lift, DONE);
 }
 
-/** Did a ride that they asked for end, with this driver: was it over as they were there, or is it off? Null while it goes
- *  on, or as long as nobody can tell. */
+/** Is the ride that they asked for on, with this driver? Null as long as nobody can tell. */
+export const isOnWith = (lift: string): boolean | null => (boardState() !== 'live' || boardUnread() > 0 ? null : whoComes()?.entry.id === lift);
+/** …or how did it end: was it over as they were there, or is it off? Null while it goes on, or as long as nobody can tell. */
 export function howEnded({ ride, lift }: { ride: string; lift: string }): 'done' | 'off' | null {
-  if (boardState() !== 'live' || boardUnread() > 0 || whoComes()?.entry.id === lift) return null;
+  if (isOnWith(lift) !== false) return null;
   // (Where the driver said so, this game has said it, too, by now.)
   return lastWord(getIdentityPub() ?? '', ride)?.state === DONE ? 'done' : 'off';
 }

@@ -22,7 +22,8 @@
  * the tanks of the module it stands in, and no ore (gasCan.ts). 📮 A crate can be sent
  * somewhere, for whoever goes there to take it along (freight.ts), and what they get for that
  * is in one of their own, too (payHere.ts). 🏷️ And so is what others paid somebody here for goods
- * out of their crates (dealHere.ts): one for each listing (market.ts).
+ * out of their crates (dealHere.ts): one for each listing (market.ts). 🚕 And the fare that whoever
+ * is flown somewhere puts down aboard the ship (faresHere.ts).
  *
  * 🚀 A player can make one of theirs a company's. Then nobody is named on it any more: who may
  * open it is in the company's book (companyStores.ts).
@@ -103,6 +104,10 @@ export interface CrateLabel {
    *  a knit on it (knitting.ts), 🧵 or is a garment by now (garment.ts). 🔌 A machine has its motors and control boards
    *  among its `goods`. And a crate with such in it says that they were made here, until who made them has seen it. */
   holds?: { kind: string; parts: Materials; broken?: true; counted?: true; goods?: OreCount; knit?: Knit; garment?: Garment };
+  /** 🚕 It is the fare of a ride (faresHere.ts), which `by` put down for `who` as they came aboard their ship: for which
+   *  offer that was, and to which station, by its welcome room. They fly together since (`rode`), and were `there`: then
+   *  it is the driver's. */
+  fare?: { who: Named; lift: string; at: string; rode?: true; there?: true };
   /** 🧶 It is no bin, but rolls of fabric that lie on one another (pilesHere.ts). */
   pile?: true;
 }
@@ -144,6 +149,8 @@ export const isPay = (id: string): boolean => id.startsWith('pay-');
 export const isSwap = (id: string): boolean => id.startsWith('swap-');
 /** 🏷️ …or what others paid somebody for goods? */
 export const isTill = (id: string): boolean => id.startsWith('sale-');
+/** 🚕 …or the fare of a ride? */
+export const isFare = (id: string): boolean => id.startsWith('fare-');
 /** What players call a piece like that. */
 export const nameOf = (id: string): string => (isCan(id) ? 'gas can' : isSack(id) ? 'sack' : 'crate');
 /** 🧶 Is it a pile of fabric? (Who plays an older version may have put something else in it: then it is a crate, with all that.) */
@@ -165,6 +172,8 @@ export const shareIdOf = (room: string): string => `share-${hash53(JSON.stringif
 export const payIdOf = (room: string, key: string): string => `pay-${hash53(JSON.stringify([room, key]))}`;
 /** 🏷️ And for what others paid in it for what a player has listed. */
 export const tillIdOf = (room: string, { seller, id }: { seller: string; id: string }): string => `sale-${hash53(JSON.stringify([room, seller, id]))}`;
+/** 🚕 And for the fare that goes with a driver's offer, aboard their ship. */
+export const fareIdOf = (room: string, { who, lift }: { who: string; lift: string }): string => `fare-${hash53(JSON.stringify([room, who, lift]))}`;
 /** Whose the room's own are: the room's. */
 export const THE_ROOM: Named = { key: 'room', name: 'The room' };
 
@@ -205,8 +214,9 @@ export function boxOf({ label: { holds }, ore }: Pick<Crate, 'label' | 'ore'>): 
   return parts && oreTotal(lessOre(ore, parts)) + oreTotal(lessOre(parts, ore)) === 0 ? holds : null;
 }
 
-/** May the player with this key take out whatever is in it? */
-export function mayOpen({ by, opens }: CrateLabel, key: string): boolean {
+/** May the player with this key take out whatever is in it? (🚕 A fare is whose it was until they are there.) */
+export function mayOpen({ by, opens, fare }: CrateLabel, key: string): boolean {
+  if (fare) return (fare.there ? fare.who.key : by.key) === key;
   return by.key === key || opens === 'all' || opens.some((one) => one.key === key);
 }
 
@@ -285,16 +295,23 @@ function asPaid(value: unknown): CrateLabel['paid'] | null {
   return named && got && oreTotal(got) > 0 ? { who: named, ore: got } : null;
 }
 
+/** 🚕 …and whose fare it is, for which ride. */
+function asFare(value: unknown): CrateLabel['fare'] | null {
+  const { who, lift, at, rode, there } = (value ?? {}) as Partial<Record<keyof NonNullable<CrateLabel['fare']>, unknown>>;
+  const driver = asNamed(who);
+  return driver && isId(lift) && isId(at) ? { who: driver, lift, at, ...(rode === true && { rode }), ...(there === true && { there }) } : null;
+}
+
 /** A crate's label out of a room's record, or null for anything else. */
 export function asCrateLabel(value: unknown): CrateLabel | null {
-  const { by, at, opens, berth, turn, to, pays, came, paid, left, co, holds, pile } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
+  const { by, at, opens, berth, turn, to, pays, came, paid, left, co, holds, pile, fare } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
   const [owner, sent] = [calledUpTo(co === true ? MAX_COMPANY : MAX_NAME, by), asSent(to)];
   if (!owner || !isTime(at)) return null;
-  const [pay, brought, got, boxed] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid), asHolds(holds)];
+  const [pay, brought, got, boxed, rides] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid), asHolds(holds), asFare(fare)];
   return {
     by: owner, at, opens: co === true ? [] : asOpens(opens), ...(isBerth(berth) && { berth }), ...(isTurn(turn) && { turn }),
     ...(sent && { to: sent }), ...(brought ? { came: brought } : pay && oreTotal(pay) > 0 && { pays: pay }), ...(got && { paid: got }), ...(left === true && { left }), ...(co === true && { co }),
-    ...(boxed && { holds: boxed }), ...(pile === true && { pile }),
+    ...(boxed && { holds: boxed }), ...(pile === true && { pile }), ...(rides && { fare: rides }),
   };
 }
 
