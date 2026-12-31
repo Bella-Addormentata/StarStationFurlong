@@ -56,6 +56,14 @@ import { bindLoadsDoc } from "./loadsDoc";
 import { tendLoads } from "./loadsHere";
 import { bindSpinningDoc } from "./spinningDoc";
 import { bindSuitDoc, setSuitWearers } from "./suitDoc";
+import { bindRadioDoc, radioKeyFor, tellRadioKey } from "./radioDoc";
+import { getRadio, getRadioSound, initRadio } from "./radioSet";
+import { isSignedBy } from "./signedOnce";
+import { renderRadioApp } from "./radioApp";
+import { mountRadioCorner, pressRadioKey } from "./radioReadout";
+import { chestOf } from "./radioPanel";
+import type { ChestRadio } from "./suitBuild";
+import type { RadioPlace } from "./radioHere";
 import { subscribeSuitOn, suitAt, suitOn, tendSuit } from "./suitsHere";
 import { missingOf } from "./suit";
 import { setOutside, setSuitless, tendAirlock } from "./airlockHere";
@@ -243,6 +251,7 @@ import {
   cargoLeft,
   clearShipArrivalNote,
   findDevice,
+  holotableStation,
   isShipReady,
   noteShipArrival,
   setDepartureBoardSource,
@@ -4245,6 +4254,7 @@ async function joinRoomAtEpoch(
   bindMovesDoc(sync.doc); // ✋ …and what of it players picked up and set down
   bindMachiningDoc(sync.doc); // ⚙️ …and what is cut, rolled and bent on its metal machines
   bindSuitDoc(sync.doc); // 👩‍🚀 …and its space suits and its airlock
+  bindRadioDoc(sync.doc); // 📻 …and the key to the radio of its station
   bindSpinningDoc(sync.doc); // 🧵 …and what its spinning machines spin
   bindLoadsDoc(sync.doc); // 🧺 …and what players put into both
   bindWarehouseDoc(sync.doc); // 🏬 …and what holds for its racks
@@ -4580,6 +4590,22 @@ async function joinRoomAtEpoch(
       transport: nodeCallTransport(resolveBridgeBootstrap),
       store: localStorage,
     }).start();
+    // 📻 The radio of the station: nine channels for everybody aboard, and those outside in a space suit.
+    const radio = initRadio({
+      pub: () => getIdentityPub(),
+      name: () => getPlayerName(),
+      sign: (bytes) => signIdentity(bytes),
+      isSigned: isSignedBy,
+      isBlocked: (pub) => isBlocked(pub),
+      resolve: resolveBridgeBootstrap,
+      hints: () => [...collectMemberHints(activeBootstrap).filter(({ irohNodeId }) => irohNodeId !== localFingerprint?.iroh_node_id), ...knownHints()],
+      place: radioPlace,
+      isInSuit: () => suitOn() !== null,
+      isDocked: isPhoneDocked,
+    });
+    mountRadioCorner(radio, () => (window as unknown as { __ssfOpenRadio?: () => void }).__ssfOpenRadio?.());
+    // The suits show it on their chests, too: the player's own, and those of the others.
+    radio.onChange(showRadioOnSuits);
     {
       const card = mountCallCard({
         videoWindowUp: () => isVideoWindowUp(),
@@ -6322,6 +6348,31 @@ function wayInto(roomId: string): string | null {
   return heldSeed(roomId) ?? cameBySeed(roomId) ?? listedSeed(roomId, Date.now());
 }
 
+// ── 📻 Which radio (radioDoc.ts) ─────────────────────────────────────────────
+
+let radioAt: RadioPlace & { room: string; until: number } = { name: "", key: null, room: "", until: 0 };
+
+/** The radio of the station that the player is at. A ship that is at none has one of its own. (Asked for twice a second, and worked out
+ *  every few seconds, sooner where the key isn't there yet.) */
+function radioPlace(): RadioPlace {
+  const [room, now] = [activeBootstrap?.roomId ?? "", performance.now()];
+  if (radioAt.room === room && now < radioAt.until) return radioAt;
+  const place = ((): RadioPlace => {
+    if (!activeBootstrap || !room) return { name: "", key: null };
+    const station = holotableStation() ?? currentStation();
+    const roomId = station?.welcomeRoomId || room;
+    const name = (roomId !== room && station?.name) || knownRoomName(roomId) || station?.name || "";
+    const seed = roomId === room ? null : wayInto(roomId) ?? readAtlas()[roomId]?.seed;
+    const offered = roomId === room ? activeBootstrap.roomKeyB64 : seed ? decodeBootstrapInput(seed)?.roomKeyB64 : undefined;
+    const known = { roomId, sure: roomKeyFor(roomId, undefined), offered };
+    const key = radioKeyFor(known, neighbourWarmer.warmDocs().map(({ doc }) => doc));
+    if (key && roomStateArrivedNow()) tellRadioKey(known, key);
+    return { name, key };
+  })();
+  radioAt = { ...place, room, until: now + (place.key ? 4_000 : 1_000) };
+  return radioAt;
+}
+
 /** The player's home, or null when they have none this computer can reach. */
 function homeNow(): PlayerHome | null {
   return homeOf({
@@ -8058,7 +8109,21 @@ function showOwnSuit(): void {
   if (stand === suitSeen) return;
   suitSeen = stand;
   world.getPlayer().wearSuit(stand === null ? null : suitAt(stand));
+  showRadioOnSuits();
   updateLocalPlayerEntry();
+}
+/** 📻 And what the phone on its chest shows: the channel, and the light beside it. */
+function showRadioOnSuits(): void {
+  const view = getRadio()?.view();
+  if (!view || !world) return;
+  world.getPlayer().showRadio(chestOf(view));
+  world.refreshPeerLooks();
+}
+/** That of somebody else: green if they are on the same channel as the player. (Whoever says that a key is theirs is taken at their word: it is
+ *  only a light.) */
+function radioOf(pub: string | undefined): ChestRadio | undefined {
+  const [view, them] = [getRadio()?.view(), pub === undefined ? undefined : getRadio()?.view().people.find((one) => one.pub === pub)];
+  return view && them ? { channel: them.channel, light: view.isOn && them.channel === view.channel ? "linked" : "alone" } : undefined;
 }
 /** Who of the others here is in a suit, by its stand: the lane of their ticks, and what they are called. */
 function othersInSuits(): Map<string, { lane: string; name: string }> {
@@ -11766,6 +11831,7 @@ function setupSpacePhoneOverlay() {
     | "camera"
     | "plans"
     | "pack"
+    | "radio"
     | "vatask"
     | "travel";
   const phoneViewMeta: Record<
@@ -11850,6 +11916,12 @@ function setupSpacePhoneOverlay() {
       elId: "phone-app-pack",
       title: "🎒 PACK",
       subtitle: "Your ore · crates in this room",
+    },
+    // 📻 The walkie talkie (radioApp.ts).
+    radio: {
+      elId: "phone-app-radio",
+      title: "📻 RADIO",
+      subtitle: "Nine channels · everybody on the station",
     },
     // 🧬 What BACK TO MY CLONE VAT asks before the trip (vatTrip.ts).
     vatask: {
@@ -11949,16 +12021,20 @@ function setupSpacePhoneOverlay() {
   const appTitle = document.getElementById("phone-app-title");
   const appSubtitle = document.getElementById("phone-app-subtitle");
 
-  const showPhoneView = (id: PhoneViewId) => {
+  const showPhoneView = (asked: PhoneViewId) => {
+    // 👩‍🚀📻 On the chest of a space suit it is a radio, and the room's chat for whoever has no microphone (Dorkmo 2026-12-31: "the space
+    // phone is unavailable due to being in a space suit").
+    const onChest = suitOn() !== null;
+    const id = onChest && asked !== "chat" ? "radio" : asked;
     currentPhoneView = id;
     (Object.keys(phoneViewMeta) as PhoneViewId[]).forEach((viewId) => {
       const el = document.getElementById(phoneViewMeta[viewId].elId);
       if (el) el.classList.toggle("active", viewId === id);
     });
     if (appTitle) appTitle.textContent = phoneViewMeta[id].title;
-    if (appSubtitle) appSubtitle.textContent = phoneViewMeta[id].subtitle;
+    if (appSubtitle) appSubtitle.textContent = onChest && id === "radio" ? "On the chest of your suit" : phoneViewMeta[id].subtitle;
     // Back chevron only makes sense inside an app view
-    if (backBtn) backBtn.style.display = id === "home" ? "none" : "flex";
+    if (backBtn) backBtn.style.display = id === "home" || (onChest && id === "radio") ? "none" : "flex";
     if (id !== "vatask") vatAsker.stop();
     if (id === "travel") tendTravel();
     if (id === "home" || id === "access" || id === "vatask" || id === "travel") {
@@ -12097,6 +12173,15 @@ function setupSpacePhoneOverlay() {
         renderPlansApp(view, plansFor);
         plansFor = {};
         view.focus({ preventScroll: true });
+      }
+    }
+    if (id === "radio") {
+      const view = document.getElementById("phone-app-radio");
+      const [radio, sound] = [getRadio(), getRadioSound()];
+      if (view && !(radio && sound)) view.textContent = "📻 There is no radio before you are in a room.";
+      else if (view && radio && sound) {
+        renderRadioApp(view, radio, sound);
+        if (!isPhoneDocked() || container?.contains(document.activeElement)) view.focus({ preventScroll: true });
       }
     }
     // 🎒 The pack, and the crates here. One that was put down is there to see.
@@ -12270,6 +12355,37 @@ function setupSpacePhoneOverlay() {
     container?.classList.add("active");
     showPhoneView("pack");
   };
+  // 📻 And the radio's readout in the corner of the screen, on the RADIO page.
+  (window as unknown as { __ssfOpenRadio?: () => void }).__ssfOpenRadio = () => {
+    phoneOpener = null;
+    if (isAiming()) stopAiming();
+    if (isViewfinding()) stopViewfinder();
+    closeMiniChat();
+    container?.classList.add("active");
+    showPhoneView("radio");
+  };
+  // 👩‍🚀📻 Whoever gets into a space suit puts their phone in the dock on its chest. What was open on it is not to be had there.
+  let onChest = false;
+  subscribeSuitOn(() => {
+    if (onChest === (suitOn() !== null)) return;
+    onChest = !onChest;
+    if (onChest && isAiming()) stopAiming();
+    if (onChest && isViewfinding()) stopViewfinder();
+    if (container?.classList.contains("active")) showPhoneView(onChest ? "radio" : "home");
+    const radio = getRadio();
+    if (!onChest || !radio) return;
+    const { isOn, channel } = radio.view();
+    showHint(`📻 Your phone is in the dock on the chest of the suit. ${isOn
+      ? `Its radio is on channel ${channel}, and whoever is on that one hears you when you speak. 1 to 9 pick another, 0 turns it off, and M mutes you.`
+      : "Its radio is off: a key from 1 to 9 turns it on."}`, 12_000);
+  });
+  // The radio's keys, for as long as one is in a suit. (Out in space walkSession.ts has the keys.)
+  window.addEventListener("keydown", (e) => {
+    if (suitOn() === null || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || isFormFieldTarget(e.target as HTMLElement | null)) return;
+    if (container?.classList.contains("active") || isDeviceFocusActive() || roomEdit.isEditModeActive()) return;
+    if (pressRadioKey(e)) e.preventDefault();
+  });
+
   // 📡 #258: a TV clicked (onCanvasClick, or walked up to: world.ts) or T
   // pressed while its picture is up aims the IR blaster at that set and
   // opens the phone on it — same posture as __ssfOpenTreasury. A set with
@@ -12323,7 +12439,10 @@ function setupSpacePhoneOverlay() {
     if (target && target !== chatInput && isFormFieldTarget(target)) {
       return; // e.g. room-name editor owns Escape for cancel
     }
-    if (currentPhoneView !== "home") {
+    if (suitOn() !== null && currentPhoneView === "radio") {
+      e.preventDefault();
+      togglePhone(); // there is no other page to go back to
+    } else if (currentPhoneView !== "home") {
       e.preventDefault();
       showPhoneView("home");
     }
@@ -16064,7 +16183,7 @@ async function init() {
     if (!found) return null;
     const outfit = getOutfitById(found.outfitId) ?? null;
     const look = found.look ? lookParts(found.look) : null;
-    const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}), ...(found.arms ? { arms: found.arms } : {}), ...(found.yarn ? { yarn: found.yarn } : {}), ...(found.reads ? { reads: found.reads } : {}), ...(found.blocks ? { blocks: found.blocks } : {}), ...(found.fits ? { fits: found.fits } : {}), ...(found.pack ? { pack: found.pack } : {}), ...(found.wears ? { wears: found.wears } : {}), ...(found.suit ? { suit: found.suit } : {}) };
+    const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}), ...(found.arms ? { arms: found.arms } : {}), ...(found.yarn ? { yarn: found.yarn } : {}), ...(found.reads ? { reads: found.reads } : {}), ...(found.blocks ? { blocks: found.blocks } : {}), ...(found.fits ? { fits: found.fits } : {}), ...(found.pack ? { pack: found.pack } : {}), ...(found.wears ? { wears: found.wears } : {}), ...(found.suit ? { suit: found.suit, radio: radioOf(found.pub) } : {}) };
     return outfit || look || Object.keys(does).length > 0 ? { outfit, look, ...does } : null;
   });
   world.onEat = tellOfEating;

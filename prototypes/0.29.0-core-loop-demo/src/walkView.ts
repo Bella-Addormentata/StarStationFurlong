@@ -23,7 +23,7 @@ import { axesOf, type V3, type Walk } from './spacewalk';
 import type { StationOutside } from './stationOutside';
 import { deskView } from './hatchParts';
 import { planetForRoom } from './stations';
-import type { SuitOn } from './suitBuild';
+import type { ChestRadio, SuitOn } from './suitBuild';
 import { VoxelCharacter } from './voxelCharacter';
 
 const FOV = 60;
@@ -157,6 +157,11 @@ export class WalkView implements OwnShot {
   /** What they carry for a module that they build by hand, or nothing. */
   carry(said: FitSaid | null): void {
     this.fox.hold(said && buildLoad(said));
+  }
+
+  /** 📻 What the phone on their chest shows. */
+  showRadio(radio: ChestRadio): void {
+    this.fox.showRadio(radio);
   }
 
   /** Every frame, once the player has moved. */

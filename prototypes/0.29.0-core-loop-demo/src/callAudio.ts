@@ -5,13 +5,17 @@
  * the node's media lane; the far voices decoded and played through a small
  * buffer. Mute and push-to-talk stop frames at the source.
  *
+ * 📻 The radio of a station (radioHere.ts) goes the same way, over a line of its
+ * own, with an open microphone behind a voice gate (voiceGate.ts).
+ *
  * Browsers without WebCodecs' audio encoder (Firefox on Android, older
  * Safari) still make and take calls: the fox moves with the face and the
  * voice's loudness, and the screen says sound is not in this browser.
  */
 
-import { getCalls, type Calls } from './calls';
+import { getCalls } from './calls';
 import { callMedia } from './callMedia';
+import { EARLY_FRAMES, VoiceGate, loudnessDb } from './voiceGate';
 import { loadVoice, loadVoiceWorklets, voiceSettings, type VoiceId } from './voiceChange';
 
 /** Opus at this rate: a clear voice in about 24 kbit/s. */
@@ -31,6 +35,26 @@ const HOLD_MS = 40;
  *  (frames stop while someone is silent, muted or not holding to talk). */
 const NEW_BURST = 10;
 
+/** What the sound goes over: a call (calls.ts), or the radio (radioNet.ts). */
+export interface VoiceLine {
+  canSendVoice(): boolean;
+  /** One encoded frame of the player's voice to the others. */
+  sendVoice(frame: Uint8Array, counter: number): Promise<void>;
+  /** Theirs, by who says it. */
+  onVoice(fn: (who: string, counter: number, frame: Uint8Array) => void): () => void;
+}
+
+export interface CallSoundKind {
+  /** The line there is now. */
+  line(): VoiceLine | null;
+  /** Is the player's own voice held back? */
+  isMuted(): boolean;
+  /** Where the far voices come out; the speakers if it says nothing. */
+  out?(ctx: AudioContext): AudioNode;
+  /** An open microphone sends only what is loud enough to be a voice (while `isOpen`). */
+  gate?: { isOpen(): boolean; othersSpeak(): boolean };
+}
+
 interface Far {
   dec: AudioDecoder;
   broken: boolean;
@@ -42,7 +66,7 @@ interface Far {
 }
 
 export class CallSound {
-  private calls: Calls | null = null;
+  private calls: VoiceLine | null = null;
   private ctx: AudioContext | null = null;
   private changer: AudioWorkletNode | null = null;
   private tap: AudioWorkletNode | null = null;
@@ -66,6 +90,22 @@ export class CallSound {
   talking = false;
   /** Why sound is off, for the screen ('' while it runs). */
   note = '';
+  private readonly gate = new VoiceGate();
+  /** What came while the gate was shut, the last few frames of it. */
+  private early: { n: number; samples: Float32Array }[] = [];
+  private sentAt = -Infinity;
+
+  constructor(private readonly kind: CallSoundKind = { line: getCalls, isMuted: () => callMedia.muted() }) {}
+
+  /** Did some of the player's own voice go out just now? */
+  isSending(): boolean {
+    return performance.now() - this.sentAt < 250;
+  }
+  /** Somebody is gone: what plays their voice isn't needed any more. */
+  forget(who: string): void {
+    const far = this.far.get(who);
+    if (far) this.dropFar(who, far);
+  }
 
   isRunning(): boolean {
     return this.running;
@@ -92,7 +132,7 @@ export class CallSound {
       this.note = 'SOUND IS NOT IN THIS BROWSER';
       return;
     }
-    const calls = getCalls();
+    const calls = this.kind.line();
     const ctx = callMedia.ensureAudioContext();
     if (!calls || !ctx) return;
     try {
@@ -103,12 +143,12 @@ export class CallSound {
       return;
     }
     // Hung up while the worklets loaded: nothing is made.
-    if (gen !== this.gen || getCalls() !== calls) return;
+    if (gen !== this.gen || this.kind.line() !== calls) return;
     this.calls = calls;
     this.ctx = ctx;
     this.voice = loadVoice();
     const player = new AudioWorkletNode(ctx, 'ssf-voice-player', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] });
-    player.connect(ctx.destination);
+    player.connect(this.kind.out?.(ctx) ?? ctx.destination);
     this.player = player;
     this.unVoice = calls.onVoice((pub, counter, frame) => this.hear(pub, counter, frame));
     this.running = true;
@@ -164,18 +204,33 @@ export class CallSound {
       const samples = e.data;
       const n = this.frameNo++;
       if (!this.enc || this.enc.state !== 'configured') return;
-      if (callMedia.muted() || (this.pushToTalk && !this.talking)) return;
-      if (!this.calls?.canSendVoice()) return;
-      const data = new AudioData({ format: 'f32-planar', sampleRate: ctx.sampleRate, numberOfFrames: samples.length, numberOfChannels: 1, timestamp: n * FRAME_US, data: samples as Float32Array<ArrayBuffer> });
-      try {
-        this.enc.encode(data);
-      } finally {
-        data.close();
+      if (this.kind.isMuted() || (this.pushToTalk && !this.talking) || !this.calls?.canSendVoice()) {
+        this.early = [];
+        this.gate.shut();
+        return;
       }
+      if (this.kind.gate?.isOpen() && !this.gate.hears(loudnessDb(samples), this.kind.gate.othersSpeak())) {
+        this.early.push({ n, samples });
+        if (this.early.length > EARLY_FRAMES) this.early.shift();
+        return;
+      }
+      for (const one of [...this.early.splice(0), { n, samples }]) this.encode(this.enc, ctx.sampleRate, one.n, one.samples);
+      this.sentAt = performance.now();
     };
   }
 
+  private encode(enc: AudioEncoder, sampleRate: number, n: number, samples: Float32Array): void {
+    const data = new AudioData({ format: 'f32-planar', sampleRate, numberOfFrames: samples.length, numberOfChannels: 1, timestamp: n * FRAME_US, data: samples as Float32Array<ArrayBuffer> });
+    try {
+      enc.encode(data);
+    } finally {
+      data.close();
+    }
+  }
+
   private stopSending(): void {
+    this.early = [];
+    this.gate.shut();
     if (this.tap) this.tap.port.onmessage = null;
     try {
       this.src?.disconnect();
@@ -321,21 +376,21 @@ export class CallSound {
 /** Hold-to-talk on a button: talking while it is held, by pointer or by
  *  Space or Enter, and stopped by the release wherever it lands, so a
  *  button redrawn or taken away mid-hold cannot leave the voice going. */
-export function bindHoldToTalk(b: HTMLElement, show: (on: boolean) => void): void {
+export function bindHoldToTalk(b: HTMLElement, show: (on: boolean) => void, sound: CallSound = callSound): void {
   const release = () => {
     window.removeEventListener('pointerup', release, true);
     window.removeEventListener('pointercancel', release, true);
     window.removeEventListener('keyup', keyUp, true);
     window.removeEventListener('blur', release);
-    callSound.talking = false;
+    sound.talking = false;
     show(false);
   };
   const keyUp = (e: KeyboardEvent) => {
     if (e.key === ' ' || e.key === 'Enter') release();
   };
   const press = () => {
-    if (callSound.talking) return;
-    callSound.talking = true;
+    if (sound.talking) return;
+    sound.talking = true;
     show(true);
     window.addEventListener('pointerup', release, true);
     window.addEventListener('pointercancel', release, true);
@@ -344,7 +399,7 @@ export function bindHoldToTalk(b: HTMLElement, show: (on: boolean) => void): voi
   };
   b.addEventListener('pointerdown', press);
   b.addEventListener('pointerleave', () => {
-    if (callSound.talking) release();
+    if (sound.talking) release();
   });
   b.addEventListener('keydown', (e) => {
     if (e.key !== ' ' && e.key !== 'Enter') return;

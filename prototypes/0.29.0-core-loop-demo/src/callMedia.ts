@@ -37,6 +37,8 @@ export class CallMedia {
   private mic: MediaStream | null = null;
   private micAsk = 0;
   private micStarting = false;
+  /** Who needs it: a call, 📻 or the radio (radioHere.ts). It is on for as long as one of them does. */
+  private readonly micFor = new Set<string>();
   micNote = '';
   private audio: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
@@ -161,7 +163,8 @@ export class CallMedia {
     return this.audio;
   }
 
-  async startMic(): Promise<void> {
+  async startMic(who = 'call'): Promise<void> {
+    this.micFor.add(who);
     if (this.mic || this.micStarting) return;
     const media = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
     if (!media?.getUserMedia) {
@@ -199,7 +202,9 @@ export class CallMedia {
     }
   }
 
-  stopMic(): void {
+  stopMic(who = 'call'): void {
+    this.micFor.delete(who);
+    if (this.micFor.size > 0) return;
     this.micAsk++;
     this.micStarting = false;
     if (!this.mic) return;
@@ -267,6 +272,7 @@ export class CallMedia {
   /** Everything off (leaving a call, leaving the page). */
   stopAll(): void {
     this.stopCamera();
+    this.micFor.clear();
     this.stopMic();
   }
 }

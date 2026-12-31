@@ -15,6 +15,7 @@ import { turnedShape } from './gadgetShapes';
 import { countsOf } from './knit';
 import { knitCloth, type KnitCloth } from './knitCloth';
 import { looksOf } from './knitPaint';
+import { LIGHTS, type Light } from './radio';
 import type { SuitPart } from './suit';
 import { SUIT_LAYERS, type SuitLayer } from './suitCut';
 import { THICK, armDown, downTo, legDown, onArm, onLeg, onTorso, slab, suitCloth, type Surface } from './suitShape';
@@ -339,6 +340,7 @@ function lifePack(kit: Kit): void {
   kit.box(0.4, 0.25, 0.13, 0xa9adab, on(0, 0, 0), tip, 0.5).box(0.35, 0.2, 0.015, DARK, on(0, 0, 0.066), tip);
   gauge(kit, 0.048, on(-0.105, 0.035, 0.06), turned(Math.PI / 2 - 0.24, 0, 0), 0.4);
   kit.light(new THREE.BoxGeometry(0.12, 0.07, 0.008), AMBER, on(0.04, 0.04, 0.076), tip);
+  // (The amber panel is the dock for a phone: SuitLook.showRadio.)
   for (const x of [0.12, 0.152]) kit.box(0.014, 0.034, 0.02, 0xdfe3e0, on(x, 0.045, 0.078), tip);
   for (const [i, x] of [-0.12, -0.05, 0.02].entries()) kit.rod(0.02, 0.03, [RED, 0xdfe3e0, BRASS][i], on(x, -0.052, 0.08), turned(Math.PI / 2 - 0.24, 0, 0), { sides: 14 });
   kit.box(0.09, 0.022, 0.014, GOLD, on(0.11, -0.052, 0.076), tip);
@@ -418,6 +420,65 @@ function thrusterPack(kit: Kit): void {
   }
 }
 
+/** 📻 What the phone in the dock on its chest shows: the channel of the radio, or null while that is off, and the light beside it. */
+export interface ChestRadio {
+  channel: number | null;
+  light: Light;
+}
+const CHEST_TILT = -0.24;
+/** The phone lies in it on its side, over the amber panel. */
+const PHONE_AT = new THREE.Vector3(0.055, 0.035, 0.088).applyEuler(turned(CHEST_TILT, 0, 0)).add(new THREE.Vector3(0, -0.02, 0.5));
+
+class ChestPhone {
+  readonly group = new THREE.Group();
+  private readonly picture: CanvasRenderingContext2D | null;
+  private readonly texture: THREE.CanvasTexture;
+  private readonly looks: THREE.Material[];
+  private shown = '';
+  constructor(shades: THREE.Texture | null) {
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = [160, 80];
+    this.picture = canvas.getContext('2d');
+    this.texture = new THREE.CanvasTexture(canvas);
+    this.texture.colorSpace = THREE.SRGBColorSpace;
+    const [body, jaw, glass] = [new THREE.MeshToonMaterial({ color: 0x20242e, gradientMap: shades }), new THREE.MeshToonMaterial({ color: STEEL, gradientMap: shades }), new THREE.MeshBasicMaterial({ map: this.texture })];
+    this.looks = [body, jaw, glass];
+    const put = (geometry: THREE.BufferGeometry, look: THREE.Material, x: number, z: number): void => {
+      const mesh = new THREE.Mesh(geometry, look);
+      mesh.position.set(x, 0, z);
+      mesh.raycast = () => undefined;
+      this.group.add(mesh);
+    };
+    put(new THREE.BoxGeometry(0.215, 0.118, 0.022), body, 0, 0);
+    put(new THREE.PlaneGeometry(0.19, 0.095), glass, 0, 0.0115);
+    for (const s of [-1, 1]) put(new THREE.BoxGeometry(0.014, 0.075, 0.034), jaw, s * 0.112, 0.001);
+    this.group.position.copy(PHONE_AT);
+    this.group.rotation.x = CHEST_TILT;
+  }
+  show({ channel, light }: ChestRadio): void {
+    const [g, key] = [this.picture, `${channel} ${light}`];
+    if (!g || key === this.shown) return;
+    this.shown = key;
+    g.fillStyle = '#0a0d14';
+    g.fillRect(0, 0, 160, 80);
+    g.fillStyle = channel === null ? '#5b4a30' : '#ffb23e';
+    g.textBaseline = 'middle';
+    g.font = 'bold 26px monospace';
+    g.fillText('CH', 12, 42);
+    g.font = 'bold 66px monospace';
+    g.fillText(channel === null ? '-' : `${channel}`, 58, 44);
+    g.fillStyle = LIGHTS[light];
+    g.beginPath();
+    g.arc(130, 40, 15, 0, 2 * Math.PI);
+    g.fill();
+    this.texture.needsUpdate = true;
+  }
+  dispose(): void {
+    this.texture.dispose();
+    for (const look of this.looks) look.dispose();
+  }
+}
+
 // ── All of it ────────────────────────────────────────────────────────────────
 
 /** What most of its fabric is of: its bags are of that, too. */
@@ -444,7 +505,7 @@ export class SuitLook {
   private readonly looks: THREE.Material[] = [];
 
   /** `shades`: how the fox itself is lit. */
-  constructor(readonly parts: SuitOn, shades: THREE.Texture | null, edge?: THREE.Material) {
+  constructor(readonly parts: SuitOn, private readonly shades: THREE.Texture | null, edge?: THREE.Material) {
     this.on = Object.fromEntries(JOINTS.map((joint) => [joint, new THREE.Group()])) as Record<Joint, THREE.Group>;
     const kits = Object.fromEntries(JOINTS.map((joint) => [joint, new Kit()])) as Record<Joint, Kit>;
     this.layer = [...SUIT_LAYERS].reverse().find((layer) => parts.get(layer)) ?? null;
@@ -510,6 +571,14 @@ export class SuitLook {
     });
   }
 
+  /** 📻 The phone in the dock on its chest, once somebody is in it who has one. */
+  private phone: ChestPhone | null = null;
+  showRadio(radio: ChestRadio): void {
+    if (!this.parts.has('life-pack')) return;
+    if (!this.phone) this.on.torso.add((this.phone = new ChestPhone(this.shades)).group);
+    this.phone.show(radio);
+  }
+
   private gold(shades: THREE.Texture | null): THREE.Material {
     const look = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: shades, emissive: 0x7a4a10, emissiveIntensity: 0.5, side: THREE.DoubleSide });
     this.looks.push(look);
@@ -518,6 +587,7 @@ export class SuitLook {
 
   dispose(): void {
     this.cloth?.dispose();
+    this.phone?.dispose();
     for (const look of this.looks) look.dispose();
     for (const joint of JOINTS) {
       this.on[joint].removeFromParent();
