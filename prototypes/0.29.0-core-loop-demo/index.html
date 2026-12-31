@@ -539,6 +539,11 @@
             <div id="travel-ship-text"></div>
             <button type="button" id="travel-route-btn" aria-describedby="travel-ship-text">🧭 PLAN ROUTE</button>
           </div>
+          <div class="phone-access-section" id="travel-taxi" hidden>
+            <div class="phone-access-header">SOMEBODY ELSE'S SHIP</div>
+            <div id="travel-taxi-text"></div>
+            <button type="button" id="travel-taxi-btn" aria-describedby="travel-taxi-text">🚕 ASK FOR A RIDE</button>
+          </div>
         </div>
 
         <!-- ⚙️ Settings app view — sub-menu into NETWORK / STATS. The actual
@@ -582,7 +587,7 @@
         <!-- 📷 Camera (#319): the film roll, rendered by cameraApp.ts
              renderCameraApp on open and on every change to the roll. -->
         <div id="phone-app-camera" class="phone-app-view"></div>
-        <!-- 🧭 Flight plans kept on the phone (flightPlansApp.ts). -->
+        <!-- 🧭 Flight plans kept on the phone (flightPlansApp.ts), 🚕 and RIDES (ridesApp.ts). -->
         <div id="phone-app-plans" class="phone-app-view"></div>
         <!-- 🎒 What the player carries, and the room's crates (packApp.ts). -->
         <div id="phone-app-pack" class="phone-app-view"></div>

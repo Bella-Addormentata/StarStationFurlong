@@ -27,7 +27,7 @@ import { bindPlanetSummaryDoc, portableStationId, resolveStationAlias, unbindPla
 import type { RouteStop, ShipRoute } from './shipRoute';
 import { directoryFromStationRecords, setStationDirectory } from './stationDirectory';
 import { DEFAULT_PLANET_ID, MAX_ORBIT_SLOTS, listStations, registerStation, type StationMove, type StationRecord } from './stations';
-import { planRoute, travelFacts, type TravelHere, type TravelTarget } from './travelHere';
+import { planRoute, rideThere, travelFacts, type TravelHere, type TravelTarget } from './travelHere';
 
 const NOW = Date.now();
 const MIN = 60_000;
@@ -240,6 +240,37 @@ describe('PLAN ROUTE', () => {
     expect(facts().ship).toMatchObject({ kind: 'hop', planned: false });
     expect(planRoute(target(), here(), NOW)).toBe(false);
     expect(listPlans()).toEqual([]);
+  });
+});
+
+describe('ASK FOR A RIDE', () => {
+  const berths = [{ roomId: LAB, doorId: 'west', gate: 2 }];
+  /** The rooms that the player has a pass to. */
+  const passes = (...rooms: string[]): void =>
+    setStationDirectory(directoryFromStationRecords(() => listStations(), (roomId) => (rooms.includes(roomId) ? seedOf(roomId) : undefined), () => null, () => null, resolveStationAlias, portableStationId));
+
+  it('has the station on the list of this game, as it is by now, and says which that is', () => {
+    passes(LAB);
+    lab.getMap('stationSummaries').set(HUB, { ...far, berths, berthsAt: NOW - MIN });
+    expect(rideThere(target(), here(), NOW)).toBe(HUB);
+    expect(listStations().find(({ welcomeRoomId }) => welcomeRoomId === HUB)).toMatchObject({ name: 'FAR RING', orbitSlot: 5, berths });
+    expect(listPlans()).toEqual([]);
+  });
+
+  it('does nothing where the station says of no gate that they have a pass to', () => {
+    passes(LAB);
+    expect(rideThere(target(), here(), NOW)).toBeNull();
+    lab.getMap('stationSummaries').set(HUB, { ...far, berths, berthsAt: NOW - MIN });
+    passes();
+    expect(rideThere(target(), here(), NOW)).toBeNull();
+  });
+
+  it('does nothing where no ship can fly there', () => {
+    expect(rideThere(target(), here({ station: null }), NOW)).toBeNull();
+    passes(LAB);
+    copies.delete(LAB);
+    expect(rideThere(target(), here(), NOW)).toBeNull();
+    expect(listStations().map(({ name }) => name)).not.toContain('FAR RING');
   });
 });
 
