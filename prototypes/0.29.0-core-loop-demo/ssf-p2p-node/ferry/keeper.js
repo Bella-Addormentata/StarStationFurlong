@@ -11793,6 +11793,7 @@ ${err.toString()}`);
   var isPay = (id2) => id2.startsWith("pay-");
   var isSwap = (id2) => id2.startsWith("swap-");
   var isTill = (id2) => id2.startsWith("sale-");
+  var isFare = (id2) => id2.startsWith("fare-");
   var isMat = (id2) => id2.startsWith("mat-");
   var isPiece = (id2) => isCrate(id2) || isCan(id2) || isSack(id2);
   var payIdOf = (room2, key) => `pay-${hash53(JSON.stringify([room2, key]))}`;
@@ -11810,7 +11811,8 @@ ${err.toString()}`);
     const parts = holds && !isGadget(holds.kind) && madeOf(holds);
     return parts && oreTotal(lessOre(ore, parts)) + oreTotal(lessOre(parts, ore)) === 0 ? holds : null;
   }
-  function mayOpen({ by, opens }, key) {
+  function mayOpen({ by, opens, fare }, key) {
+    if (fare) return (fare.there ? fare.who.key : by.key) === key;
     return by.key === key || opens === "all" || opens.some((one) => one.key === key);
   }
   var asNamed = (value) => calledUpTo(MAX_NAME, value);
@@ -11841,11 +11843,16 @@ ${err.toString()}`);
     const [named, got] = [asNamed(who), asOreCount(ore, CRATE_LIMIT)];
     return named && got && oreTotal(got) > 0 ? { who: named, ore: got } : null;
   }
+  function asFare(value) {
+    const { who, lift, at, rode, there } = value ?? {};
+    const driver = asNamed(who);
+    return driver && isId2(lift) && isId2(at) ? { who: driver, lift, at, ...rode === true && { rode }, ...there === true && { there } } : null;
+  }
   function asCrateLabel(value) {
-    const { by, at, opens, berth, turn, to, pays, came, paid, left, co, holds, pile } = value ?? {};
+    const { by, at, opens, berth, turn, to, pays, came, paid, left, co, holds, pile, fare } = value ?? {};
     const [owner, sent] = [calledUpTo(co === true ? MAX_COMPANY : MAX_NAME, by), asSent(to)];
     if (!owner || !isTime2(at)) return null;
-    const [pay, brought, got, boxed] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid), asHolds(holds)];
+    const [pay, brought, got, boxed, rides] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid), asHolds(holds), asFare(fare)];
     return {
       by: owner,
       at,
@@ -11858,7 +11865,8 @@ ${err.toString()}`);
       ...left === true && { left },
       ...co === true && { co },
       ...boxed && { holds: boxed },
-      ...pile === true && { pile }
+      ...pile === true && { pile },
+      ...rides && { fare: rides }
     };
   }
   function asCrateCount(value) {
@@ -18166,8 +18174,8 @@ ${err.toString()}`);
   }
 
   // src/cratesDoc.ts
-  var LABEL = /^crate:((?:crate|can|sack|drawer|trunk|share|pay|swap|sale)-\w{1,16})$/;
-  var COUNT = /^pack:((?:crate|can|sack|drawer|trunk|share|pay|swap|sale)-\w{1,16}):\w{1,16}$/;
+  var LABEL = /^crate:((?:crate|can|sack|drawer|trunk|share|pay|swap|sale|fare)-\w{1,16})$/;
+  var COUNT = /^pack:((?:crate|can|sack|drawer|trunk|share|pay|swap|sale|fare)-\w{1,16}):\w{1,16}$/;
   var LEFT = /^left:(drawer-\w{1,16}):/;
   var TOOK = /^took:(.+)$/;
   var claimOf = (id2, { berth, turn }) => `${id2}:${berth}:${turn}`;
@@ -18175,7 +18183,8 @@ ${err.toString()}`);
   var boundDoc10 = null;
   var seen = null;
   var changing = /* @__PURE__ */ new Set();
-  var docAlive10 = () => boundDoc10 !== null && boundDoc10.isDestroyed !== true;
+  var isAlive = (doc3) => doc3 !== null && doc3.isDestroyed !== true;
+  var docAlive10 = () => isAlive(boundDoc10);
   var recordsHere = () => !docAlive10() ? null : changing.size > 0 ? recordsIn(boundDoc10) : seen ??= recordsIn(boundDoc10);
   var crates = () => recordsHere()?.crates ?? [];
   var byAge2 = ([a, { at }], [b, { at: other }]) => at - other || (a < b ? -1 : 1);
@@ -18209,7 +18218,7 @@ ${err.toString()}`);
       }
     };
     const stands = (id2, { berth = "" }) => {
-      if (isShare(id2) || isPay(id2) || isSwap(id2) || isTill(id2)) return true;
+      if (isShare(id2) || isPay(id2) || isSwap(id2) || isTill(id2) || isFare(id2)) return true;
       if (isDrawer(id2)) return turnAt(berth).id === id2 && hasBerth(berth, doc3);
       return placedFurnitureIn(doc3, isPiece(id2) ? id2 : bunkOf(berth))?.kind === crateKind(id2);
     };
@@ -18230,7 +18239,7 @@ ${err.toString()}`);
   var crateKind = (id2) => isCan(id2) ? "gas-can" : isSack(id2) ? "gift-sack" : isTrunk(id2) ? "storage-trunk" : isMat(id2) ? "swap-mat" : "cargo-crate";
   var hasBerth = (berth, doc3 = boundDoc10) => doc3 !== null && placedFurnitureIn(doc3, bunkOf(berth))?.kind === "bunk-bed";
   var cratesIn = (doc3) => doc3 === boundDoc10 ? crates() : recordsIn(doc3).crates;
-  var allInCrates = (doc3 = boundDoc10) => cratesIn(doc3).reduce((sum, { id: id2, ore }) => isCan(id2) ? sum : moreOre(sum, withoutFluids(ore)), noOre());
+  var allInCrates = (doc3 = boundDoc10) => cratesIn(doc3).reduce((sum, { id: id2, ore }) => isCan(id2) || isFare(id2) ? sum : moreOre(sum, withoutFluids(ore)), noOre());
   var loadInCans = (doc3 = boundDoc10) => Math.min(MOST_CRATED, cratesIn(doc3).reduce((sum, { id: id2, ore }) => sum + (isCan(id2) ? loadWithFare : canLoad)(ore), 0));
   function noteBack(label, doc3 = boundDoc10) {
     const [map3, way] = [doc3.getMap("crates"), wayOf(label)];
