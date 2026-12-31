@@ -338,6 +338,7 @@ import { gasIn, wearerOf } from "./suitDoc";
 import { showSuitStand } from "./suitStandBuild";
 import { createSuitUI } from "./suitUI";
 import { doorsLocked } from "./airlockHere";
+import { hatchDeskOf, seenWhole } from "./hatchBuild";
 import { createHatchUI } from "./hatchUI";
 import { MIDDLE, turnOf, type Other } from "./walkView";
 import type { WalkSeen, readWalkTick } from "./walkTick";
@@ -5278,6 +5279,10 @@ export class World {
   public isPeerAround(id: string): boolean {
     return this.remotePlayers.has(id);
   }
+  /** 👩‍🚀 …and outside in a suit. */
+  public isPeerOutside(id: string): boolean {
+    return this.remotePlayers.get(id)?.walk !== undefined;
+  }
 
   /** Dress every remote rig again: a players entry came, went or changed. */
   public refreshPeerLooks(): void {
@@ -8916,8 +8921,10 @@ export class World {
     }
 
     if (device.kind === "airlock") {
-      // 🚪 Its panel, and 👩‍🚀 what is on the other side of it.
-      deviceFocus.beginFocus(this.player, device, createHatchUI({ itemId: deviceId, roomId: World.activeRoomId(), people: () => this.spacewalkers() }));
+      // 🚪 Its screen, and 👩‍🚀 what is on the other side of it.
+      deviceFocus.beginFocus(this.player, seenWhole(device, window.innerWidth / window.innerHeight), createHatchUI({
+        itemId: deviceId, roomId: World.activeRoomId(), desk: hatchDeskOf(this.furnitureGroups.get(deviceId)), people: () => this.spacewalkers(),
+      }));
       return;
     }
 

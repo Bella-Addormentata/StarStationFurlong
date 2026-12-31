@@ -19,6 +19,7 @@ import { disposeAll } from './platedHull';
 import { RopeLine } from './ropeLine';
 import { axesOf, type V3, type Walk } from './spacewalk';
 import type { StationOutside } from './stationOutside';
+import { OUTER_DESK, farOff } from './hatchBuild';
 import { planetForRoom } from './stations';
 import type { SuitOn } from './suitBuild';
 import { VoxelCharacter } from './voxelCharacter';
@@ -52,7 +53,7 @@ class RopeLook {
   readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   readonly rope: RopeLine;
   private static readonly SIDES = 6;
-  constructor(from: V3, to: V3, line: Exclude<Line, 'free'>) {
+  constructor(from: V3, to: V3, readonly line: Exclude<Line, 'free'>) {
     const { r, color } = LINES[line];
     this.rope = new RopeLine(from, to);
     const many = this.rope.at.length / 3;
@@ -116,6 +117,8 @@ export class WalkView implements OwnShot {
   private others: readonly Other[] = [];
   /** Through their own visor, and not from behind. */
   inside = false;
+  /** They are at the screen on the hull: where that is, and which way it looks. */
+  desk: { at: V3; out: V3 } | null = null;
   private readonly eye = new THREE.Vector3();
   private settled = false;
   private clock = 0;
@@ -147,7 +150,7 @@ export class WalkView implements OwnShot {
     this.fox.setState('float', 0);
     this.fox.update();
     this.fox.burn(walk.burn);
-    this.fox.masterGroup.visible = !this.inside;
+    this.fox.masterGroup.visible = !this.inside && !this.desk;
     this.planet.rotation.y = this.clock * 0.004;
     tendHatchesOutside(this.station.group);
     this.look(walk, dt);
@@ -155,7 +158,7 @@ export class WalkView implements OwnShot {
     this.tie('', walk.line, walk.at, walk, dt);
     for (const { id, line, at, yaw, pitch } of this.others) this.tie(id, line, at, { yaw, pitch }, dt);
     for (const [id, rope] of [...this.ropes]) {
-      if (id === '' || this.others.some((other) => other.id === id)) continue;
+      if (id === '' ? walk.line === rope.line : this.others.some((other) => other.id === id && other.line === rope.line)) continue;
       rope.dispose();
       this.ropes.delete(id);
     }
@@ -165,12 +168,18 @@ export class WalkView implements OwnShot {
     if (line === 'free') return;
     const [reel, hook] = [this.reels(line), hookOf(at, turned)];
     let look = this.ropes.get(id);
+    if (look && look.line !== line) {
+      look.dispose();
+      look = undefined;
+    }
     if (!look) {
       this.ropes.set(id, (look = new RopeLook(reel, hook, line)));
       this.scene.add(look.mesh);
     }
     look.rope.step(reel, hook, dt, (p) => this.far(p));
     look.show();
+    // (They themselves are not to be seen at the screen.)
+    look.mesh.visible = id !== '' || !this.desk;
   }
 
   private far(p: V3): number {
@@ -178,6 +187,16 @@ export class WalkView implements OwnShot {
   }
 
   private look(walk: Walk, dt: number): void {
+    if (this.desk) {
+      const [at, out] = [vec(this.desk.at), vec(this.desk.out)];
+      const to = at.clone().addScaledVector(out, farOff(OUTER_DESK.w, FOV, this.camera.aspect, 0.72));
+      this.camera.position.lerp(to, 1 - Math.exp(-dt * 6));
+      const turn = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(to, at, new THREE.Vector3(0, 1, 0)));
+      this.camera.quaternion.slerp(turn, 1 - Math.exp(-dt * 7));
+      // (Back behind them in one go: on the way there is their own suit.)
+      this.settled = false;
+      return;
+    }
     const { ahead, right, up } = axesOf(walk);
     if (this.inside) {
       this.camera.position.copy(EYES).applyQuaternion(this.body.quaternion).add(this.body.position);

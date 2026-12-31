@@ -1,7 +1,7 @@
 /** 👩‍🚀 Flying about in a space suit (spacewalk.ts): it takes fuel to stop, a rope holds, and everybody comes home. */
 import { describe, expect, it } from 'vitest';
 import { BURN } from './suit';
-import { FASTEST, NOTHING, PUSH, REACH, ROUND, apart, atHatch, axesOf, homeBy, setOut, stepWalk, type Asks, type Outside, type V3, type Walk } from './spacewalk';
+import { FASTEST, NOTHING, PUSH, REACH, ROUND, apart, atHatch, changeLine, axesOf, homeBy, setOut, stepWalk, type Asks, type Outside, type V3, type Walk } from './spacewalk';
 
 /** A module of 6 × 4 × 6 m, and a longer one behind it. */
 const box = (p: V3, [x0, x1]: number[], [y0, y1]: number[], [z0, z1]: number[]): number => Math.hypot(Math.max(0, x0 - p.x, p.x - x1), Math.max(0, y0 - p.y, p.y - y1), Math.max(0, z0 - p.z, p.z - z1));
@@ -116,4 +116,14 @@ describe('coming home', () => {
     while (!stepWalk(walk, NOTHING, 0.1, shut) && t < 200) t += 0.1;
     expect(t).toBeLessThan(95);
   });
+});
+
+it('another line: a hose has air without end, and fills the suit again', () => {
+  const walk = { line: 'rope', air: 90 } as Walk;
+  changeLine(walk, 'free', 600);
+  expect([walk.line, walk.air]).toEqual(['free', 90]);
+  changeLine(walk, 'hose', 600);
+  expect([walk.line, walk.air]).toEqual(['hose', Infinity]);
+  changeLine(walk, 'rope', 600);
+  expect([walk.line, walk.air]).toEqual(['rope', 600]);
 });

@@ -136,7 +136,7 @@ import { buildSewingBench } from "./sewingBuild";
 import { buildSpinningMachine } from "./spinnerBuild";
 import { buildMainEngine, buildThruster } from "./enginesBuild";
 import { buildLathe } from "./latheBuild";
-import { HATCH_W, buildHatch } from "./hatchBuild";
+import { HATCH_DESK, HATCH_W, buildHatch } from "./hatchBuild";
 import { buildSuitStand } from "./suitStandBuild";
 import { buildMill } from "./millBuild";
 import { buildFabricCutter } from "./cutterBuild";
@@ -5717,10 +5717,11 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
     functions: ["airlock"],
     device: {
       kind: "airlock",
-      front: { x: 0, z: 1.1 },
+      front: { x: 0.45, z: 1.1 },
       faceAngle: Math.PI,
-      eye: { x: -0.7, y: 1.6, z: 2.5 },
-      anchor: { x: -0.7, y: 1.3, z: 0.05 },
+      // (With the edge of the door in sight, that one sees it open. In a narrow window: seenWhole.)
+      eye: { x: HATCH_DESK.x - HATCH_DESK.aside, y: HATCH_DESK.y, z: HATCH_DESK.z + 0.95 },
+      anchor: { x: HATCH_DESK.x - HATCH_DESK.aside, y: HATCH_DESK.y, z: HATCH_DESK.z },
     },
   },
   // 🧊 …and the mill, for valves.
