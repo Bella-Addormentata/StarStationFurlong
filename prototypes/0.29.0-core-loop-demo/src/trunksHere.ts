@@ -17,7 +17,7 @@
  */
 
 import type { Cargo } from './cargo';
-import { THE_ROOM, berthOf, isTrunk, opened, trunkIdOf } from './crates';
+import { THE_ROOM, berthOf, isShared, isTrunk, opened, trunkIdOf } from './crates';
 import type { Crate, Named } from './crates';
 import { crateOf, crates, cratesVisit, noteLets, noteThings, thingsNoted, trunkWith, writeCrate } from './cratesDoc';
 import { forMe, ownIn, takeAll } from './cratesHere';
@@ -58,28 +58,30 @@ export function letTake(piece: string, who: 'nobody' | 'all' | Named, editsRoom:
 export const ownInTrunk = ({ id, ore }: Crate): Cargo => leastOre(ore, ownIn(id));
 
 /** Take out what is for the player, as much as fits into their pack, of one that was put away,
- *  too. */
-export const emptyTrunk = (id: string): Promise<OutOf | 'coming' | 'unsaved'> => takeAll(id, () => isTrunk(id));
+ *  too, 📚 or of a bookshelf (shelfHere.ts). */
+export const emptyTrunk = (id: string): Promise<OutOf | 'coming' | 'unsaved'> => takeAll(id, () => isShared(id));
 
-/** The trays of trunks that are gone, each with what is in it for the player. */
-export const trunksAway = (): Crate[] =>
-  crates().filter(({ id, stands }) => isTrunk(id) && !stands).map((trunk) => ({ ...trunk, ore: forMe(trunk) })).filter(({ ore }) => oreTotal(ore) > 0);
+/** The trays of trunks that are gone, 📚 and the bookshelves, each with what is in it for the player. */
+export const trunksAway = (isOne = isShared): Crate[] =>
+  crates().filter(({ id, stands }) => isOne(id) && !stands).map((trunk) => ({ ...trunk, ore: forMe(trunk) })).filter(({ ore }) => oreTotal(ore) > 0);
 
-/** On which visit they were told of those. */
-let told = -1;
-
-/** Looked at once a second (main.ts tendBuilds): what is for the player in trunks that were put
+/** To look at once a second (main.ts tendBuilds): what is for the player in such ones that were put
  *  away. They hear of it once a visit. */
-export function tendTrunks(): Cargo | null {
-  const away = roomStateHere() ? trunksAway() : [];
-  if (away.length === 0) {
-    told = -1;
-    return null;
-  }
-  if (told === cratesVisit()) return null;
-  told = cratesVisit();
-  return away.map(({ ore }) => ore).reduce(moreOre);
+export function tendAway(isOne: (id: string) => boolean): () => Cargo | null {
+  /** On which visit they were told of those. */
+  let told = -1;
+  return () => {
+    const away = roomStateHere() ? trunksAway(isOne) : [];
+    if (away.length === 0) {
+      told = -1;
+      return null;
+    }
+    if (told === cratesVisit()) return null;
+    told = cratesVisit();
+    return away.map(({ ore }) => ore).reduce(moreOre);
+  };
 }
+export const tendTrunks = tendAway(isTrunk);
 
 /** The tools and outfits in a trunk, slot by slot. */
 export const thingsIn = (piece: string): Things => asThings(thingsNoted(piece));

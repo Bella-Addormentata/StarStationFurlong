@@ -16,7 +16,7 @@
  *
  * 🎁 A sack, in which one player gives another something, is a crate as well, as far as its
  * records go (sacksHere.ts), and so are 🗄️ a drawer under a bunk bed (drawersHere.ts),
- * 🧰 the tray for ore and ice in a trunk (trunksHere.ts), 🏬 what a room got of what others
+ * 🧰 the tray for ore and ice in a trunk (trunksHere.ts), 📚 a bookshelf (shelfHere.ts), 🏬 what a room got of what others
  * put in its racks (warehouseHere.ts), and 🤝 what a player puts down to swap it with another
  * (swapsHere.ts). 🛢️ So is a gas can, which has hydrogen, oxygen, water or CO₂ in it, out of
  * the tanks of the module it stands in, and no ore (gasCan.ts). 📮 A crate can be sent
@@ -114,6 +114,8 @@ export interface CrateLabel {
 
 /** 🧶 As many rolls lie in a pile. */
 export const PILE_LIMIT = 10;
+/** 📚 And as many books stand on a shelf. */
+export const SHELF_LIMIT = 40;
 
 /** All that one pack's player ever put into a crate, and all that they took out. */
 export interface CrateCount {
@@ -144,6 +146,10 @@ export const isCan = (id: string): boolean => id.startsWith('can-');
 export const isSack = (id: string): boolean => id.startsWith('sack-');
 export const isDrawer = (id: string): boolean => id.startsWith('drawer-');
 export const isTrunk = (id: string): boolean => id.startsWith('trunk-');
+/** 📚 …what stands on a bookshelf (shelfHere.ts)? */
+export const isShelf = (id: string): boolean => id.startsWith('shelf-');
+/** Is it the room's, for everybody to put something in, and take out again what they put in themselves? */
+export const isShared = (id: string): boolean => isTrunk(id) || isShelf(id);
 export const isShare = (id: string): boolean => id.startsWith('share-');
 export const isPay = (id: string): boolean => id.startsWith('pay-');
 export const isSwap = (id: string): boolean => id.startsWith('swap-');
@@ -156,7 +162,7 @@ export const nameOf = (id: string): string => (isCan(id) ? 'gas can' : isSack(id
 /** 🧶 Is it a pile of fabric? (Who plays an older version may have put something else in it: then it is a crate, with all that.) */
 export const isPile = ({ label, ore }: Pick<Crate, 'label' | 'ore'>): boolean => label.pile === true && !label.holds && oreTotal(ore) === rollsIn(ore).reduce((sum, kind) => sum + ore[kind], 0);
 /** How much goes into it. */
-export const limitOf = (crate: Pick<Crate, 'label' | 'ore'>): number => (isPile(crate) ? PILE_LIMIT : CRATE_LIMIT);
+export const limitOf = (crate: Pick<Crate, 'id' | 'label' | 'ore'>): number => (isPile(crate) ? PILE_LIMIT : isShelf(crate.id) ? SHELF_LIMIT : CRATE_LIMIT);
 /** 🤝 The mat itself, which nothing is ever in. */
 export const isMat = (id: string): boolean => id.startsWith('mat-');
 /** Is it a piece of furniture, and not a part of one? */
@@ -166,6 +172,8 @@ export const isPiece = (id: string): boolean => isCrate(id) || isCan(id) || isSa
  *  another in every other room. (The trunk itself may well be called the same there, and a pack
  *  has all that its player ever used in one list.) */
 export const trunkIdOf = (room: string, piece: string): string => `trunk-${hash53(JSON.stringify([room, piece]))}`;
+/** 📚 The same for a bookshelf. */
+export const shelfIdOf = (room: string, piece: string): string => `shelf-${hash53(JSON.stringify([room, piece]))}`;
 /** 🏬 The same for what this room got as its share. */
 export const shareIdOf = (room: string): string => `share-${hash53(JSON.stringify([room]))}`;
 /** 📮 And for what the player with this key earned in it. */

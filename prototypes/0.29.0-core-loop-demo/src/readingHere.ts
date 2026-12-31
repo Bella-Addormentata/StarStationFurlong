@@ -54,12 +54,12 @@ export function bookOf(kind: BookKind): OpenBook {
 /** Are they at that one, whether or not they get on with it just now? */
 export const isReading = (kind: MadeKind): boolean => reads?.kind === kind;
 
-/** Take it in their paws and read it, from where they were. */
-export function readBook(kind: BookKind): void {
+/** Take it in their paws and read it, from where they were. 📚 `shelf`: off that one, where it stays as far as the records go. */
+export function readBook(kind: BookKind, shelf: string | null = null): void {
   if (!bookIn(kind)) return;
   shutBook();
   reads = { kind, ms: msRead(kind), since: null };
-  takeInPaws(kind);
+  takeInPaws(kind, shelf);
   tell();
 }
 
