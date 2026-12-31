@@ -1,7 +1,8 @@
 /**
  * 🪢 `hoses` map binding: the hoses that players in space suits fitted to the ports of this module (hoseLine.ts).
  *
- *   `<id>` → where its two ends are, what goes through it, which way, and whose it is; or that it was taken off
+ *   `<id>`      → where its two ends are, what goes through it, which way, and whose it is; or that it was taken off
+ *   `flow:<id>` → how often something went through it: only so that others see that somebody is at it (hoseFlow.ts)
  *
  * The module at its other end has the same in its own records, and whoever changes something tells both (hosesHere.ts). Where one of them could
  * not be told, whoever has both on the line next puts that right (hoseFlow.ts): what was said last stands.
@@ -12,6 +13,8 @@
 import type * as Y from 'yjs';
 import { FORGET_MS, asHoseRecord, endOn, hangingOf, isLater, isOff, type Hose, type HoseRecord } from './hoseLine';
 
+/** Beside it is written down each time that something went through it (hoseFlow.ts), by this name. */
+export const strokeKey = (id: string): string => `flow:${id}`;
 /** More than there ever are in one. */
 const MOST_READ = 256;
 
@@ -57,7 +60,10 @@ export function noteHoses(doc: Y.Doc | null, records: readonly HoseRecord[], now
   if (news.length === 0) return;
   doc.transact(() => {
     const map = doc.getMap('hoses');
-    for (const one of news) map.set(one.id, one);
+    for (const one of news) {
+      map.set(one.id, one);
+      if (isOff(one)) map.delete(strokeKey(one.id));
+    }
     for (const [id, one] of has) if (isOld(one)) map.delete(id);
   });
 }

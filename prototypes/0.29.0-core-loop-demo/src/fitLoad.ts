@@ -18,7 +18,7 @@ import { PAW_REACH, SHOULDER } from './voxelCharacter';
 
 const LIFTED = -1.15;
 /** Where the paws are then, over the floor, and how far before the chest of a suit. */
-const PAWS = { y: SHOULDER.y + PAW_REACH * -Math.cos(LIFTED), z: 0.62 } as const;
+export const PAWS = { y: SHOULDER.y + PAW_REACH * -Math.cos(LIFTED), z: 0.62 } as const;
 /** How long and how high each is as it is carried, m. */
 const SIZE: Readonly<Record<(typeof MATERIALS)[number]['kind'], readonly [long: number, high: number]>> = { beam: [1.7, 0.15], plate: [1.25, 0.07], insulation: [0.95, 0.27], copper: [1.7, 0.12] };
 
@@ -55,10 +55,20 @@ export function buildWelder(): THREE.Group {
   return group;
 }
 
+/** 🪢 The hose that it has with it, coiled up. */
+function coil(): THREE.Mesh {
+  const mesh = new THREE.Mesh(GADGET_SHAPES.hose(0.74, 0.17), gadgetSkin());
+  mesh.position.set(0, PAWS.y - 0.02, PAWS.z);
+  mesh.rotation.x = 0.5;
+  mesh.raycast = () => {};
+  return mesh;
+}
+
 /** All of it, before its chest. Null where there is nothing. */
-export function buildLoad({ kinds, at }: FitSaid): HeldView | null {
-  if (kinds.length === 0 && !at) return null;
+export function buildLoad({ kinds, at, hose }: FitSaid): HeldView | null {
+  if (kinds.length === 0 && !at && !hose) return null;
   const group = new THREE.Group();
+  if (hose) group.add(coil());
   const pile = new THREE.Group();
   let high = 0;
   for (const [i, kind] of [...kinds].sort((a, b) => ORDER.indexOf(goesAs(a)!) - ORDER.indexOf(goesAs(b)!)).entries()) {

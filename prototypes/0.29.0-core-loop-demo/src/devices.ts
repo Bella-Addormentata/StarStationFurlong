@@ -289,6 +289,7 @@ import { gridHere, lowPower } from './powerState';
 import { showLive, type LivePanel } from './machinePanel';
 import { meltIce, takeIce, waterHere } from './waterHere';
 import { meltRefusal, waterSectionHtml } from './waterPanel';
+import { hosesInside, hosesSectionHtml, shutInside } from './hosesInside';
 import { rowText } from './departuresBoard';
 import type { BoardView } from './departuresBoard';
 import { readBoardSetting, subscribeDepartures, writeBoardSetting } from './departuresDoc';
@@ -987,7 +988,7 @@ export function createRoomTerminalUI(deps: RoomTerminalDeps): DeviceUI {
     // uses and makes, and AIR LOW and LOW POWER in red.
     const powerEl = panel.querySelector<HTMLElement>('#device-terminal-power');
     if (powerEl) {
-      const html = airSectionHtml(airHere()) + waterSectionHtml(waterHere(), { ice: readPack().ice, room: packRoom(), may: mayChange() }, noMelt) + powerSectionHtml(powerHere(), gridHere(), (window as unknown as { __ssfRoomId?: string }).__ssfRoomId ?? '', lowPower());
+      const html = airSectionHtml(airHere()) + waterSectionHtml(waterHere(), { ice: readPack().ice, room: packRoom(), may: mayChange() }, noMelt) + hosesSectionHtml(hosesInside(mayChange)) + powerSectionHtml(powerHere(), gridHere(), (window as unknown as { __ssfRoomId?: string }).__ssfRoomId ?? '', lowPower());
       if (powerEl.dataset.shown !== html) {
         // 💧 The buttons for the ice go with it: who was on one by the keyboard
         // is on the new one, or goes on from the first of the others.
@@ -1364,6 +1365,11 @@ export function createRoomTerminalUI(deps: RoomTerminalDeps): DeviceUI {
       panel.querySelector('#device-terminal-power')!.addEventListener('click', async (e) => {
         const pressed = (e.target as HTMLElement).closest('[data-ice]')?.getAttribute('data-ice');
         if (!pressed) return;
+        // 🪢 The others shut a hose.
+        if (pressed !== 'take' && pressed !== 'melt') {
+          await shutInside(pressed, mayChange);
+          return refresh();
+        }
         const put = await (pressed === 'take' ? takeIce(mayChange) : meltIce());
         noMelt = typeof put === 'string' ? meltRefusal(put) : '';
         refresh();

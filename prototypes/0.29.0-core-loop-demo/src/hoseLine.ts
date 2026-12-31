@@ -64,7 +64,7 @@ export const PORTS = 4;
 /** So far from where the straight sides end, m. */
 const FROM_END = 0.7;
 /** How far the end of the pipe is from the hull, to which a hose is screwed. */
-export const STUB = 0.34;
+export const STUB = 0.46;
 
 /** A place on a hull, and which way is straight out from there. */
 export interface PortAt { at: V3; out: V3 }
@@ -149,7 +149,8 @@ const MAX_NAME = 24;
 const isId = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{1,64}$/.test(v);
 const isRoom = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 128;
 const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
-function asEnd(v: unknown): HoseEnd | null {
+/** An end of one as others wrote it. */
+export function asEnd(v: unknown): HoseEnd | null {
   const { room, port } = (typeof v === 'object' && v !== null ? v : {}) as { room?: unknown; port?: unknown };
   return isRoom(room) && Number.isInteger(port) && (port as number) >= 0 && (port as number) < PORTS ? { room, port: port as number } : null;
 }

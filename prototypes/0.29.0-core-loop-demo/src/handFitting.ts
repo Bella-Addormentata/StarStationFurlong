@@ -13,6 +13,7 @@
 import type { BuildUnit } from './buildUnits';
 import type { CargoKind } from './cargo';
 import { FITTERS, goesAs, isMadeToFit, type FitKind } from './fitKinds';
+import { asEnd, type HoseEnd } from './hoseLine';
 import type { MaterialKind } from './moduleBuild';
 import { quickly } from './skills';
 
@@ -88,16 +89,19 @@ export function workAt(one: Fitting, spot: number, dt: number): boolean {
   return one.done[spot] >= 1;
 }
 
-/** What the others in the room are told of it: what one carries, and the part that they are fitting, with the job, and with the hand welder or bolts. */
-export interface FitSaid { kinds: FitKind[]; at?: { job: string; no: number; welds?: true } }
+/** What the others in the room are told of it: what one carries, and the part that they are fitting, with the job, and with the hand welder or bolts.
+ *  🪢 And the hose that they have with them (hoseOutside.ts), with the port that its other end is on. */
+export interface FitSaid { kinds: FitKind[]; at?: { job: string; no: number; welds?: true }; hose?: { from?: HoseEnd } }
 const TEXT = 300;
 /** …as it is read: anybody may have written that. */
 export function asFitSaid(raw: unknown): FitSaid | null {
   if (typeof raw !== 'object' || raw === null) return null;
-  const { kinds, at } = raw as { kinds?: unknown; at?: unknown };
+  const { kinds, at, hose } = raw as { kinds?: unknown; at?: unknown; hose?: unknown };
   if (!Array.isArray(kinds) || kinds.length > MOST_PARTS) return null;
   const known = kinds.filter((kind): kind is FitKind => typeof kind === 'string' && goesAs(kind as CargoKind) !== undefined);
   const { job, no, welds } = (typeof at === 'object' && at !== null ? at : {}) as { job?: unknown; no?: unknown; welds?: unknown };
   const isAt = typeof job === 'string' && job.length > 0 && job.length <= TEXT && typeof no === 'number' && Number.isInteger(no) && no >= 0;
-  return known.length > 0 || isAt ? { kinds: known, ...(isAt && { at: { job, no, ...(welds === true && { welds }) } }) } : null;
+  const isHose = typeof hose === 'object' && hose !== null;
+  const from = isHose ? asEnd((hose as { from?: unknown }).from) : null;
+  return known.length > 0 || isAt || isHose ? { kinds: known, ...(isAt && { at: { job, no, ...(welds === true && { welds }) } }), ...(isHose && { hose: from ? { from } : {} }) } : null;
 }

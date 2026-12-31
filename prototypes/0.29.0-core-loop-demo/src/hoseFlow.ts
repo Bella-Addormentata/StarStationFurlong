@@ -24,6 +24,7 @@ import { tanksFor } from './gasCanHere';
 import { MAX_GATE_ROOMS, type GateLink } from './gateLink';
 import { bringOver, partsOf } from './hoseHere';
 import { endOn, type Carries, type Hose } from './hoseLine';
+import { strokeKey } from './hosesDoc';
 import { agreeOn, hosesHere, settleHoses } from './hosesHere';
 import { hoseModules, isJoined, isOnBoth, spotsAt } from './hoseSpots';
 import { buildDoc, buildRoomId } from './moduleBuildDoc';
@@ -79,7 +80,6 @@ interface Watch {
   calls: number | null;
 }
 
-const strokeKey = (id: string): string => `flow:${id}`;
 const strokeIn = (doc: Y.Doc, id: string): string => JSON.stringify(doc.getMap('hoses').get(strokeKey(id)) ?? null);
 /** (It only has to be another one each time.) */
 const nextStroke = (doc: Y.Doc, id: string): number => {

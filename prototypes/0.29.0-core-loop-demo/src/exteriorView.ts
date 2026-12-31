@@ -34,6 +34,10 @@ import { atlasHulls, buildPlatedHull, mountedGroup, ownModule } from "./platedHu
 import { atlasLayout, moduleOnDoor } from "./stationAtlas";
 import { atlasTubes } from "./atlasTubes";
 import { hatchesOutside, tendHatchesOutside } from "./hatchOutside";
+import { hoseNews } from "./hoseLine";
+import { HosesLook } from "./hoseLook";
+import { hoseRecordsIn } from "./hosesDoc";
+import { hoseModules, hosesAround } from "./hoseSpots";
 import { refreshFarPass, setFarPassActive, setFarPassOrbit } from "./farOrbitView";
 
 /** 🛑📐 #80 S1: draw every module in the level-3 atlas view as an OCTAGON shell
@@ -178,9 +182,13 @@ function box(
   return m;
 }
 
+/** 🪢 The hoses in it. */
+let hoses: HosesLook | null = null;
+
 function buildGroup(): THREE.Group {
   const g = new THREE.Group();
   g.name = "exteriorView";
+  hoses = null;
   capOff = worldRef().endCapOff?.() ?? null;
 
   // 🛑📐 #80: FROM SPACE the current module reads as an OCTAGON shell when the
@@ -353,6 +361,11 @@ function buildGroup(): THREE.Group {
     // 🔗 #80: every known connection, not just the current room's: world.ts
     // draws those at level 3 already.
     g.add(...atlasTubes(currentRoomId, poses, false).map(({ tube }) => tube));
+    // 🪢 …and the hoses that players in space suits fitted between them.
+    const modules = hoseModules(currentRoomId);
+    hoses = new HosesLook(modules, false);
+    hoses.show(hosesAround(modules, [hoseNews(hoseRecordsIn())]));
+    g.add(hoses.group);
   }
 
   // 🌍 The planet is no longer hung below the station here: it sits off the
@@ -649,8 +662,9 @@ export function refreshExteriorView(): void {
 // the drifting view.
 
 /** Driven from main.ts's animate loop while the exterior is active. */
-export function tickExterior(_dt: number): void {
+export function tickExterior(dt: number): void {
   if (!active) return;
+  hoses?.tick(dt);
   bubbleReposition?.();
   if (group) tendHatchesOutside(group);
   const off = worldRef().endCapOff?.();

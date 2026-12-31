@@ -27,6 +27,13 @@ it('has each part, one on the other, before the chest and never in it', () => {
   load.dispose();
 });
 
+it('🪢 has a hose coiled up before the chest', () => {
+  const { group } = buildLoad({ kinds: [], hose: {} })!;
+  group.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(group.children[0]);
+  expect([box.min.z > 0.15, box.max.x - box.min.x > 0.5]).toEqual([true, true]);
+});
+
 it('🔥 has the welder in a paw while it fits one with that, and nothing where there is nothing', () => {
   const welds = { at: { ...at, welds: true as const } };
   expect(buildLoad({ kinds: [] })).toBeNull();

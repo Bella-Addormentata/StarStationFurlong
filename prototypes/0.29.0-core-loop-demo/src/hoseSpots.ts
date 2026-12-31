@@ -7,16 +7,24 @@
 
 import { moduleHalves } from './doorMatch';
 import { endCupolaWalls, roomHalfExtents } from './floorPlanDoc';
-import { placed, portsOf, reaches, type HoseEnd, type HoseOn, type PortAt } from './hoseLine';
+import { farFrom, hullBody, type Body } from './hullFitting';
+import { computeOctagonProfile } from './hullSection';
+import { hangingOf, placed, portsOf, reaches, type HoseEnd, type HoseOn, type HoseWord, type PortAt, type V3 } from './hoseLine';
 import { atlasComponent, atlasLayout, ownValue, readAtlas } from './stationAtlas';
 
-export interface HoseModule { room: string; name: string; ports: PortAt[] }
+export interface HoseModule { room: string; name: string; ports: PortAt[]; /** Its hull. */ body: Body }
 
 /** The module that the player is in first, and then the others that they know the place of. */
 export function hoseModules(roomId: string): HoseModule[] {
-  const own = { room: roomId, name: ownValue(readAtlas(), roomId)?.name ?? '', ports: portsOf(roomHalfExtents(), endCupolaWalls()) };
-  return [own, ...atlasLayout(roomId).map((pose) => ({ room: pose.roomId, name: pose.name, ports: portsOf(moduleHalves(pose.dims), pose.cupola).map((port) => placed(port, pose)) }))];
+  const own = { room: roomId, name: ownValue(readAtlas(), roomId)?.name ?? '', ports: portsOf(roomHalfExtents(), endCupolaWalls()), body: hullBody(computeOctagonProfile(roomHalfExtents())) };
+  return [own, ...atlasLayout(roomId).map((pose) => ({ room: pose.roomId, name: pose.name, ports: portsOf(moduleHalves(pose.dims), pose.cupola).map((port) => placed(port, pose)), body: hullBody(computeOctagonProfile(moduleHalves(pose.dims)), pose) }))];
 }
+/** How far a spot is from the nearest of their hulls. */
+export const farFromAll = (modules: readonly HoseModule[]) => (p: V3): number => modules.reduce((least, { body }) => Math.min(least, farFrom(body, p)), Infinity);
+
+/** All the hoses on those modules that this game knows of: as the station's map has them, and as `read` has them out of records that can be read. */
+export const hosesAround = (modules: ReadonlyArray<Pick<HoseModule, 'room'>>, read: ReadonlyArray<readonly HoseWord[]>): HoseOn[] =>
+  hangingOf<HoseWord>(...read, ...modules.map(({ room }) => ownValue(readAtlas(), room)?.hoses ?? []));
 
 export type SpotOf = (end: HoseEnd) => PortAt | null;
 export const spotsAt = (modules: readonly HoseModule[]): SpotOf => ({ room, port }) => modules.find((one) => one.room === room)?.ports[port] ?? null;

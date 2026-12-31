@@ -8972,7 +8972,7 @@ export class World {
       // 🚪 What it is worked by, and 👩‍🚀 what is on the other side of it.
       deviceFocus.beginFocus(this.player, seenWhole(device, window.innerWidth / window.innerHeight), createHatchUI({
         itemId: deviceId, roomId: World.activeRoomId(), desk: hatchDeskOf(this.furnitureGroups.get(deviceId)), people: () => this.spacewalkers(),
-        fits: (said) => this.onFit?.(said),
+        fits: (said) => this.onFit?.(said), find: (item) => spotNear(this, item, findDevice(deviceId)?.front), edits: () => canEditRoom().ok,
       }));
       return;
     }
