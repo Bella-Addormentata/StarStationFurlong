@@ -48,19 +48,19 @@ describe('a running route’s flight parts', () => {
 
   it('refuses the last helm, engine or tank while the route runs', () => {
     expect(keptRoutePartTaken('h1', ship, new Set(['h1']), true)).toEqual({ name: 'helm', others: false });
-    expect(keptRoutePartTaken('e1', ship, new Set(['e1']), true)).toEqual({ name: 'engine block', others: false });
+    expect(keptRoutePartTaken('e1', ship, new Set(['e1']), true)).toEqual({ name: 'engine', others: false });
     // A hull stack taking the tank with it counts too.
-    expect(keptRoutePartTaken('e1', ship, new Set(['e1', 't1']), true)).toEqual({ name: 'engine block', others: false });
+    expect(keptRoutePartTaken('e1', ship, new Set(['e1', 't1']), true)).toEqual({ name: 'engine', others: false });
     expect(keptRoutePartTaken('x', ship, new Set(['x', 't1']), true)).toEqual({ name: 'fuel tank', others: false });
   });
 
   it('keeps the same one of each kind in every game, the smallest id, and lets the others go', () => {
     const more = [...ship, item('h2', 'helm-console'), item('e0', 'engine-block')];
-    expect(routeKeptParts(more)).toEqual(new Map([['helm', 'h1'], ['engine block', 'e0'], ['fuel tank', 't1']]));
+    expect(routeKeptParts(more)).toEqual(new Map([['helm', 'h1'], ['engine', 'e0'], ['fuel tank', 't1']]));
     expect(keptRoutePartTaken('h1', more, new Set(['h1']), true)).toEqual({ name: 'helm', others: true });
     expect(keptRoutePartTaken('h2', more, new Set(['h2']), true)).toBeNull();
     expect(keptRoutePartTaken('e1', more, new Set(['e1']), true)).toBeNull();
-    expect(keptRoutePartTaken('e0', more, new Set(['e0']), true)).toEqual({ name: 'engine block', others: true });
+    expect(keptRoutePartTaken('e0', more, new Set(['e0']), true)).toEqual({ name: 'engine', others: true });
   });
 
   it('says whether another one could go instead, a fuel tank outside too', () => {

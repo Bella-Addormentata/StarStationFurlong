@@ -918,6 +918,24 @@ describe('🔌 motors and control boards', () => {
     expect([await putTogether(third), all(first).motor, crateOf(third)!.stands]).toEqual([true, 9, false]);
   });
 
+  it('🚀 of metal go into an engine, which is fitted to the outside of a module straight out of its box', async () => {
+    addMaterials(plenty);
+    const own = crateWith({});
+    const { needs, also } = recipeFor('main-engine')!;
+    noteCrateCount(own, 'thinair', { in: { ...noOre(), ...also, valve: 3 }, out: noOre() });
+    expect(await startMaking('bench', 'main-engine', edits, clock)).toBe('lacks');
+    noteCrateCount(own, 'more', { in: { ...noOre(), valve: 2, nozzle: 1 }, out: noOre() });
+    const box = await made('main-engine');
+    expect([all(own), inside(box), all(box).bell, all(box).valve, all(box).cylinder]).toEqual([{ valve: 1, nozzle: 1 }, needs, 1, 4, 1]);
+    // It hangs outside, or nowhere.
+    expect(await unpack(box, nowhere, around)).toBe('no hull');
+    const outside: FindSpot = () => ({ x: 6.5, z: 1, rot: 1 });
+    const done = await unpack(box, outside, around);
+    expect(done).toMatchObject({ kind: 'main-engine' });
+    expect(readAllFurniture().get((done as { id: string }).id)).toMatchObject({ kind: 'main-engine', x: 6.5, z: 1, rot: 1 });
+    expect([all(box), await unpack(box, outside, around)]).toEqual([{}, 'gone']);
+  });
+
   it('come back in a crate as the work is called off, and are repaired around, without a new one', async () => {
     addMaterials(plenty);
     await made('motor', 'fine');

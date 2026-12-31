@@ -26,7 +26,7 @@ const allButtons = (over: Partial<BenchState> = {}): string[] => [...new Set(GRO
 
 describe('what can be made at a bench', () => {
   it('is on it with what it takes, how long that is, and a button where there is enough', () => {
-    expect(words({ group: 'store' })).toMatch(/^🛠️ WORKBENCH 📈 YOUR ASSEMBLY 60 It is made of this room’s building materials, or of those in crates of your own here\. STORAGE BENCHES AND MACHINES AIR AND POWER TOOLS 🏬 CARGO RACK · 2 min .* 🧰 TRUNK · 3 min With a hex wrench, /);
+    expect(words({ group: 'store' })).toMatch(/^🛠️ WORKBENCH 📈 YOUR ASSEMBLY 60 It is made of this room’s building materials, or of those in crates of your own here\. STORAGE BENCHES AND MACHINES AIR AND POWER ENGINES AND TANKS TOOLS 🏬 CARGO RACK · 2 min .* 🧰 TRUNK · 3 min With a hex wrench, /);
     expect(words()).toContain('🛠️ WORKBENCH · 4 min Makes machines out of building materials. 🔩 4/4 steel beams');
     expect(words()).toContain('CHARGING DOCK · 4 min Builds robots, and charges them. 🔩 2/2 steel beams');
     expect(words()).toMatch(/ORE CUTTER · 7 min .* 0\/1 insulation blanket .* 0\/6 copper pipes/);
@@ -34,7 +34,7 @@ describe('what can be made at a bench', () => {
     expect(allButtons({ at: { room: mats({ beam: 3 }), crates: noMaterials(), gadgets: NO_GADGETS } })).toEqual([]);
     // 📈 Who is good at it is done sooner, and nothing of theirs comes out broken. A beginner's may.
     expect(words({ skill: { level: 0, way: 0.4 } })).toMatch(/^🛠️ WORKBENCH 📈 YOUR ASSEMBLY 0 It grows with what you make\. .* ORE CUTTER · 8 min Digs .* 40 in 100 come out broken as you make them now, and none from ASSEMBLY 40 on\./);
-    expect([words().includes('come out broken as'), words({ skill: { level: 39, way: 0 } }).match(/\d+ in 100/g)]).toEqual([false, ['1 in 100', '11 in 100']]);
+    expect([words().includes('come out broken as'), words({ skill: { level: 39, way: 0 } }).match(/\d+ in 100/g)]).toEqual([false, ['1 in 100', '1 in 100', '11 in 100']]);
     // The workshop makes the first workbench.
     expect([words({ bench: 'workshop' }).slice(0, 23), buttons({ bench: 'workshop' })]).toEqual(['🏭 MADE AT THE WORKSHOP', ['make:workbench']]);
   });
@@ -52,6 +52,7 @@ describe('what can be made at a bench', () => {
     expect([best.includes('With the POWERED DRIVER in the trunk it is done a third sooner.'), best.includes('only half as many come out broken.'), /ORE CUTTER · 6 min .* 20 in 100 come out broken as you make them now, and none from ASSEMBLY 40 on/.test(best)]).toEqual([true, true, true]);
     expect(allButtons(has('driver')).length).toBe(recipesAt('workbench').filter(({ also }) => !also).length);
     expect(words({ made: { name: 'a powered driver', broken: false, tool: true } })).toContain('✅ A powered driver is in its box beside the bench. Step up to that to put it in the trunk, for everybody here.');
+    expect(words({ made: { name: 'a thruster', broken: false, outside: true } })).toContain('Step up to that to fit it to the outside here, or to carry it to the module that it is for.');
   });
 
   it('comes out of one’s own crates where the room has too little, or is not theirs', () => {
@@ -126,6 +127,8 @@ describe('a machine in its box', () => {
 
   it('is unpacked, or taken apart, pressed twice', () => {
     expect(says()).toBe('🛠️ A workbench , in its box. It is made of 4 steel beams and 2 hull plates, and weighs as much. UNPACK IT HERE TAKE IT APART');
+    // 🚀 An engine goes outside, and its box says what it is good for.
+    expect(says({}, { kind: 'thruster', parts: recipeFor('thruster')!.needs })).toMatch(/Outside a module of a station.*🚀 FIT IT TO THE OUTSIDE HERE TAKE IT APART$/);
     expect(says({ sure: true })).toContain('PRESS AGAIN: ONLY ITS MATERIALS ARE LEFT THEN');
     // 🔌 With what else is in it.
     const { needs: parts, also } = recipeFor('scrubber-small')!;

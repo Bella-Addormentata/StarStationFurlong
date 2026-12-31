@@ -28,7 +28,7 @@ import type { FurnitureItem, FurnitureKind } from './furniture';
 import type { Around } from './armsHere';
 import { settleMoves } from './armsHere';
 import type { ToRepair } from './benchPanel';
-import { allOf, alsoCargo, asksFor, benchSteps, boxedName, isBench, pieceMade, recipeFor, recipesAt, skillFor, sourceFor, sumOf, unitsOfParts, type AtBench, type BenchKind } from './benchRecipes';
+import { allOf, alsoCargo, asksFor, benchSteps, boxedName, hangsOutside, isBench, looseWords, pieceMade, recipeFor, recipesAt, skillFor, sourceFor, sumOf, unitsOfParts, type AtBench, type BenchKind } from './benchRecipes';
 import { GADGETS, asCargo, gadgetsIn, isGadget, partsIn, unitsWords, type Cargo } from './cargo';
 import { managesIt } from './companyStores';
 import { CRATE_LIMIT, berthOf, boxOf, isCrate, madeOf, mayOpen, type Crate, type CrateLabel } from './crates';
@@ -83,7 +83,7 @@ export function crateToFill(): Crate | 'none' | 'full' {
 }
 
 /** What comes out of which of these crates for that, or null where there is too little. */
-function outOfCrates(from: readonly Crate[], needs: Cargo): Leg[] | null {
+export function outOfCrates(from: readonly Crate[], needs: Cargo): Leg[] | null {
   let left = needs;
   const legs = from.flatMap(({ id, label, ore }): Leg[] => {
     const some: Cargo = leastOre(left, ore);
@@ -139,7 +139,7 @@ export async function startMaking(bench: string, makes: string, editsRoom: () =>
     const { also } = recipe;
     const begin = (): void => {
       writeCrate(box.id, box.label);
-      const { hours, ...comes } = begun(recipe, tools, asks);
+      const { hours, ...comes } = begun({ ...recipe, skill: skillFor(recipe.makes) }, tools, asks);
       startMakeBuild({
         kind: 'make', roomId: buildRoomId(), name: recipe.name, dims: readRoomDims(), steps: benchSteps({ hours }), bench, box: box.id, makes: recipe.makes, parts: recipe.needs,
         ...(also && { also }), ...comes, by: me(),
@@ -212,9 +212,9 @@ export function callOffMake(job: MakeBuild, find: FindSpot): void {
 
 /** Why a box stays shut: the room is still on its way, it is not there any more, it is not the player's to
  *  open, 📈 what is in it has to be repaired first, or the room is not theirs to furnish, only a later game knows what is in it, the route of the ship around
- *  it lets no such thing aboard, there is no floor for it, 🔧 no trunk for it, or a tool like it in there already, or the pack
+ *  it lets no such thing aboard, there is no floor for it, 🚀 or no room outside for what hangs there, 🔧 no trunk for it, or a tool like it in there already, or the pack
  *  can't be kept. */
-export type NotUnpacked = 'coming' | 'gone' | 'shut' | 'broken' | 'not yours' | 'unknown' | 'route' | 'no floor' | 'no trunk' | 'have' | 'unsaved';
+export type NotUnpacked = 'coming' | 'gone' | 'shut' | 'broken' | 'not yours' | 'unknown' | 'route' | 'no floor' | 'no hull' | 'no trunk' | 'have' | 'unsaved';
 
 /** May the player open this one, whatever is in it? */
 const isTheirs = (crate: Crate): boolean => mayOpen(crate.label, getIdentityPub()) || managesIt(crate);
@@ -264,7 +264,7 @@ export async function unpack(id: string, find: FindSpot, around: Pick<Around, 'e
     const piece = pieceOf(crate, kind);
     if (readAllFurniture().has(piece)) return 'gone';
     const spot = find({ id: piece, kind, pos: { x: 0, z: 0 }, rot: 0, movable: true });
-    if (!spot) return 'no floor';
+    if (!spot) return hangsOutside(kind) ? 'no hull' : 'no floor';
     const done = unpackBox(crate, buildRoomId(), { id: piece, put: { kind, x: spot.x, z: spot.z, rot: spot.rot ?? 0 } }, known, alongOut(id, crate.ore));
     if (!done) return 'unsaved';
     const bay = bayWith(id);
@@ -345,16 +345,22 @@ export async function repairBox(id: string, editsRoom: () => boolean): Promise<N
     if (!crate || !holds || !repair) return 'gone';
     if (!isTheirs(crate)) return 'shut';
     const { needs, at } = repair;
-    const source = sourceFor({ needs }, at);
-    if (!source) return 'lacks';
     const { broken: _, ...whole } = holds;
     const label: CrateLabel = { ...crate.label, holds: whole };
-    if (source === 'room') {
-      if (repairHere(id, needs, () => writeCrate(id, label))) return 'lacks';
-    } else if (!useUp(outOfCrates(ownCrates(), asCargo(needs))!, needs, () => writeCrate(id, label))) return 'unsaved';
+    const why = mendWith(id, needs, at, () => writeCrate(id, label));
+    if (why === 'lacks' || why === 'unsaved') return why;
     learn('assembly', piecesIn(needs), recipeFor(holds.kind)!.teaches);
     return null;
   });
+}
+
+/** Use so much up to mend something: out of the room's building materials, for who may edit the room, or out of the player's own crates
+ *  here. `also` is so then. Which of the two that was, or why nothing came of it. (`before`: see repairHere.) */
+export function mendWith(what: string, needs: Materials, at: AtBench, also: (source: 'room' | 'crates') => void, before?: Materials): 'room' | 'crates' | 'lacks' | 'unsaved' {
+  const source = sourceFor({ needs }, at);
+  if (source === 'room') return repairHere(what, needs, () => also(source), undefined, before) ? 'lacks' : source;
+  if (!source) return 'lacks';
+  return useUp(outOfCrates(ownCrates(), asCargo(needs))!, needs, () => also(source)) ? source : 'unsaved';
 }
 
 /** What comes out of these crates is gone for good, and `also` is so then. False when it can't be kept. */
@@ -392,8 +398,9 @@ export async function takeApartBox(id: string): Promise<NotUnpacked | null> {
 /** What the player is making in this room, by the box that it will be in. */
 let own: { room: string; makes: ReadonlyMap<string, string> } = { room: '', makes: new Map() };
 
-/** 🔌 Where motors and control boards are, and what for. */
+/** 🔌 Where motors and control boards are, and what for, 🧱 and metal blocks. */
 const LIE_THERE = 'They are in a crate of yours here: a WORKBENCH in the same room takes them out of that, or you sell them on the MARKET.';
+const BLOCKS_LIE = `They are in a crate of yours here. ${looseWords('block')}`;
 
 /** What the player hears of what they had made here: each thing once, as its box stands there. Looked at once a
  *  second (main.ts tellWhatIsNew). */
@@ -405,7 +412,7 @@ export function tendMakes(): string[] {
   own = { room, makes: now };
   return [...was].filter(([box]) => !now.has(box)).flatMap(([box, makes]) => {
     const crate = crateOf(box);
-    if (isGadget(makes)) return crate?.stands && crate.ore[makes] ? [`🔌 You made ${unitsWords(makes, crate.ore[makes])}. ${LIE_THERE}`] : [];
+    if (isGadget(makes)) return crate?.stands && crate.ore[makes] ? [`${makes === 'block' ? '🧱' : '🔌'} You made ${unitsWords(makes, crate.ore[makes])}. ${makes === 'block' ? BLOCKS_LIE : LIE_THERE}`] : [];
     const holds = crate?.stands ? boxOf(crate) : null;
     if (!holds) return [];
     return [holds.broken ? `🛠️ You made ${boxedName(makes)}, and it came out broken. It is in its box beside the bench, and can be repaired there.`

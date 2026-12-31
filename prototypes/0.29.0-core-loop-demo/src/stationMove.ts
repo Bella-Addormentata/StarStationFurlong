@@ -9,7 +9,7 @@
  * TRUE PHYSICS (owner pick, 2026-09-27) on the shared 60× clock: a move is the
  * Hohmann transfer solarOrbits.planPlanetTransfer plans — it leaves only at a
  * launch window (days apart) and takes the textbook time (Sovereign II → Aris
- * Prime: about 50 real hours). Engine blocks must be fitted to burn at all;
+ * Prime: about 50 real hours). Engines must be fitted to burn at all;
  * the burns are priced on delta-v and on the station's size, so a big station
  * needs a lot of propellant. The fast way is the tug.
  *
@@ -376,7 +376,7 @@ export type MoveRefusal =
   | 'moves-unknown' // this room's move log is too long to read whole (roomMovesKnown)
   | 'same-planet' // already there: use the trim stick
   | 'no-slot' // every orbit around the destination is taken
-  | 'no-thrusters' // no engine block on this module
+  | 'no-thrusters' // no engine on this module, 🔥 nor a thruster where that would do
   | 'unknown-layout' // this install does not know the station's modules yet
   | 'no-fuel'; // not enough propellant for both burns
 
@@ -388,6 +388,8 @@ export interface MoveContext {
   stations: StationRecord[];
   commander: boolean;
   engines: number;
+  /** 🔥 Small thrusters: they do for another altitude, and not for another planet. */
+  thrusters?: number;
   /** Fuel aboard, clamped to the tanks' capacity. */
   fuel: number;
   /** Fuel moves have drawn in this room so far (readMoveFuelDrawn). */
@@ -633,7 +635,7 @@ export function planStationAltitude(ctx: MoveContext, altitudeKm: number): Altit
   if (!quote) return { ok: false, refusal: 'same-altitude', quote: null };
   const near = altitudeConflict(quote.plan.to.radiusKm, orbitsToKeepClear(station, ctx.stations, now));
   if (near) return { ok: false, refusal: 'too-close', quote, near };
-  if (ctx.engines < 1) return { ok: false, refusal: 'no-thrusters', quote };
+  if (ctx.engines + (ctx.thrusters ?? 0) < 1) return { ok: false, refusal: 'no-thrusters', quote };
   if (!(ctx.fuel >= quote.fuel)) return { ok: false, refusal: 'no-fuel', quote };
   const { plan } = quote;
   const planetId = planet.id;
@@ -684,7 +686,7 @@ export function describeAltitudeRefusal(
     }
     case 'moving': return 'A move or altitude change is already scheduled or under way.';
     case 'moves-unknown': return 'This room holds more move records than the helm can read, so a move may be under way. ENGAGE waits until they are cleared.';
-    case 'no-thrusters': return 'Fit an ENGINE BLOCK to this module to change the station\'s altitude.';
+    case 'no-thrusters': return 'Fit a THRUSTER or a MAIN ENGINE to the outside of this module to change the station\'s altitude.';
     case 'no-fuel': return `Needs ${quote?.fuel ?? '?'} fuel for both burns; ${Math.floor(fuel)} aboard. ${fuelAdvice(quote?.fuel ?? 0, 'Fit more FUEL TANKs and refuel.')}`;
     default: return describeMoveRefusal(refusal, null, fuel);
   }
@@ -717,7 +719,7 @@ export function orbitChangePlanOf(move: StationMove): Pick<OrbitChangePlan, 'fro
 
 // ── Tugs: a torch flight ─────────────────────────────────────────────────────
 //
-// A tug is any ship module with TUG_MIN_ENGINES engine blocks or more, docked
+// A tug is any ship module with TUG_MIN_ENGINES engines or more, docked
 // at a station. Its helm tows the station to another planet: the stack leaves
 // AT ONCE and thrusts the whole way — speeding up to the halfway point, then
 // braking — on a straight course from where the old planet is at departure to
@@ -725,9 +727,9 @@ export function orbitChangePlanOf(move: StationMove): Pick<OrbitChangePlan, 'fro
 // "fast with the help of a powerful tug like ship"). Still true physics on
 // the 60× clock: t = 2·√(d / a), Δv = a·t. The sun's pull is small beside the
 // torch and is left out. The tug's tanks pay, through its own room's
-// 'stationMove' meter; the drive is far more efficient than engine blocks.
+// 'stationMove' meter; the drive is far more efficient than engines.
 
-/** Engine blocks a ship needs to tow a station. */
+/** Engines a ship needs to tow a station. */
 export const TUG_MIN_ENGINES = 4;
 
 /** The torch's steady acceleration, km/s² (0.1 m/s², about a hundredth of a
@@ -736,7 +738,7 @@ export const TUG_MIN_ENGINES = 4;
 export const TUG_ACCEL_KMS2 = 1e-4;
 
 /** Fuel per km/s of torch Δv per module pushed (the station's modules and the
- *  tug) — an eightieth of what engine blocks burn. */
+ *  tug) — an eightieth of what engines burn. */
 export const TUG_FUEL_PER_KMS = 0.5;
 
 function sunXZ(p: OrbitPoint): { x: number; z: number } {
@@ -815,7 +817,7 @@ export type TowRefusal =
   | 'moves-unknown' // this room's move log is too long to read whole (roomMovesKnown)
   | 'same-planet'
   | 'no-slot'
-  | 'too-weak' // fewer than TUG_MIN_ENGINES engine blocks
+  | 'too-weak' // fewer than TUG_MIN_ENGINES engines
   | 'unknown-layout' // this install does not know the station's modules
   | 'no-fuel';
 
@@ -919,7 +921,7 @@ export function describeTowRefusal(refusal: TowRefusal, quote: TowQuote | null, 
     case 'moves-unknown': return 'This ship holds more move records than the helm can read, so a tow may be under way. TOW waits until they are cleared.';
     case 'same-planet': return 'The station already orbits that planet.';
     case 'no-slot': return 'Every orbit around that planet is taken.';
-    case 'too-weak': return `A tug needs at least ${TUG_MIN_ENGINES} ENGINE BLOCKs.`;
+    case 'too-weak': return `A tug needs at least ${TUG_MIN_ENGINES} MAIN ENGINEs.`;
     case 'unknown-layout': return 'This ship does not know the station\'s layout yet, so the tow cannot be priced.';
     case 'no-fuel': return `Needs ${quote?.fuel ?? '?'} fuel; ${Math.floor(fuel)} aboard. ${fuelAdvice(quote?.fuel ?? 0, 'Fit more FUEL TANKs and refuel.')}`;
   }
@@ -1288,7 +1290,7 @@ export function describeMoveRefusal(refusal: MoveRefusal, quote: MoveQuote | nul
     case 'same-planet': return 'The station already orbits that planet: use the trim stick.';
     case 'no-slot': return 'Every orbit around that planet is taken.';
     case 'unknown-layout': return 'This helm does not know the station\'s layout yet, so the move cannot be priced.';
-    case 'no-thrusters': return 'Fit an ENGINE BLOCK to this module to burn for another planet.';
+    case 'no-thrusters': return 'Fit a MAIN ENGINE to the outside of this module to burn for another planet: a thruster is too small for that.';
     case 'no-fuel': return `Needs ${quote?.fuel ?? '?'} fuel for both burns; ${Math.floor(fuel)} aboard. ${fuelAdvice(quote?.fuel ?? 0, 'Fit more FUEL TANKs and refuel.')} Or wait for a tug.`;
   }
 }

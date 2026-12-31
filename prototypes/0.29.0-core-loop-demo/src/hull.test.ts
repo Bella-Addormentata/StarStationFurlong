@@ -30,6 +30,15 @@ describe('hull mounts in a room of another size', () => {
     expect(validateExteriorPlacement(engine(side), side, side.rot)).toEqual({ ok: true });
   });
 
+  it('🚀 finds a spot for a thruster on the hull itself, and not on a tank that hangs there', () => {
+    const tank = snapExteriorPos('fuel-tank', 3, 9);
+    FURNITURE.push({ id: 't', kind: 'fuel-tank', pos: tank, rot: tank.rot, movable: true });
+    const thruster: FurnitureItem = { id: 'f', kind: 'thruster', pos: { x: 0, z: 0 }, rot: 0, movable: true };
+    const [any, wall] = [false, true].map((onWall) => findFreeExteriorSpot('thruster', thruster, { x: tank.x, z: tank.z + 1 }, onWall)!);
+    expect([any.mountParent, wall.mountParent]).toEqual(['t', undefined]);
+    expect(validateExteriorPlacement(thruster, wall, wall.rot)).toEqual({ ok: true });
+  });
+
   it('finds a free spot on a 30 m square one', () => {
     writeRoomDims(5, 5);
     const spot = findFreeExteriorSpot('engine-block', engine({ x: 0, z: 0 }), { x: 12, z: 14 })!;

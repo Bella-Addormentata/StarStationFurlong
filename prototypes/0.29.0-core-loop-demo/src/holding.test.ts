@@ -22,6 +22,10 @@ it('has the rig hold a piece, or a jack with whatever is on it, or nothing', () 
   expect(show).toHaveBeenCalledWith(loaded);
   holding.show({ kind: 'pallet-jack' });
   expect(show).toHaveBeenLastCalledWith({ kind: 'pallet-jack' });
+  // 🧱 Metal blocks lie one on the other between its paws.
+  holding.show(null, null, 3);
+  const { group, arms } = hold.mock.lastCall![0];
+  expect([group.children[0].children.length, arms.every((arm: unknown) => arm !== null)]).toEqual([3, true]);
   holding.show(null);
   expect([holding.jack, hold.mock.lastCall]).toEqual([null, [null]]);
   holding.show({ kind: 'pallet-jack' });
