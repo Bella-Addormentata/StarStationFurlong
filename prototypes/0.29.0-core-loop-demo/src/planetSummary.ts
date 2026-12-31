@@ -2013,7 +2013,23 @@ export function stationHeard(rooms: ReadonlySet<string>, doc?: Y.Doc, now = Date
 export function learnStation(rooms: ReadonlySet<string>, doc: Y.Doc, now = Date.now()): void {
   const store = readStore(now);
   const s = heardIn(doc, rooms, store, now);
-  if (!s) return;
+  if (s) listFrom(store, s, now);
+}
+
+/** …and of a station that another player tells of: it is put to what this install knows, too. */
+export function learnSummary(said: StationSummary, now = Date.now()): void {
+  const [store, s] = [readStore(now), cleanStationSummary(said, now)];
+  const known = s && (mergeStation(store.stations[s.welcomeRoomId], s, now) ?? store.stations[s.welcomeRoomId]);
+  if (known) listFrom(store, known, now);
+}
+
+/** What this install could tell another one of a station that it lists: what it has heard of it, or else what the list
+ *  has. */
+export function summaryToTell(station: StationRecord, now = Date.now()): StationSummary {
+  return readStore(now).stations[station.welcomeRoomId] ?? summaryForStation(station, null, now);
+}
+
+function listFrom(store: Store, s: StationSummary, now: number): void {
   store.stations[s.welcomeRoomId] = s;
   const pins = firstHandKeys(store);
   store.stations = capped(store.stations, MAX_STATIONS, pins.stations, pins.planet, (st) => stationRecency(st, now), (st) => summaryPlanet(st, now));

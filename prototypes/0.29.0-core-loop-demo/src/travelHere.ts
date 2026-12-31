@@ -99,11 +99,11 @@ function stationOf(rooms: ReadonlySet<string>, doc: Y.Doc | undefined, now: numb
 const asEnd = (record: StationRecord): TripEnd => ({ kind: 'station', id: record.id, name: record.name, record });
 
 /** The hop between the two stations, or null where there is none to fly. */
-function hopOf({ here, there }: Ends, now: number): Extract<ReturnType<typeof tripQuote>, { kind: 'hop' }> | null {
-  if (!here.station || !there) return null;
-  const quote = tripQuote(asEnd(here.station), asEnd(there), { stations: listStations(), now, modulesOf: () => 1 });
+function hopBetween(from: StationRecord, to: StationRecord, now: number): Extract<ReturnType<typeof tripQuote>, { kind: 'hop' }> | null {
+  const quote = tripQuote(asEnd(from), asEnd(to), { stations: listStations(), now, modulesOf: () => 1 });
   return quote.kind === 'hop' ? quote : null;
 }
+const hopOf = ({ here, there }: Ends, now: number): ReturnType<typeof hopBetween> => (here.station && there ? hopBetween(here.station, there, now) : null);
 
 /** The gate of the module that a ship of the player's would dock at: a free one first, and one
  *  that takes ships by permission last. Null where it has none that takes them; undefined where
@@ -228,7 +228,7 @@ export function travelFacts(target: TravelTarget, here: TravelHere, now = Date.n
 }
 
 /** The plan on the phone that goes to a station from wherever the ship is, or undefined. */
-function planTo(there: StationRecord): FlightPlan | undefined {
+export function planTo(there: Pick<StationRecord, 'id'>): FlightPlan | undefined {
   const id = portableStationId(there.id);
   return listPlans().find((plan) => plan.anyStart === true && plan.to.id === id);
 }
@@ -259,21 +259,28 @@ export function rideThere(target: TravelTarget, here: TravelHere, now = Date.now
 export function planRoute(target: TravelTarget, here: TravelHere, now = Date.now()): boolean {
   const ends = endsOf(target, here, now);
   const there = listThere(ends, now);
-  const hop = there && hopOf({ ...ends, there }, now);
-  if (!here.station || !hop) return false;
+  if (!here.station || !there) return false;
+  const plan = planBetween(here.station, there, here.playerName, now, [givenName(here.roomId, ends.atlas[here.roomId]?.name), target.name]);
+  return plan !== null && savePlan(plan);
+}
+
+/** The plan of the flight from one of these to the other, from wherever the ship is: in place of the one that there is
+ *  already. Null where there is none to fly. `rooms`: what a station without a name goes by. */
+export function planBetween(from: StationRecord, to: StationRecord, by: string, now: number, rooms: readonly (string | undefined)[] = []): FlightPlan | null {
+  const hop = hopBetween(from, to, now);
   const end = (station: StationRecord, room: string | undefined): FlightPlanEnd =>
     ({ kind: 'station', id: portableStationId(station.id), name: givenName(station.welcomeRoomId, station.name) || room || station.name, planetId: station.planetId });
-  return savePlan({
+  return hop && {
     v: 1,
-    id: planTo(there)?.id ?? newPlanId(),
+    id: planTo(to)?.id ?? newPlanId(),
     made: now,
-    by: here.playerName.slice(0, 48),
-    from: end(here.station, givenName(here.roomId, ends.atlas[here.roomId]?.name)),
-    to: end(there, target.name),
+    by: by.slice(0, 48),
+    from: end(from, rooms[0]),
+    to: end(to, rooms[1]),
     mode: 'hop',
     fuel: hop.fuel,
     dvKmS: hop.deltaVKmS,
     flightMs: hop.arriveAt - hop.departAt,
     anyStart: true,
-  });
+  };
 }

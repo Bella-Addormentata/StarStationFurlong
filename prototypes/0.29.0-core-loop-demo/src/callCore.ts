@@ -50,13 +50,13 @@ const enc = (s: string) => new TextEncoder().encode(s);
 /** WebCrypto's types want bytes over a plain ArrayBuffer, which these are. */
 const bs = (u: Uint8Array): BufferSource => u as BufferSource;
 
-function b64url(bytes: Uint8Array): string {
+export function b64url(bytes: Uint8Array): string {
   let s = '';
   for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function unb64url(s: string): Uint8Array | null {
+export function unb64url(s: string): Uint8Array | null {
   if (typeof s !== 'string' || !/^[A-Za-z0-9_-]*$/.test(s)) return null;
   try {
     const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4));
