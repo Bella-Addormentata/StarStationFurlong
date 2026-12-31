@@ -197,13 +197,14 @@ export function mountCrtSew(host: HTMLElement, deps: CrtSewDeps): CrtSewApp {
     return ids[(edit.piece ? ids.indexOf(edit.piece) + 1 : 0) % ids.length];
   };
 
-  /** What it can lie on: their own knits, what every machine knits, and the rolls that are in this room. */
+  /** What it can lie on: their own patterns and those of every machine, which are in amber, as they have no colours yet, and
+   *  the rolls that are in this room. */
   function allFabrics(): Fabric[] {
     const rolls = crates().flatMap((crate) => (crate.stands && boxOf(crate)?.knit) || []);
     const all = [...keptKnits().map(({ knit }) => knit), ...rolls, ...PATTERNS];
     return all.filter((one, i) => all.findIndex((other) => isSame(one, other)) === i);
   }
-  const isSame = (a: Fabric, b: Fabric): boolean => a.stitches === b.stitches && a.yarns.join() === b.yarns.join();
+  const isSame = (a: Fabric, b: Fabric): boolean => a.stitches === b.stitches && a.yarns?.join() === b.yarns?.join();
   const choices = allFabrics().map((fabric) => {
     const b = button('', act(() => { edit.fabric = fabric; }));
     const [img, src] = [el('img'), knitPicture(fabric)];

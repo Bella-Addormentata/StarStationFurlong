@@ -21,9 +21,11 @@ import { bindCratesDoc, crateOf, crates, writeCrate } from './cratesDoc';
 import { isRug, letOpen, mayPutOut, newCrate, putOutAgain, type FindSpot } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
+import { YARNS_AT_FIRST, dyed, type Yarns } from './knit';
+import { KNITS } from './knitTestKit';
 import { KNIT_MS, PATTERNS, goodsOf } from './knitting';
 import { callOffKnit, knitBlocked, mayCallOffKnit, startKnitting, tendKnitting } from './knittingHere';
-import { bindKnittingDoc, boxesInMachines, knittingAt, noteKnitting } from './knittingDoc';
+import { bindKnittingDoc, boxesInMachines, knittingAt, loadYarns, noteKnitting, yarnsOn } from './knittingDoc';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { bindMovesDoc } from './movesDoc';
 import { noOre, oreOf, oreTotal, type OreCount } from './ore';
@@ -31,7 +33,7 @@ import { readPack } from './orePack';
 import { bindWarehouseDoc } from './warehouseDoc';
 
 const [ann, bo] = ['Ann', 'Bo'].map((name): Named => ({ key: `${name.toLowerCase()}-key`, name }));
-const [PLAIN, , ISLE] = PATTERNS;
+const [PLAIN, , ISLE] = KNITS;
 const stores = new Map<string, Map<string, string>>();
 let [full, arrived] = [false, true];
 const T = 1_000_000;
@@ -110,6 +112,23 @@ it('takes the cotton and the ores out of the pack, and CO₂ for black, and knit
   expect(boxOf(crateOf(box)!)?.knit).toEqual(ISLE);
   // (It is not for the skills of who makes machines.)
   expect(tendSkills()).toEqual([]);
+});
+
+it('is loaded with yarn that stays on it, for whoever comes next and in every game', async () => {
+  expect(yarnsOn('knitter')).toEqual(YARNS_AT_FIRST);
+  const chosen: Yarns = ['gold', 'white', 'white', 'violet'];
+  loadYarns('knitter', chosen);
+  const other = copyOf(home);
+  enter(other);
+  expect([yarnsOn('knitter'), yarnsOn('another'), knittingAt('knitter'), knittingAt('yarns:knitter')]).toEqual([chosen, YARNS_AT_FIRST, null, null]);
+  expect(yarnsOn('knitter')).toBe(yarnsOn('knitter'));
+  // What others write there is four colors, or nothing.
+  other.getMap('knitting').set('yarns:knitter', ['gold', 'mud', 'white', 'white']);
+  expect(yarnsOn('knitter')).toEqual(YARNS_AT_FIRST);
+  // And it takes what those are made of.
+  play(ann, { cotton: 9, gold: 1, cobalt: 1, copper: 2 });
+  expect(await startKnitting('knitter', dyed(PATTERNS[2], chosen), T)).toBeNull();
+  expect([readPack().gold, readPack().cobalt, readPack().copper]).toEqual([0, 0, 2]);
 });
 
 it('says why nothing is begun, and takes nothing then', async () => {

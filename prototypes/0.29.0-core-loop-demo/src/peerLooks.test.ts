@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { isLaneId, laneFromEnvelope, laneOfPeerId, looksByLane, outfitsByLane } from './peerLooks';
 import { readyCuts } from './cuts';
 import { DEFAULT_LOOK } from './foxLook';
-import { PATTERNS } from './knitting';
+import { KNITS } from './knitTestKit';
 import { ADDRESSED_TICK_BYTES, unpackAddressedTick } from './network/protocol';
 
 /** A `lane` envelope's payload as the node writes it: base64 of the JSON. */
@@ -140,7 +140,7 @@ describe('the looks by lane', () => {
 
   it('🧵 carries what it wears, whole, or not at all', () => {
     const [cut] = readyCuts();
-    const wears = { cut, knit: PATTERNS[1], by: { key: 'ann', name: 'Ann' } };
+    const wears = { cut, knit: KNITS[1], by: { key: 'ann', name: 'Ann' } };
     const on = (what: unknown) => looksByLane([['p1', { outfitId: 'ember', lane: LANE_A, wears: what }]]).get(LANE_A);
     expect(on({ ...wears, more: 'of it' })).toEqual({ outfitId: 'ember', look: null, wears });
     for (const what of [null, 7, 'sweater', { ...wears, knit: 1 }, { ...wears, cut: { ...cut, shape: { ...cut.shape, sleeve: 99 } } }]) expect(on(what)).toEqual({ outfitId: 'ember', look: null });

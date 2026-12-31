@@ -1,5 +1,6 @@
 /**
- * 🌟 When there is something rare to dig, and where, in words: at the helm (devices.ts) and in KNIT-CAD (crtKnitApp.ts).
+ * 🌟 When there is something rare to dig, and where, in words: at the helm (devices.ts) and at
+ * the KNITTING MACHINE (knittingPanel.ts).
  *
  * Pure: no DOM, no docs. Pinned by rareWords.test.ts.
  */

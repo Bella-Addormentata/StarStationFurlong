@@ -2,7 +2,7 @@
  * 🧶 Drawing a knit: the tools, one step at a time (knitEditor.ts).
  */
 import { beforeEach, expect, it } from 'vitest';
-import { KNIT_W, PURL, asKnit, at, packStitches, startWith } from './knit';
+import { KNIT_W, PURL, asPattern, at, packStitches, startWith } from './knit';
 import { createKnitEditor, type KnitEditor, type Spot } from './knitEditor';
 
 const ROBIN = { key: 'robin', name: 'Robin' };
@@ -39,7 +39,7 @@ it('a line follows the pointer until that lets go, and can be left', () => {
   edit.move([7, 5]);
   expect(marks()).toEqual([[5, 5, PURL | 2], [6, 5, PURL | 2], [7, 5, PURL | 2]]);
   // (What is kept meanwhile is what was there before.)
-  expect(asKnit(edit.knit(ROBIN))?.stitches).toMatch(/^A+$/);
+  expect(asPattern(edit.pattern(ROBIN))?.stitches).toMatch(/^A+$/);
   expect([edit.drop(), marks(), edit.drop()]).toEqual([true, [], false]);
 });
 
@@ -69,29 +69,23 @@ it('nothing drawn is no step', () => {
   expect(marks()).toEqual([]);
 });
 
-it('a yarn is dyed wherever it is, and that can be undone too', () => {
-  edit.pick({ yarn: 1 });
-  edit.dye('blue');
-  expect(edit.yarns).toEqual(['white', 'blue', 'green', 'black']);
-  edit.undo();
-  expect(edit.yarns).toEqual(['white', 'rust', 'green', 'black']);
-});
-
 it('is kept with a name and whose it is, and taken up again', () => {
   edit.rename('  my   first knit of all of them');
   press([2, 2]);
   edit.repeat(8);
-  const knit = edit.knit(ROBIN);
-  expect(asKnit(knit)).toEqual(knit);
-  expect([edit.name, knit.name]).toEqual(['MY FIRST KNIT OF ALL OF ', 'MY FIRST KNIT OF ALL OF']);
+  const pattern = edit.pattern(ROBIN);
+  // (Its yarns have no colors: that is up to who knits it.)
+  expect(Object.keys(pattern).sort()).toEqual(['by', 'name', 'stitches']);
+  expect(asPattern(pattern)).toEqual(pattern);
+  expect([edit.name, pattern.name]).toEqual(['MY FIRST KNIT OF ALL OF ', 'MY FIRST KNIT OF ALL OF']);
   edit.kept('one');
   expect(edit.changed).toBe(false);
   const other = createKnitEditor();
-  other.open(knit);
-  expect([other.stitches, other.name, other.changed]).toEqual([edit.stitches, knit.name, false]);
+  other.open(pattern);
+  expect([other.stitches, other.name, other.changed]).toEqual([edit.stitches, pattern.name, false]);
   expect(marks()).toHaveLength(48);
   edit.rename(' ');
-  expect(edit.knit(ROBIN).name).toBe('NEW KNIT');
+  expect(edit.pattern(ROBIN).name).toBe('NEW KNIT');
 });
 
 it('a step back from another that was opened is the one before, with its name and its place among the kept', () => {
@@ -99,7 +93,7 @@ it('a step back from another that was opened is the one before, with its name an
   edit.rename('mine');
   edit.kept('one');
   const mine = edit.stitches;
-  edit.open({ ...edit.knit(ROBIN), name: 'OTHER', stitches: packStitches(startWith('STRIPES')) }, 'two');
+  edit.open({ ...edit.pattern(ROBIN), name: 'OTHER', stitches: packStitches(startWith('STRIPES')) }, 'two');
   expect([edit.name, edit.id, edit.changed]).toEqual(['OTHER', 'two', false]);
   // (A step in it is only that.)
   edit.repeat(8);

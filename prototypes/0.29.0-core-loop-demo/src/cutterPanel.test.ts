@@ -4,11 +4,11 @@
 import { expect, it } from 'vitest';
 import { cutterPanelHtml, type CutterState } from './cutterPanel';
 import { readyCuts } from './cuts';
-import { PATTERNS } from './knitting';
+import { KNITS } from './knitTestKit';
 import { cutBy, noStage, type Sewing } from './sewing';
 
 const [cut] = readyCuts();
-const sewing: Sewing = { by: { key: 'bo', name: 'Bo <b>' }, at: 1, roll: 'crate-a', knit: PATTERNS[1], cut };
+const sewing: Sewing = { by: { key: 'bo', name: 'Bo <b>' }, at: 1, roll: 'crate-a', knit: KNITS[1], cut };
 const on = { sewing, stage: { ...noStage(1), cutter: { id: 'cutter', at: 1000 } } };
 const state = (over: Partial<CutterState> = {}): CutterState => ({ on: null, own: false, mayStop: false, now: 1000, waits: [], bench: null, benches: 0, picture: () => 'pic', ...over });
 const words = (over: Partial<CutterState>): string => cutterPanelHtml(state(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();

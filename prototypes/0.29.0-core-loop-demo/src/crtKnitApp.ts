@@ -1,11 +1,11 @@
 /**
  * 🧶 KNIT-CAD on the computer desk (Dorkmo 2026-12-30: "Perhaps we could have a computer program for designing the
  * output of the knitting machine?", with a picture of it): a grid of 64 stitches by 48 rows to draw on, with tools,
- * the kinds of stitch, a preview of the fabric, the four yarns and what the machine takes for it.
+ * the kinds of stitch, a preview of the fabric, and the four yarns.
  *
  * What the tools do is knitEditor.ts, and what the player keeps is knitsHere.ts, where the knitting machine has it from.
- * The grid is as amber as the rest of the screen, the brightest yarn first; the preview and the colours to dye the yarns
- * in show as they are.
+ * All of it is as amber as the rest of the screen, the brightest yarn first. The yarns are YARN 1 to YARN 4 and no more:
+ * what colours they are is chosen as the machine is loaded with them (Dorkmo 2026-12-31).
  *
  * Keys go to the grid only while it has the focus, as with SNAKE: the arrows move the cursor, SPACE makes a stitch, 1 to 4
  * take a yarn and Z takes a step back.
@@ -15,12 +15,10 @@ import { RULER, button, cellFor, createCadList, css, el, ensureCadStyles, keptWo
 import { AMBER, type CrtScreenSurface } from './crtDeskScreen';
 import type { LocalPoint } from './crtMapsApp';
 import { me } from './cratesHere';
-import { DYES, KNIT_H, KNIT_W, MAX_KNIT_NAME, REPEATS, STARTS, at, dyeOf, dyesOf, isPurl, takesOf, yarnOf, type Dye, type Start, type Stitches, type YarnNo } from './knit';
+import { KNIT_H, KNIT_W, MAX_KNIT_NAME, REPEATS, STARTS, at, blank, isPurl, unpackStitches, yarnOf, yarnsIn, type Pattern, type Start, type Stitches, type YarnNo } from './knit';
 import { TOOLS, createKnitEditor, type KnitEditor } from './knitEditor';
-import { looksOf, paintFabric } from './knitPaint';
+import { UNDYED, paintFabric } from './knitPaint';
 import { dropKnit, keepKnit, keptKnits } from './knitsHere';
-import { isRare, listed, oreInfo, type DugKind } from './ore';
-import { rareWhere } from './rareWords';
 import { drawPixelText } from './pixelFont';
 
 export interface CrtKnitDeps {
@@ -39,7 +37,7 @@ export interface CrtKnitApp {
 const edit: KnitEditor = createKnitEditor();
 
 /** The four yarns on an amber screen, and what a purl stitch has across it. */
-const SHADES = ['#ffb84d', '#c06a18', '#73390d', '#341704'] as const;
+const SHADES = UNDYED.map(({ color }) => css(color));
 const BARS = ['#c06a18', '#ffb84d', '#c06a18', '#8a4710'] as const;
 
 // ── Drawing the grid ─────────────────────────────────────────────────────────
@@ -80,34 +78,20 @@ export function paintKnitOnTube(ctx: CrtScreenSurface, rect: { x: number; y: num
 
 // ── In words ─────────────────────────────────────────────────────────────────
 
-const oresIn = (ores: Array<[DugKind, number]>, co2: number): string[] => [...ores.map(([kind, n]) => `${n} ${oreInfo(kind).name}`), ...(co2 > 0 ? [`${co2} CO₂`] : [])];
-
-/** What dyes a yarn: "1 IRON ORE". */
-export const dyeWord = ({ ores, co2 = 0 }: Dye): string => listed(oresIn(ores.map((kind) => [kind, 1]), co2)).toUpperCase() || 'NOTHING MORE';
-
-/** …with its name, and where there is some of that, if it is rare. */
-export function aboutDye(dye: Dye, now: number): string {
-  const rare = dye.ores.find(isRare);
-  return `${dye.name}: ${dyeWord(dye)}${rare ? `, ${rareWhere(rare, now).toUpperCase()}` : ''}`;
-}
-
-/** What a machine takes for it, a line each: 4 COTTON, 1 IRON ORE, 1 CO₂. */
-export function takesWords({ cotton, ores, co2 }: ReturnType<typeof takesOf>): string[] {
-  return [`${cotton} cotton`, ...oresIn(Object.entries(ores) as Array<[DugKind, number]>, co2)].map((word) => word.toUpperCase());
+/** A kept one in the list: "HEARTS  ·  3 YARNS". */
+export function keptLine({ name, stitches }: Pick<Pattern, 'name' | 'stitches'>): string {
+  const yarns = yarnsIn(unpackStitches(stitches) ?? blank()).length;
+  return `${name}  ·  ${yarns} YARN${yarns > 1 ? 'S' : ''}`;
 }
 
 // ── Styles ───────────────────────────────────────────────────────────────────
 
 const CSS = `
 .crtk-yarn { display: flex; align-items: center; gap: 8px; }
-.crtk-yarn i, .crtk-dye i { flex: none; width: 18px; height: 14px; border: 1px solid ${AMBER.black}; box-shadow: 0 0 0 1px ${AMBER.mid}; }
+.crtk-yarn i { flex: none; width: 18px; height: 14px; border: 1px solid ${AMBER.black}; box-shadow: 0 0 0 1px ${AMBER.mid}; }
 .crtk-yarn + .crtk-yarn { margin-top: -3px; }
-.crtk-pane .row .crtk-dye { padding: 2px; }
-.crtk-dye i { width: 13px; }
-.crtk-dye { display: flex; }
 .crtk-pane .row.repeat { flex-wrap: nowrap; }
 .crtk-pane .row.repeat .crtd-btn { flex: 1; padding: 2px 0; text-align: center; }
-.crtk-takes { white-space: pre-line; }
 `;
 
 // ── The window ───────────────────────────────────────────────────────────────
@@ -133,7 +117,7 @@ export function mountCrtKnit(host: HTMLElement, deps: CrtKnitDeps): CrtKnitApp {
   }, () => field.focus({ preventScroll: true }));
   const open = button('NEW / OPEN', () => (list.isOpen ? list.close() : list.open()));
   const save = button('SAVE', act(() => {
-    const kept = keepKnit(edit.knit(me()), edit.id);
+    const kept = keepKnit(edit.pattern(me()), edit.id);
     if (typeof kept === 'object') edit.kept(kept.id);
     return keptWords(kept, 'THE KNITTING MACHINE');
   }));
@@ -162,32 +146,17 @@ export function mountCrtKnit(host: HTMLElement, deps: CrtKnitDeps): CrtKnitApp {
   field.append(grid);
   const ctx = grid.getContext('2d');
 
-  // ── The fabric, the yarns, the machine ──
+  // ── The fabric and the yarns ──
   const preview = el('canvas');
   const yarns = ([0, 1, 2, 3] as YarnNo[]).map((yarn) => {
     const b = button('', act(() => edit.pick({ yarn })), 'crtk-yarn');
-    const [amber, own, words] = [el('i'), el('i'), el('span')];
-    amber.style.background = SHADES[yarn];
-    b.append(amber, own, words);
-    return { yarn, b, own, words };
-  });
-  const dyes = DYES.map((dye) => {
-    const b = button('', act(() => edit.dye(dye.id)), 'crtk-dye');
     const swatch = el('i');
-    swatch.style.background = css(dye.color);
-    b.title = dye.name;
-    b.setAttribute('aria-label', dye.name);
-    b.append(swatch);
-    return { dye, b };
+    swatch.style.background = SHADES[yarn];
+    b.append(swatch, el('span', '', `YARN ${yarn + 1}`));
+    return { yarn, b };
   });
-  const [dyeTitle, dyeRow, dyeWords] = [el('b'), el('div', 'row'), el('span')];
-  dyeRow.append(...dyes.map(({ b }) => b));
-  const dyePane = pane('', dyeRow, dyeWords);
-  dyePane.firstElementChild!.replaceWith(dyeTitle);
-  const takes = el('div', 'crtk-takes');
   const right = el('div', 'crtk-col');
-  right.append(pane('FABRIC PREVIEW', preview), pane('YARN CARRIERS', ...yarns.map(({ b }) => b)), dyePane);
-  left.append(pane('IT TAKES', takes));
+  right.append(pane('FABRIC PREVIEW', preview), pane('YARN CARRIERS', ...yarns.map(({ b }) => b), el('span', '', 'LOAD THE KNITTING MACHINE WITH ANY COLORS YOU LIKE')));
 
   const status = el('div', 'crtk-status');
   root.append(file, left, field, right, status);
@@ -196,7 +165,7 @@ export function mountCrtKnit(host: HTMLElement, deps: CrtKnitDeps): CrtKnitApp {
   const list = createCadList(field, {
     starts: STARTS,
     begin: (start) => edit.begin(start as Start),
-    kept: () => keptKnits().map(({ id, knit }) => ({ id, says: `${knit.name}  ·  ${dyesOf(knit).map((dye) => dye.name).join(', ')}` })),
+    kept: () => keptKnits().map(({ id, knit }) => ({ id, says: keptLine(knit) })),
     take: (id) => {
       const one = keptKnits().find((kept) => kept.id === id);
       if (one) edit.open(one.knit, id);
@@ -242,17 +211,8 @@ export function mountCrtKnit(host: HTMLElement, deps: CrtKnitDeps): CrtKnitApp {
     purls.classList.toggle('on', edit.purl);
     undo.disabled = !edit.canUndo;
     open.classList.toggle('on', list.isOpen);
-    for (const { yarn, b, own, words } of yarns) {
-      b.classList.toggle('on', edit.yarn === yarn);
-      own.style.background = css(dyeOf(edit.yarns[yarn]).color);
-      words.textContent = `YARN ${yarn + 1}`;
-    }
-    const dye = dyeOf(edit.yarns[edit.yarn]);
-    dyeTitle.textContent = `YARN ${edit.yarn + 1} IS`;
-    dyeWords.textContent = aboutDye(dye, Date.now());
-    for (const { dye: one, b } of dyes) b.classList.toggle('on', one === dye);
-    takes.textContent = takesWords(takesOf(edit.knit(me()))).join('\n');
-    paintFabric(preview, edit.stitches, looksOf(edit.yarns));
+    for (const { yarn, b } of yarns) b.classList.toggle('on', edit.yarn === yarn);
+    paintFabric(preview, edit.stitches, UNDYED);
     drawGrid();
     showStatus();
     deps.onPicture();

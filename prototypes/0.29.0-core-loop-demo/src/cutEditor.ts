@@ -11,7 +11,7 @@
 import type { Named } from './crates';
 import { READY, type ReadyCut } from './cuts';
 import { MAX_CUT_NAME, MOST, TURN, isInside, lyingAt, nest, piecesOf, wrongIn, type Cut, type Lay, type PieceId, type Shape, type Spot, type Trait } from './garment';
-import { KNIT_H, KNIT_W, type Knit } from './knit';
+import { KNIT_H, KNIT_W, type Pattern, type Seen } from './knit';
 import { PATTERNS } from './knitting';
 
 /** Steps that can be taken back. */
@@ -19,7 +19,8 @@ const UNDOES = 40;
 const A_NAME = 'NEW GARMENT';
 const TURNS = 360 / TURN;
 
-export type Fabric = Pick<Knit, 'name' | 'yarns' | 'stitches'>;
+/** A roll in the colours that it has, or a pattern that has none yet. */
+export type Fabric = Pick<Pattern, 'name'> & Seen;
 
 export interface CutEditor {
   readonly shape: Shape;

@@ -11,12 +11,12 @@ import { buildFabricCutter } from './cutterBuild';
 import type { PropAnimHandle } from './devices';
 import type { BuildCtx } from './furniture';
 import { FURNITURE_DEFS } from './furniture';
-import { PATTERNS } from './knitting';
+import { KNITS } from './knitTestKit';
 import { cutBy, noStage, type Sewing } from './sewing';
 import { bindSewingDoc, noteSewing, noteStage } from './sewingDoc';
 
 const [cut] = readyCuts();
-const sewing: Sewing = { by: { key: 'ann', name: 'Ann' }, at: 5, roll: 'crate-a', knit: PATTERNS[1], cut };
+const sewing: Sewing = { by: { key: 'ann', name: 'Ann' }, at: 5, roll: 'crate-a', knit: KNITS[1], cut };
 const T = 1_000_000;
 let drawn = 0;
 beforeEach(() => {

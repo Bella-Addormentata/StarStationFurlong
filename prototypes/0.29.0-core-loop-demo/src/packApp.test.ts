@@ -20,7 +20,8 @@ import { noMaterials } from './moduleBuild';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { readyCuts } from './cuts';
 import { GARMENT } from './garment';
-import { goodsOf, PATTERNS } from './knitting';
+import { KNITS } from './knitTestKit';
+import { goodsOf } from './knitting';
 import { noOre, oreOf } from './ore';
 import { inArms, readPack, waiting } from './orePack';
 import { outRefusal } from './cratePanel';
@@ -410,7 +411,7 @@ describe('the page as it is on the phone', () => {
 
   it('🧶 rolls up a rug that lies here, for who may edit the room', async () => {
     const { deps, show } = phone();
-    const knit = PATTERNS[0];
+    const knit = KNITS[0];
     writeCrate('crate-r', { by: ann, at: 1, opens: [], holds: { kind: 'fabric', parts: noMaterials(), goods: goodsOf(knit), knit } });
     noteCrateCount('crate-r', 'p', { in: goodsOf(knit), out: noOre() });
     writeFurnitureItem({ id: 'crate-r', kind: 'knit-rug', pos: { x: 5, z: 5 }, rot: 0, movable: true });
@@ -428,7 +429,7 @@ describe('the page as it is on the phone', () => {
 
   it('🧵 has their clothes: puts one on, takes it off, and packs it into their arms', async () => {
     const { show } = phone();
-    const [knit, [sweater, vest]] = [PATTERNS[1], readyCuts()];
+    const [knit, [sweater, vest]] = [KNITS[1], readyCuts()];
     const inBox = (cut: typeof sweater) => ({ kind: 'cargo-crate', id: `crate-${cut.name}`, room: 'home', crate: { label: { by: ann, at: 1, opens: [], holds: { kind: GARMENT, parts: noMaterials(), goods: goodsOf(knit), garment: { cut, knit, by: ann } } }, ore: goodsOf(knit) } });
     store.set('ssf-ore-pack', JSON.stringify({ id: 'p', arms: inBox(vest), closet: [inBox(sweater)], wears: 'crate-SWEATER' }));
     vi.stubGlobal('document', { ...document, createElement: () => ({ getContext: () => null, toDataURL: () => '' }) });

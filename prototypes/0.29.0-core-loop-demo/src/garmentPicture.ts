@@ -9,7 +9,7 @@
 import { ARM, DEEP, SIDE, armBow, bowed } from './foxTorso';
 import type { Cut } from './garment';
 import { ARM_AT, bodyCloth, collarCloth, join, sleeveCloth, type Cloth, type Edges } from './garmentShape';
-import { KNIT_H, KNIT_W, at, isPurl, unpackStitches, yarnOf, type Knit } from './knit';
+import { KNIT_H, KNIT_W, at, isPurl, unpackStitches, yarnOf, type Knit, type Seen } from './knit';
 import { colorsOf } from './knitPaint';
 
 /** A net around the y axis, for what is round on a fox. */
@@ -57,7 +57,7 @@ const [MID_Y, HALF_H] = [0.22, 1.32];
 const CLOSE = [-0.06, 0.95] as const;
 
 /** What a garment looks like from the front, or the back: RGBA. Where there is nothing it is clear. */
-export function paintGarment(size: { w: number; h: number }, { cut, knit, edges }: { cut: Pick<Cut, 'shape' | 'lay'>; knit: Pick<Knit, 'yarns' | 'stitches'>; edges?: Edges }, { back = false, fur = 0xb9b4ac, close = false }: { back?: boolean; fur?: number; close?: boolean } = {}): Uint8ClampedArray<ArrayBuffer> {
+export function paintGarment(size: { w: number; h: number }, { cut, knit, edges }: { cut: Pick<Cut, 'shape' | 'lay'>; knit: Seen; edges?: Edges }, { back = false, fur = 0xb9b4ac, close = false }: { back?: boolean; fur?: number; close?: boolean } = {}): Uint8ClampedArray<ArrayBuffer> {
   const { w, h } = size;
   const out = new Uint8ClampedArray(w * h * 4);
   const near = new Float32Array(w * h).fill(-Infinity);

@@ -11,14 +11,14 @@ import type { BuildCtx } from './furniture';
 import { FURNITURE_DEFS } from './furniture';
 import { piecesOf } from './garment';
 import { KNIT_H, KNIT_W } from './knit';
-import { PATTERNS } from './knitting';
+import { KNITS } from './knitTestKit';
 import { noStage, type Sewing } from './sewing';
 import { MAT_AT, STITCH_AT, TOP, buildSewingBench, sewingTopOf, type SewingTop } from './sewingBuild';
 import { bindSewingDoc, noteSewing, noteStage } from './sewingDoc';
 import { regionOf, workView } from './sewingUI';
 
 const [sweater] = readyCuts();
-const sewing: Sewing = { by: { key: 'ann', name: 'Ann' }, at: 5, roll: 'crate-a', knit: PATTERNS[1], cut: sweater };
+const sewing: Sewing = { by: { key: 'ann', name: 'Ann' }, at: 5, roll: 'crate-a', knit: KNITS[1], cut: sweater };
 /** What was written on the mat, and how often all of it was drawn anew. */
 let [written, drawn] = [[] as string[], 0];
 beforeEach(() => {

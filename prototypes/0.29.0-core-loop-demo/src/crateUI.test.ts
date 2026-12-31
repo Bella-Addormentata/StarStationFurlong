@@ -20,7 +20,8 @@ import { setRoomStateArrivedCheck } from './croupier';
 import { readyCuts } from './cuts';
 import { bindFurnitureDoc, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { GARMENT } from './garment';
-import { PATTERNS, goodsOf } from './knitting';
+import { KNITS } from './knitTestKit';
+import { goodsOf } from './knitting';
 import { noMaterials } from './moduleBuild';
 import { addMaterials, bindModuleBuildDoc, readRoomBuilds } from './moduleBuildDoc';
 import { bindMovesDoc } from './movesDoc';
@@ -314,7 +315,7 @@ it('🛠️ unpacks a machine there, by who may edit the room, or takes it apart
 });
 
 it('🧵 has a garment put on, by who may open its box, and says why that can’t be', async () => {
-  const [[cut], knit] = [readyCuts(), PATTERNS[1]];
+  const [[cut], knit] = [readyCuts(), KNITS[1]];
   id = (newCrate(() => ({ x: 4, z: 4 })) as { id: string }).id;
   noteCrateCount(id, 'before', { in: goodsOf(knit), out: noOre() });
   writeCrate(id, { ...crateOf(id)!.label, holds: { kind: GARMENT, parts: noMaterials(), goods: goodsOf(knit), garment: { cut, knit, by: { key: 'ann-key', name: 'Ann' } } } });

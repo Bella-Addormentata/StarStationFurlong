@@ -20,6 +20,12 @@ it('a knit stitch is a V and a purl one a bump, in the colour of its yarn', () =
   expect(pixel(red, 3 * STITCH_PX, 0)).toEqual([0, 0, 0, 255]);
 });
 
+it('a pattern has none yet: its four yarns are four of the screen, the brightest first', () => {
+  const light = colorsOf().map((color) => ((color >> 16) & 0xff) + ((color >> 8) & 0xff) + (color & 0xff));
+  expect(light).toHaveLength(4);
+  expect(light).toEqual([...light].sort((a, b) => b - a));
+});
+
 it('has the colours that its yarns were dyed in', () => {
   expect(colorsOf(['white', 'blue', 'white', 'black'])).toEqual([0xf3ecdc, 0x2f62b5, 0xf3ecdc, 0x2b2a30]);
 });

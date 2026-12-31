@@ -6,10 +6,10 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { Clothes } from './clothesBuild';
 import { readyCuts } from './cuts';
 import type { Garment } from './garment';
-import { PATTERNS } from './knitting';
+import { KNITS } from './knitTestKit';
 
 const ANN = { key: 'ann', name: 'Ann' };
-const [sweater, vest, dress] = readyCuts().map((cut): Garment => ({ cut, knit: PATTERNS[1], by: ANN }));
+const [sweater, vest, dress] = readyCuts().map((cut): Garment => ({ cut, knit: KNITS[1], by: ANN }));
 beforeEach(() => {
   vi.stubGlobal('document', { createElement: () => ({ width: 0, height: 0, getContext: () => ({ putImageData: () => {} }) }) });
   vi.stubGlobal('ImageData', class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} });

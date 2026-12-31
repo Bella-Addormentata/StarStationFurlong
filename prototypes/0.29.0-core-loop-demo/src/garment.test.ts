@@ -7,7 +7,7 @@ import {
   reach, sideOf, sleeveLong, wrongIn, yieldOf, type PieceId, type Shape,
 } from './garment';
 import { KNIT_H, KNIT_W } from './knit';
-import { PATTERNS } from './knitting';
+import { KNITS } from './knitTestKit';
 
 const ANN = { key: 'ann', name: 'Ann' };
 const S = (over: Partial<Shape> = {}): Shape => ({ length: 4, hem: 0, sleeve: 6, cuff: 0, neck: 1, vee: 0, wide: 1, collar: 0, ...over });
@@ -78,7 +78,7 @@ describe('where they lie', () => {
 
 describe('what others wrote', () => {
   const cut = { name: 'MINE', by: ANN, shape: S(), lay: nest(S())! };
-  const garment = { cut, knit: PATTERNS[2], by: ANN };
+  const garment = { cut, knit: KNITS[2], by: ANN };
 
   it('is a garment only with all that belongs to one', () => {
     expect([asCut(cut), asGarment(garment)]).toEqual([cut, garment]);

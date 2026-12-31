@@ -5,12 +5,12 @@
 import { describe, expect, it } from 'vitest';
 import { readyCuts } from './cuts';
 import { EDGE_SPOTS, OFF_MOST, isInside, lyingAt, outlineOf, piecesOf, type PieceId, type Spot } from './garment';
-import { PATTERNS } from './knitting';
+import { KNITS } from './knitTestKit';
 import { REACH, asSewing, asStage, createCutting, createStitching, cutBy, garmentOf, lineTo, nextOf, noStage, offOf, seamsOf, steadied, stepsOf, stopped, type Cutting, type Sewing } from './sewing';
 
 const ANN = { key: 'ann', name: 'Ann' };
 const [sweater, vest, dress] = readyCuts();
-const sewing: Sewing = { by: ANN, at: 5, roll: 'crate-a', knit: PATTERNS[1], cut: sweater };
+const sewing: Sewing = { by: ANN, at: 5, roll: 'crate-a', knit: KNITS[1], cut: sweater };
 
 const square: Spot[] = [[10, 10], [30, 10], [30, 30], [10, 30]];
 /** Around it, so far outside of the line, from the middle of its upper side on. */
@@ -199,8 +199,8 @@ describe('how far it is', () => {
     }
     expect(did).toEqual(['front', 'back', 'left', 'right', 'ONE SIDE', 'THE OTHER SIDE', 'LEFT SLEEVE', 'RIGHT SLEEVE']);
     expect([stepsOf(sewing, stage), stepsOf(sewing, noStage(5))]).toEqual([{ done: 8, all: 8 }, { done: 0, all: 8 }]);
-    expect(garmentOf(sewing, stage)).toEqual({ cut: sweater, knit: PATTERNS[1], by: ANN, edges: { front: edge, back: edge, left: edge, right: edge } });
-    expect(garmentOf(sewing, noStage(5))).toEqual({ cut: sweater, knit: PATTERNS[1], by: ANN });
+    expect(garmentOf(sewing, stage)).toEqual({ cut: sweater, knit: KNITS[1], by: ANN, edges: { front: edge, back: edge, left: edge, right: edge } });
+    expect(garmentOf(sewing, noStage(5))).toEqual({ cut: sweater, knit: KNITS[1], by: ANN });
   });
 
   it('is what others wrote only as far as that is possible', () => {
