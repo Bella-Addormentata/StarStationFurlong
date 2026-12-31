@@ -69,7 +69,7 @@ describe('📚 the panel at a bookshelf', () => {
     expect([words(), buttons()]).toEqual(['📚 BOOKSHELF Everybody here can read these. A book that you read here stays on the shelf. IT IS EMPTY 0 / 40 PUT ONE OF YOURS ON IT, for everybody to read + Hot &lt;metal&gt; (2)', [`put:${hot}`]]);
     await press(`put:${hot}`);
     expect([booksOn('shelf'), readPack()[hot], buttons()]).toEqual([[{ kind: hot, copies: 1, takes: 1 }], 1, [`look:${hot}`, `read:${hot}`, `take:${hot}`, `put:${hot}`]]);
-    expect(words()).toBe('📚 BOOKSHELF Everybody here can read these. A book that you read here stays on the shelf. IN IT 1 / 40 📖 METAL 2 Hot &lt;metal&gt; by Ann &amp; Co METALWORK, from level 25 to 40 READ IT TAKE IT ALONG Everybody can take back what they put here themselves. PUT ONE OF YOURS ON IT, for everybody to read + Hot &lt;metal&gt;');
+    expect(words()).toBe('📚 BOOKSHELF Everybody here can read these. A book that you read here stays on the shelf. ON IT 1 / 40 📖 METALWORK VOL. 2 Hot &lt;metal&gt; by Ann &amp; Co METALWORK, from level 25 to 40 READ IT TAKE IT ALONG Everybody can take back what they put here themselves. PUT ONE OF YOURS ON IT, for everybody to read + Hot &lt;metal&gt;');
     await press('put:iron');
     await press(`take:${hot}`);
     expect([booksOn('shelf'), readPack()[hot], readPack().iron, inPaws(), lentFrom()]).toEqual([[], 2, 5, hot, null]);
@@ -115,7 +115,7 @@ describe('📚 the panel at a bookshelf', () => {
     const { press, words } = at();
     for (let i = 0; i < 41; i++) await press(`put:${hot}`);
     expect([booksOn('shelf')[0].copies, words()]).toEqual([40, expect.stringContaining('The shelf is full.')]);
-    expect(words()).toContain('METAL 2 ×40 Hot &lt;metal&gt; · 40 COPIES');
+    expect(words()).toContain('METALWORK VOL. 2 ×40 Hot &lt;metal&gt; · 40 COPIES');
     setRoomStateArrivedCheck(() => false);
     await press(`take:${hot}`);
     expect(words()).toContain('This room is still coming in: try again in a moment.');

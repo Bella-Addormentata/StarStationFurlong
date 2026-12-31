@@ -244,7 +244,7 @@ function booksPart({ books, arms, pack, paws }: PackPage): string {
     ].map((line) => panelLine(line)).join('');
     return `<div style="display:flex; gap:10px; align-items:flex-start;">${coverImage(kind, 48)}<div style="flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:3px;">${words}${
       arms ? '' : panelChips([reads ? panelChip('SHUT IT', 'shut:') : panelChip(part > 0 && !read ? 'READ ON' : read ? 'READ IT AGAIN' : 'READ IT', `read:${kind}`), panelChip(kind === paws ? 'PUT IT AWAY' : 'TAKE IT IN YOUR PAWS', `hold:${kind === paws ? '' : kind}`)])}</div></div>`;
-  }).join('') + (arms ? panelLine('To read one, set down first what is in your arms.') : '');
+  }).join('') + (arms ? panelLine('To read one, set down first what is in your arms.') : '') + panelLine('📚 Put one on a BOOKSHELF, and everybody in that room can read it.');
 }
 
 /** 🎁 Giving some of what is in the pack to somebody who is here. */

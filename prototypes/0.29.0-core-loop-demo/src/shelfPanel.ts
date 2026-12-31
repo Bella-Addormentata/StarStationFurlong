@@ -57,7 +57,8 @@ const copies = (n: number): string => (n > 1 ? ` · ${n} COPIES` : '');
 
 /** The books side by side, as they stand there: one that is pressed says what it is. */
 const covers = ({ on, at }: ShelfState): string => panelChips(on.map(({ kind, book, copies: n, read }) => panelChip(
-  `<span style="display:flex; flex-direction:column; align-items:center; gap:4px;">${coverImage(kind, 40) || '📖'}<span>${read ? '✓ ' : ''}${book ? `${esc(nameOfSkill(book.skill).slice(0, 5))} ${book.vol}` : '?'}${n > 1 ? ` ×${n}` : ''}</span></span>`, `look:${kind}`, kind === at,
+  // (Three side by side, however long the word is.)
+  `<span style="display:flex; flex-direction:column; align-items:center; gap:3px; width:58px; font-size:9px; letter-spacing:0;">${coverImage(kind, 40) || '📖'}<span>${book ? nameOfSkill(book.skill) : 'A BOOK'}</span><span>${read ? '✓ ' : ''}${book ? `VOL. ${book.vol}` : ''}${n > 1 ? ` ×${n}` : ''}</span></span>`, `look:${kind}`, kind === at,
 )));
 
 /** The one that the player looks at, and what they can do with it. */
@@ -95,7 +96,7 @@ export function shelfPanelHtml(state: ShelfState): string {
   return [
     panelTitle('📚 BOOKSHELF'),
     panelLine('Everybody here can read these. A book that you read here stays on the shelf.'),
-    fullBar(shelf.ore, SHELF_LIMIT),
+    fullBar(shelf.ore, SHELF_LIMIT, 'ON IT'),
     owesLine(shelf),
     covers(state),
     lookedAt(state),

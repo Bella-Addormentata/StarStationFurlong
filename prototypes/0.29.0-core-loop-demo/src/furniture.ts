@@ -5829,8 +5829,8 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       kind: "bookshelf",
       front: { x: 0, z: -1.0 },
       faceAngle: 0,
-      eye: { x: 0.5, y: 1.6, z: -1.75 },
-      anchor: { x: 0.42, y: 1.15, z: 0.1 },
+      eye: { x: 0.75, y: 1.5, z: -2.5 },
+      anchor: { x: 0.62, y: 1.08, z: 0.1 },
     },
   },
   // 🎁 A sack with something in it for somebody (sacksHere.ts), and as little for the DEV menu.

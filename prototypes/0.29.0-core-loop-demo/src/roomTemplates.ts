@@ -584,7 +584,8 @@ function layoutLibrary({ halfX, halfZ }: { halfX: number; halfZ: number }, seed:
   const stand = placeFitting(shelves, halfX, halfZ, "library", [...seed, ...doors]);
   const rest: PlacementSpec[] = [
     { kind: "computer-desk", at: [-1, 1], off: [2.5, -0.5], rot: 2, hugWall: true },
-    ...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z]): PlacementSpec => ({ kind: "jungle-plant", at: [x, z], off: [-x / 2, -z / 2], hugWall: true })),
+    // (In the corners behind the shelves, where nobody can stand.)
+    ...[-1, 1].map((x): PlacementSpec => ({ kind: "blossom-pot", at: [x, -1], off: [-0.62 * x, 0.62], hugWall: true })),
   ];
   const [wide, deep] = [2 * halfX - 4, 2 * halfZ - 4];
   if (Math.min(wide, deep) < 6) {

@@ -48,7 +48,7 @@ describe('📖 the books on the PACK page', () => {
   const one: OwnBook = { kind, book, part: 0, read: false, reads: false };
   const held = (over: Partial<PackPage> = {}): Partial<PackPage> => ({ pack: oreOf({ [kind]: 2, iron: 1 }), books: [one], ...over });
   it('are there to be read, with who wrote them and what they help with', () => {
-    expect(words(held())).toMatch(/◆ 1 iron ore 📖 YOUR BOOKS Bolts &amp; &lt;nuts&gt; · 2 COPIES by Bo &lt;b&gt; ASSEMBLY, from level 25 to 45 READ IT TAKE IT IN YOUR PAWS ✋/);
+    expect(words(held())).toMatch(/◆ 1 iron ore 📖 YOUR BOOKS Bolts &amp; &lt;nuts&gt; · 2 COPIES by Bo &lt;b&gt; ASSEMBLY, from level 25 to 45 READ IT TAKE IT IN YOUR PAWS 📚 Put one on a BOOKSHELF, and everybody in that room can read it\. ✋/);
     expect(buttons(held()).slice(0, 2)).toEqual([`read:${kind}`, `hold:${kind}`]);
     expect(buttons(held({ paws: kind })).slice(0, 2)).toEqual([`read:${kind}`, 'hold:']);
     expect([words(held({ books: [{ ...one, part: 0.42 }] })), words(held({ books: [{ ...one, read: true }] }))]).toEqual([expect.stringContaining('42% read READ ON'), expect.stringContaining('✓ READ READ IT AGAIN')]);
@@ -307,6 +307,8 @@ describe('🧰 what is the player’s in a trunk that is gone', () => {
   it('is on the page, and comes out as far as there is room in the pack', () => {
     expect(words({ trunks: [trunk] })).toMatch(/Ore is dug [^.]+\. THE ROOM’S TRUNK 8 iron ore\. It was put away, with this in it for you\. TAKE THAT OUT ✋ /);
     expect(buttons({ trunks: [trunk, { ...trunk, id: 'trunk-b' }] })).toEqual(['empty:trunk-a', 'empty:trunk-b', 'pick', 'jack', 'new', 'can']);
+    // 📚 On a bookshelf, too.
+    expect(words({ trunks: [{ ...trunk, id: 'shelf-a' }] })).toMatch(/THE ROOM’S BOOKSHELF 8 iron ore\. It was put away, with this on it for you\. TAKE THAT OUT ✋ /);
     const full = { trunks: [trunk], pack: oreOf({ copper: 50 }) };
     expect([words(full), buttons(full)]).toEqual([expect.stringContaining('with this in it for you. Your pack is full. ✋'), ['pick', 'jack', 'new', 'can']]);
     // (It is no crate that could be put out.)
