@@ -122,6 +122,8 @@ describe('the bar', () => {
     expect([words({ book: recipes }), words({ book: recipes, read: true })]).toEqual([
       'Mine by Ann &amp; Co RECIPE BOOK How to make oxblood and verdigris tweed cotton yarn. READ IT PUT IT AWAY', 'Mine by Ann &amp; Co RECIPE BOOK ✓ You can make all that is in it. READ IT AGAIN PUT IT AWAY',
     ]);
+    // Without a title of its own it is called what it is, once.
+    expect(words({ book: { ...recipes, title: 'RECIPE BOOK' }, read: true })).toBe('RECIPE BOOK by Ann &amp; Co ✓ You can make all that is in it. READ IT AGAIN PUT IT AWAY');
   });
   it('says who has nothing of it, or not yet', () => {
     const three: Book = { ...book, vol: 3, to: 60 };

@@ -52,7 +52,7 @@ export function readingHtml(state: ReadingState): string {
       open ? `<span style="${PALE}">${percent}% read, ${left}. You needn't look on.</span>` : '<span style="color:#ff9a7a;">Stand still or sit down somewhere, and your fox reads on.</span>'],
       barButton('SHUT IT', 'shut', 'You can go on later'), away);
   }
-  return bar(coverImage(kind, 48), [title, `<span style="${PALE}">${plainTitle(book)}</span>`, `<span style="${read ? GOOD : PALE}">${esc(forThem(state, book))}</span>`, ...(part > 0 ? [`${percent}% read.`] : [])],
+  return bar(coverImage(kind, 48), [title, ...(book.title === plainTitle(book) ? [] : [`<span style="${PALE}">${plainTitle(book)}</span>`]), `<span style="${read ? GOOD : PALE}">${esc(forThem(state, book))}</span>`, ...(part > 0 ? [`${percent}% read.`] : [])],
     barButton(part > 0 ? 'READ ON' : read ? 'READ IT AGAIN' : 'READ IT', 'read', `It takes ${left.replace(' to go', '')}`, !read), away);
 }
 
