@@ -59,18 +59,26 @@ export function ownsRoomIn(doc: Y.Doc | null, roomId: string): boolean {
   });
 }
 
+/** Whose ship it is, where that is another player's, and what it is called: 🚕 a player asks for whoever comes to
+ *  pick them up (rideGates.ts). */
+export interface ShipToAsk {
+  pub: string;
+  captain: string;
+  shipName: string;
+}
+
 /** Ask for a gate for this ship, in the gate's own room, by what the gate
- *  says there now. One of the captain's own needs nobody else's answer: the
+ *  says there now. One of this player's own needs nobody else's answer: the
  *  ship is cleared at once. An ask that waits for its answer stands as it is. */
-export function leaveAsk(doc: Y.Doc, roomId: string, doorId: string, ship: string, now: number = Date.now()): Exclude<GateAsked, 'unheard'> {
-  const pub = getIdentityPub() ?? '';
+export function leaveAsk(doc: Y.Doc, roomId: string, doorId: string, ship: string, now: number = Date.now(), whose?: ShipToAsk): Exclude<GateAsked, 'unheard'> {
+  const { pub, captain, shipName } = whose ?? { pub: getIdentityPub() ?? '', captain: getPlayerName(), shipName: moduleName(ship) };
   const gate = gateAccessIn(doc, doorId, pub || undefined, ship, now);
   if (gateAdmits(gate, ship)) return 'cleared';
   if (gate.access !== 'pass') return 'shut';
   const own = ownsRoomIn(doc, roomId);
   const asked = askIn(doc, doorId, ship, now);
   if (own || !asked || asked.answer !== undefined) {
-    askForGate(doc, { doorId, ship, shipName: moduleName(ship), pub, captain: getPlayerName() }, now, own);
+    askForGate(doc, { doorId, ship, shipName, pub, captain }, now, own);
   }
   return own ? 'cleared' : 'asked';
 }

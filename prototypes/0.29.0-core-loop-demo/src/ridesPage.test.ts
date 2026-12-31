@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Fare, Lift, Ride, Stop } from './marketRides';
 import type { RideNews } from './ridesHere';
-import { OFF_LIFT, OFF_RIDE, OVER_LIFT, OVER_RIDE, askedWords, liftKey, nextFare, requestsShown, rideKey, rideWords, ridesPageHtml, type Asked, type Drives, type RidesPage, type Wants } from './ridesPage';
+import { OFF_LIFT, OFF_RIDE, OVER_LIFT, OVER_RIDE, askedWords, hereWords, liftKey, nextFare, requestsShown, rideKey, rideWords, ridesPageHtml, type Asked, type Drives, type RidesPage, type Wants } from './ridesPage';
 
 const NOW = new Date(2027, 0, 15, 8, 0).getTime();
 const MINUTE = 60_000;
@@ -11,9 +11,9 @@ const [ANN, BEN] = ['A'.repeat(43), 'B'.repeat(43)];
 const [hub, mill, docks]: Stop[] = [{ at: 'hub', name: 'Hub <1>', slot: 0 }, { at: 'mill', name: 'Mill', slot: 1 }, { at: 'docks', name: 'Docks', slot: 4 }];
 const iron = (units: number): Fare => ({ kind: 'iron', units });
 const ride = (over: Partial<Ride> = {}): Ride => ({ region: 'planet-sovereign', from: hub, to: mill, friends: false, picked: null, who: ANN, name: 'Ann <3', entry: { id: 'ride-1234567', rev: 1, from: NOW, until: NOW + 57 * MINUTE }, ...over });
-const lift = (over: Partial<Lift> = {}): Lift => ({ rider: ANN, ride: 'ride-1234567', from: 'hub', to: 'mill', fare: iron(10), ship: { room: 'ship', name: 'The <Ben>' }, mins: 6, comes: 0, who: BEN, name: 'Ben <b>', entry: { id: 'lift-1234567', rev: 1, from: NOW, until: NOW + 30 * MINUTE }, ...over });
-const wants = (over: Partial<Wants> = {}): Partial<RidesPage> => ({ wants: { from: hub, hasGate: true, stops: [mill, docks], to: null, friends: false, ride: null, picked: null, offers: [], ...over } });
-const drives = (over: Partial<Drives> = {}): Partial<RidesPage> => ({ drives: { ship: null, duty: '', fare: iron(10), setsFare: false, requests: [], more: 0, others: [], coming: null, ...over } });
+const lift = (over: Partial<Lift> = {}): Lift => ({ rider: ANN, ride: 'ride-1234567', from: 'hub', to: 'mill', fare: iron(10), ship: { room: 'ship', name: 'The <Ben>' }, mins: 6, key: 'K'.repeat(43), comes: 0, who: BEN, name: 'Ben <b>', entry: { id: 'lift-1234567', rev: 1, from: NOW, until: NOW + 30 * MINUTE }, ...over });
+const wants = (over: Partial<Wants> = {}): Partial<RidesPage> => ({ wants: { from: hub, hasGate: true, stops: [mill, docks], to: null, friends: false, ride: null, picked: null, offers: [], isAt: null, ...over } });
+const drives = (over: Partial<Drives> = {}): Partial<RidesPage> => ({ drives: { ship: null, duty: '', fare: iron(10), setsFare: false, requests: [], more: 0, others: [], coming: null, hasPasses: false, hasPlan: false, ...over } });
 const page = (...over: Partial<RidesPage>[]): RidesPage => Object.assign({ now: NOW, region: 'planet-sovereign', board: '', refused: '', sure: '', isFriend: () => false, ...wants(), ...drives() }, ...over);
 
 const words = (...over: Partial<RidesPage>[]): string => ridesPageHtml(page(...over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -27,9 +27,9 @@ const hop = (wait: number, flies: number, fuelCost: number) => ({ departAt: NOW 
 
 describe('for whoever wants a ride', () => {
   it('has the stations to choose from, and asks once one is chosen', () => {
-    expect(half('GET A RIDE')).toBe('🚕 GET A RIDE Somebody who flies a ship of their own comes for you and takes you there. Where to? Mill Docks FRIENDS ONLY Everybody who is on duty around here can offer to come. You pick one of them.');
+    expect(half('GET A RIDE')).toBe('🚕 GET A RIDE Somebody who flies a ship of their own comes for you and takes you there. Where to? Mill Docks FRIENDS ONLY Everybody who is on duty around here can offer to come. You pick one of them, and they get a pass to both stations.');
     expect(buttons()).toEqual(['to:mill', 'to:docks', 'friends']);
-    expect(half('GET A RIDE', wants({ to: mill, friends: true }))).toMatch(/Where to\? Mill Docks 1 min in flight\. A ship can leave every 5 min\. FRIENDS ONLY Only your friends see that they can come\. 🚕 ASK FOR A RIDE TO MILL$/);
+    expect(half('GET A RIDE', wants({ to: mill, friends: true }))).toMatch(/Where to\? Mill Docks 1 min in flight\. A ship can leave every 5 min\. FRIENDS ONLY Only your friends see that they can come\. You pick one of them, and they get a pass to both stations\. 🚕 ASK FOR A RIDE TO MILL$/);
     expect(buttons(wants({ to: mill }))).toEqual(['to:mill', 'to:docks', 'friends', 'ask']);
     expect(buttons({ ...wants({ to: mill }), board: 'LOOKING FOR THE BOARD...' })).toEqual(['to:mill', 'to:docks', 'friends']);
   });
@@ -50,7 +50,7 @@ describe('for whoever wants a ride', () => {
     const key = `${BEN}:lift-1234567:1`;
     expect([liftKey(lift()), buttons(one)]).toEqual([key, [`pick:${key}`, 'back']]);
     expect(buttons(one, { sure: key })).toEqual([`yes:${key}`, 'no', 'back']);
-    expect(half('GET A RIDE', one, { sure: key })).toContain('Ben &lt;b&gt; is not a friend of yours. Do you want to fly with them? YES, GO WITH BEN &lt;B&gt; NO TAKE IT BACK');
+    expect(half('GET A RIDE', one, { sure: key })).toContain('Ben &lt;b&gt; is not a friend of yours. They get a pass to a module at both of these stations, and keep it. YES, GO WITH BEN &lt;B&gt; NO TAKE IT BACK');
     // Another fare makes it another offer, for whoever has just pressed the button.
     expect(liftKey(lift({ entry: { ...lift().entry, rev: 2 } }))).not.toBe(key);
   });
@@ -62,6 +62,12 @@ describe('for whoever wants a ride', () => {
     const on = wants({ ride: ride({ picked }), picked: lift({ comes: 2 }), offers: [lift()] });
     expect(half('GET A RIDE', on)).toMatch(/→ Mill Ben &lt;b&gt; comes for you with The &lt;Ben&gt;, there at about 08:06\. They ask for 10 iron ore\. ✓ WE ARE THERE CALL IT OFF$/);
     expect(half('GET A RIDE', wants({ ride: ride({ picked }), picked: lift({ comes: 2, mins: 0 }) }))).toContain(', and is at your station. They');
+    // …until they are there.
+    const isAt = (at: Wants['isAt']): string => half('GET A RIDE', wants({ ride: ride({ picked }), picked: lift({ comes: 2 }), isAt: at }));
+    expect(isAt({ gate: 2, module: 'The <Hall>' })).toContain('→ Mill Ben &lt;b&gt; is here: The &lt;Ben&gt; is docked at gate 2 of The &lt;Hall&gt;. Go aboard. They ask for 10 iron ore. ✓');
+    expect(isAt({})).toContain('is docked at a gate. Go aboard.');
+    expect(isAt('aboard')).toContain('→ Mill You are aboard The &lt;Ben&gt;, with Ben &lt;b&gt;. They ask');
+    expect(hereWords(lift(), { gate: 2, module: 'Hall' })).toBe('🚕 Ben <b> is here: The <Ben> is docked at gate 2 of Hall. Go aboard.');
     expect(buttons(on)).toEqual([OVER_RIDE, OFF_RIDE]);
     expect(buttons(on, { sure: OFF_RIDE })).toEqual([`yes:${OFF_RIDE}`, 'no']);
     expect(words(on, { sure: OFF_RIDE })).toContain('Then you don’t go together after all. YES, CALL IT OFF WITH BEN &lt;B&gt; NO');
@@ -132,7 +138,9 @@ describe('for whoever drives', () => {
 
   it('says whom they come for', () => {
     const coming = { lift: lift({ comes: 2 }), ride: ride() };
-    expect(half('DRIVE OTHERS', on({ coming }))).toBe('🚖 DRIVE OTHERS Hub &lt;1&gt; → Mill You come for Ann &lt;3, for 10 iron ore. Fly to Hub &lt;1&gt;, dock with a pass to its gate, and take them along. ✓ WE ARE THERE CALL IT OFF');
+    expect(half('DRIVE OTHERS', on({ coming }))).toBe('🚖 DRIVE OTHERS Hub &lt;1&gt; → Mill You come for Ann &lt;3, for 10 iron ore. Fly to Hub &lt;1&gt;, dock, and take them along. Their game gives you a pass to both stations as soon as it can. ✓ WE ARE THERE CALL IT OFF');
+    expect(half('DRIVE OTHERS', on({ coming, hasPasses: true }))).toContain('take them along. You have a pass to both stations. ✓');
+    expect(half('DRIVE OTHERS', on({ coming, hasPasses: true, hasPlan: true }))).toContain('take them along. You have a pass to both stations, and where to fly is under FLIGHT PLANS. ✓');
     expect(half('DRIVE OTHERS', on({ coming: { ...coming, ride: null } }))).toContain('🚖 DRIVE OTHERS You come for them, for 10 iron ore. Fly there, dock');
     // (Whoever isn't on duty any more still comes.)
     expect(words(drives({ coming })).startsWith('🚖 DRIVE OTHERS Hub')).toBe(true);

@@ -14,13 +14,14 @@
 
 import { isBlocked } from './chatRooms';
 import { getContact } from './contacts';
-import { getIdentityPub } from './keypair';
+import { getIdentityPub, identitySecret } from './keypair';
 import { MOST_LIFTS, isName, isOpen, listingKey, outdoes, playerName, type Signed } from './market';
 import { boardState, boardUnread, boardView, entriesBy, myEntries, onBoardChange, tellBoard } from './marketBoard';
 import {
   BACK, DONE, OVER, askedFor, asLift, asRide, isFor, isPicked, isSameFare, liftIn, liftOf, liftsIn, offersFor, rideIn, rideOf, ridesIn,
   type Lift, type LiftTerms, type Picked, type Ride, type RideTerms, type Trip,
 } from './marketRides';
+import { keyOf, openSealed, sealTo } from './sealTo';
 
 const MINUTE = 60_000;
 /** So long a request stands, and an offer, which the driver's game takes back then. (Until it does, one can have it.) */
@@ -148,7 +149,7 @@ export function offerLift(ride: Ride, { fare, ship, mins }: Pick<LiftTerms, 'far
   if (comingFor(now)) return 'YOU ARE ON A RIDE ALREADY.';
   const last = requestsHere(ride.region, now).find((one) => one.who === ride.who && one.entry.id === ride.entry.id);
   if (!last) return 'THAT REQUEST IS OVER.';
-  const terms: LiftTerms = { rider: last.who, ride: last.entry.id, from: last.from.at, to: last.to.at, fare, ship, mins, comes: 0 };
+  const terms: LiftTerms = { rider: last.who, ride: last.entry.id, from: last.from.at, to: last.to.at, fare, ship, mins, key: keyOf(secretFor({ rider: last.who, ride: last.entry.id })), comes: 0 };
   if (!liftOf(liftIn(terms))) return 'THAT CANNOT BE OFFERED.';
   const mine = myOffers(now);
   const before = mine.filter((lift) => isFor(lift, last));
@@ -171,6 +172,45 @@ export function endTogether(as: 'rider' | 'driver'): void {
   const lift = as === 'driver' ? comingFor()?.lift : null;
   if (ride) endRide(ride, DONE);
   if (lift) endLift(lift, DONE);
+}
+
+/** Did a ride that they asked for end, with this driver: was it over as they were there, or is it off? Null while it goes
+ *  on, or as long as nobody can tell. */
+export function howEnded({ ride, lift }: { ride: string; lift: string }): 'done' | 'off' | null {
+  if (boardState() !== 'live' || boardUnread() > 0 || whoComes()?.entry.id === lift) return null;
+  // (Where the driver said so, this game has said it, too, by now.)
+  return lastWord(getIdentityPub() ?? '', ride)?.state === DONE ? 'done' : 'off';
+}
+
+// ── What the driver needs to dock ────────────────────────────────────────────
+
+/** What a rider seals for the driver of this ride only the driver can open, on any computer of theirs. */
+const secretFor = ({ rider, ride }: Pick<Lift, 'rider' | 'ride'>): Uint8Array => identitySecret(`ride:${rider}:${ride}`);
+const about = (lift: Lift): string => `${lift.rider}:${lift.ride}:${lift.entry.id}`;
+
+/** Does somebody come for them who has nothing from them yet (rideHandover.ts)? */
+export function waitsForPasses(now = Date.now()): { ride: Ride; lift: Lift } | null {
+  const [ride, lift] = [myRide(now), whoComes(now)];
+  return ride && lift && !ride.picked!.handed ? { ride, lift } : null;
+}
+
+/** Give it to them. False if that is somebody else by now, or if it can't be sealed. */
+export function handOver(text: string, to: Lift): boolean {
+  const waits = waitsForPasses();
+  const handed = waits?.lift.entry.id === to.entry.id && sealTo(waits.lift.key, text, about(waits.lift));
+  if (!waits || !handed) return false;
+  const terms = { ...waits.ride, picked: { ...waits.ride.picked!, handed } };
+  if (!rideOf(rideIn(terms))) return false;
+  tellRide(terms, waits.ride);
+  return true;
+}
+
+/** What they got from whom they come for, once it is there. */
+export function handedOver(now = Date.now()): { lift: Lift; ride: Ride; text: string } | null {
+  const { lift, ride } = comingFor(now) ?? {};
+  // (What is for another driver doesn't open.)
+  const text = lift && ride?.picked?.handed && openSealed(secretFor(lift), ride.picked.handed, about(lift));
+  return text ? { lift, ride: ride!, text } : null;
 }
 
 // ── Once a second ────────────────────────────────────────────────────────────

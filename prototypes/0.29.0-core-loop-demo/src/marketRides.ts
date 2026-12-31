@@ -11,7 +11,8 @@
  *    driver's game says on it that they come. Until then either of them can still go with somebody else.
  *
  * The request says where the two stations are (their orbits), so that any game can work out what the flights take, also
- * one that never heard of them. Nothing on the board opens a door: it has the names of the stations, and no pass.
+ * one that never heard of them. Nothing that others can read opens a door: the passes that a driver needs are put into
+ * the request once they come, sealed with a key that is in their offer (rideHandover.ts).
  *
  * All of it is only what somebody says. So whatever counts for both of them is there twice, signed by each: the trip,
  * and the fare.
@@ -54,6 +55,8 @@ export interface Picked {
   who: string;
   lift: string;
   fare: Fare | null;
+  /** What that driver needs to dock at both ends, sealed for them, once they come. */
+  handed?: string;
 }
 
 export interface RideTerms extends Trip {
@@ -80,6 +83,8 @@ export interface LiftTerms {
   ship: { room: string; name: string };
   /** In how many minutes they could be there, from when they said so on. */
   mins: number;
+  /** What the rider seals is for this key of the driver's (sealTo.ts). */
+  key: string;
   /** They were picked, and come: by which revision of the request that was. 0 for not yet. */
   comes: number;
 }
@@ -93,6 +98,8 @@ export interface Lift extends LiftTerms {
 
 export const MOST_FARE = PACK_LIMIT;
 const MOST_MINS = 24 * 60;
+/** (As long as what fits beside the rest of a request: market.ts ENTRY_MAX.) */
+const MOST_HANDED = 2_900;
 
 // ── On the board ─────────────────────────────────────────────────────────────
 
@@ -140,18 +147,20 @@ export const isSameFare = (one: Fare | null, other: Fare | null): boolean => one
 
 function asPicked(value: unknown): Picked | null | undefined {
   if (value === undefined) return null;
-  const { fare: asked, ...picked } = Object(value) as Record<string, unknown>;
+  const { fare: asked, handed, ...picked } = Object(value) as Record<string, unknown>;
   const fare = asFare(asked);
-  return hasJust(picked, ['who', 'lift']) && isKey(picked.who) && isEntryId(picked.lift) && fare !== undefined ? { who: picked.who, lift: picked.lift, fare } : undefined;
+  if (!hasJust(picked, ['who', 'lift']) || !isKey(picked.who) || !isEntryId(picked.lift) || fare === undefined) return undefined;
+  if (handed !== undefined && !(typeof handed === 'string' && handed.length <= MOST_HANDED && /^[A-Za-z0-9_-]+$/.test(handed))) return undefined;
+  return { who: picked.who, lift: picked.lift, fare, ...(handed !== undefined && { handed }) };
 }
 
 /** What an entry has of a request… */
 export const rideIn = ({ region, from, to, friends, picked }: RideTerms): Record<string, unknown> => ({
-  ride: { region, from, to, ...(friends && { friends }), ...(picked && { picked: { who: picked.who, lift: picked.lift, ...(picked.fare && { fare: picked.fare }) } }) },
+  ride: { region, from, to, ...(friends && { friends }), ...(picked && { picked: { who: picked.who, lift: picked.lift, ...(picked.fare && { fare: picked.fare }), ...(picked.handed && { handed: picked.handed }) } }) },
 });
 /** …of an offer… */
-export const liftIn = ({ rider, ride, from, to, fare, ship, mins, comes }: LiftTerms): Record<string, unknown> => ({
-  lift: { rider, ride, from, to, ...(fare && { fare }), ship: { room: ship.room, name: shipName(ship.name) }, mins, comes },
+export const liftIn = ({ rider, ride, from, to, fare, ship, mins, key, comes }: LiftTerms): Record<string, unknown> => ({
+  lift: { rider, ride, from, to, ...(fare && { fare }), ship: { room: ship.room, name: shipName(ship.name) }, mins, key, comes },
 });
 /** …and of one that is over: as either of them doesn't want to any more, or as they are there. */
 export const OVER = { ride: { ride: {} }, lift: { lift: {} } } as const;
@@ -173,11 +182,11 @@ export function rideOf({ ride }: Readonly<Record<string, unknown>>): RideTerms |
 export function liftOf({ lift: said }: Readonly<Record<string, unknown>>): LiftTerms | null {
   const { fare: asked, ...lift } = Object(said) as Record<string, unknown>;
   const fare = asFare(asked);
-  if (!hasJust(lift, ['rider', 'ride', 'from', 'to', 'ship', 'mins', 'comes']) || fare === undefined) return null;
-  const { rider, ride, from, to, ship, mins, comes } = lift;
-  if (!isKey(rider) || !isEntryId(ride) || !isRoom(from) || !isRoom(to) || !isWhole(mins, 0, MOST_MINS) || !isWhole(comes, 0, Number.MAX_SAFE_INTEGER)) return null;
+  if (!hasJust(lift, ['rider', 'ride', 'from', 'to', 'ship', 'mins', 'key', 'comes']) || fare === undefined) return null;
+  const { rider, ride, from, to, ship, mins, key, comes } = lift;
+  if (!isKey(rider) || !isKey(key) || !isEntryId(ride) || !isRoom(from) || !isRoom(to) || !isWhole(mins, 0, MOST_MINS) || !isWhole(comes, 0, Number.MAX_SAFE_INTEGER)) return null;
   if (!hasJust(ship, ['room', 'name']) || !isRoom(ship.room) || !isLine(ship.name)) return null;
-  return { rider, ride, from, to, fare, ship: { room: ship.room, name: shipName(ship.name) }, mins, comes };
+  return { rider, ride, from, to, fare, ship: { room: ship.room, name: shipName(ship.name) }, mins, key, comes };
 }
 
 /** The request in an entry, or null for none that is open, or that this version of the game can read. (Nobody goes with

@@ -24,7 +24,7 @@ const entry = (about: Record<string, unknown>, head: Record<string, unknown> = {
 const rideEntry = (over: Partial<RideTerms> = {}, head: Record<string, unknown> = {}): Signed => entry(rideIn({ ...terms, ...over }), head);
 const ride = (over: Partial<RideTerms> = {}, head: Record<string, unknown> = {}): Ride => asRide(rideEntry(over, head))!;
 const offer = (of: Ride, over: Partial<LiftTerms> = {}): LiftTerms =>
-  ({ rider: of.who, ride: of.entry.id, from: of.from.at, to: of.to.at, fare: { kind: 'iron', units: 10 }, ship: { room: 'ship', name: 'The Bee' }, mins: 6, comes: 0, ...over });
+  ({ rider: of.who, ride: of.entry.id, from: of.from.at, to: of.to.at, fare: { kind: 'iron', units: 10 }, ship: { room: 'ship', name: 'The Bee' }, mins: 6, key: 'K'.repeat(43), comes: 0, ...over });
 const liftEntry = (of: Ride, over: Partial<LiftTerms> = {}, head: Record<string, unknown> = {}): Signed => entry(liftIn(offer(of, over)), { seller: BEN, name: 'Ben', ...head });
 const lift = (of: Ride, over: Partial<LiftTerms> = {}, head: Record<string, unknown> = {}): Lift => asLift(liftEntry(of, over, head))!;
 const nobody = (): boolean => false;
@@ -34,7 +34,7 @@ describe('a request for a ride', () => {
     const { entry: head, ...said } = ride();
     expect(said).toEqual({ ...terms, who: ANN, name: 'Ann' });
     expect(head).toEqual({ id: expect.any(String), rev: 1, from: NOW, until: NOW + 60 * MINUTE });
-    for (const over of [{ friends: true }, { picked: { who: BEN, lift: 'entry-of-ben', fare: null } }, { picked: { who: BEN, lift: 'entry-of-ben', fare: { kind: 'ice', units: 50 } as const } }]) {
+    for (const over of [{ friends: true }, { picked: { who: BEN, lift: 'entry-of-ben', fare: null } }, { picked: { who: BEN, lift: 'entry-of-ben', fare: { kind: 'ice', units: 50 } as const } }, { picked: { who: BEN, lift: 'entry-of-ben', fare: null, handed: 'x_-9' } }]) {
       expect(ride(over)).toMatchObject(over);
     }
     const own = orbitForSlot(PLANET, 7);
@@ -45,6 +45,13 @@ describe('a request for a ride', () => {
   it('comes through the board as it is', () => {
     const one = rideEntry({ to: { ...MILL, orbit: { radiusKm: orbitForSlot(PLANET, 7).radiusKm, phase0: -1.3 } }, picked: { who: BEN, lift: 'entry-of-ben', fare: { kind: 'iron', units: 3 } } });
     expect(asRide(asEntry(entryKey(one), one)!)).toEqual(asRide(one));
+  });
+
+  it('fits into an entry with all that a driver can need, and the longest names', () => {
+    const orbit = { radiusKm: orbitForSlot(PLANET, 7).radiusKm + 0.123456789012, phase0: -1.2345678901234567 };
+    const stop = (at: string) => ({ at: at.repeat(120), name: '’'.repeat(64), slot: 15, orbit });
+    const one = rideEntry({ from: stop('a'), to: stop('b'), friends: true, picked: { who: BEN, lift: 'entry-of-ben', fare: { kind: 'willemite', units: 50 }, handed: 'x'.repeat(2_900) } }, { name: '’'.repeat(40) });
+    expect(asRide(asEntry(entryKey(one), { ...one, sig: 'S'.repeat(86) })!)?.picked?.handed).toHaveLength(2_900);
   });
 
   it('is nothing with anything else in it, or once it is over', () => {
@@ -61,6 +68,7 @@ describe('a request for a ride', () => {
       ...stops.flatMap((value) => [{ from: value }, { to: Object(value).at === HUB.at ? { ...Object(value), at: MILL.at } : value }]),
       { region: 'moon' }, { region: null }, { to: { ...MILL, at: HUB.at } }, { friends: 1 }, { friends: null }, { x: 1 },
       { picked: null }, { picked: { ...picked, who: 'B' } }, { picked: { ...picked, who: ANN } }, { picked: { ...picked, lift: 'x' } }, { picked: { ...picked, x: 1 } }, { picked: { who: BEN } },
+      ...[null, '', 5, 'a b', 'a=', 'x'.repeat(2_901)].map((handed) => ({ picked: { ...picked, handed } })),
       ...[null, 5, { kind: 'iron' }, { kind: 'beam', units: 5 }, { kind: 'iron', units: 0 }, { kind: 'iron', units: 51 }, { kind: 'iron', units: 1.5 }, { kind: 'iron', units: 5, x: 1 }].map((fare) => ({ picked: { ...picked, fare } })),
     ];
     for (const over of bad) expect([over, asRide(raw(over))]).toEqual([over, null]);
@@ -124,7 +132,7 @@ describe('an offer', () => {
     const bad: Record<string, unknown>[] = [
       { rider: 'A' }, { rider: BEN }, { ride: 'x' }, { ride: 3 }, { from: '' }, { from: 'x'.repeat(201) }, { to: null }, { to: 7 }, { fare: null }, { fare: { kind: 'gold', units: 51 } },
       { ship: null }, { ship: { room: 'ship' } }, { ship: { ...ship, x: 1 } }, { ship: { ...ship, room: '' } }, { ship: { ...ship, name: 7 } }, { ship: { ...ship, name: 'x'.repeat(129) } },
-      { mins: -1 }, { mins: 1.5 }, { mins: 1_441 }, { mins: null }, { comes: true }, { comes: -1 }, { comes: undefined }, { x: 1 },
+      { mins: -1 }, { mins: 1.5 }, { mins: 1_441 }, { mins: null }, { key: undefined }, { key: 'K' }, { key: 'K'.repeat(44) }, { comes: true }, { comes: -1 }, { comes: undefined }, { x: 1 },
     ];
     for (const over of bad) expect([over, asLift(raw(over))]).toEqual([over, null]);
     for (const over of [{}, { mins: 1_440 }, { ship: { ...ship, name: 'x'.repeat(128) } }]) expect([over, !!asLift(raw(over))]).toEqual([over, true]);
