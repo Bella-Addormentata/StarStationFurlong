@@ -24,13 +24,25 @@
  *    browser's SpacePhone film roll (crtScreen2Image.ts), and OFF. It is this
  *    player's own choice, kept in the browser; SHOW on a monitor's chin steps
  *    through the same list.
+ *  - PROGRAMS, which programs are on this computer (Dorkmo 2026-12-31: an
+ *    "add and remove programs" style menu "to change when programs are
+ *    installed and show up on the side bar? That way a computer can be
+ *    focused on what it is normally used for"). One line a program, ADD or
+ *    REMOVE beside it. It is the computer's own, the same for everybody
+ *    (deskGearDoc.ts), so only the room's owner changes it, as with the lock;
+ *    anyone else sees what is on it. Removing one only takes it off the side
+ *    bar: what a player made or set in it is kept where it always was. The
+ *    small monitors go by DISPLAYS alone.
  * A new option is one entry in SETTINGS_OPTIONS and one page here. The tube
  * in the room shows the page too.
  */
 
 import { AMBER } from './crtDeskScreen';
 import type { CrtScreenSurface } from './crtDeskScreen';
-import { mayLockDrawers, readDeskPlaces, readDrawerLocked, setDrawerLocked, subscribeDeskGear } from './deskGearDoc';
+import { CRT_DESK_APPS, deskPrograms } from './crtDeskBuild';
+import {
+  mayChangePrograms, mayLockDrawers, readDeskPlaces, readDrawerLocked, setDrawerLocked, setProgramInstalled, subscribeDeskGear,
+} from './deskGearDoc';
 import {
   DISPLAYS,
   DISPLAY_NUMBER,
@@ -62,6 +74,7 @@ export interface SettingsOption {
 export const SETTINGS_OPTIONS: readonly SettingsOption[] = [
   { id: 'lock', icon: 'drawerLock', label: 'LOCK', blurb: 'Lock the desk’s drawer.' },
   { id: 'displays', icon: 'displays', label: 'DISPLAYS', blurb: 'What the desk’s other screens show.' },
+  { id: 'programs', icon: 'programs', label: 'PROGRAMS', blurb: 'Add and remove this computer’s programs.' },
 ];
 
 /** What each choice for a small monitor puts on it. */
@@ -129,11 +142,28 @@ export function lockPageText(locked: boolean, owner: boolean): { state: string; 
   };
 }
 
+/** What the PROGRAMS page says over its list, from who is looking, and
+ *  under it, from how many programs are on the computer. */
+export function programsPageText(owner: boolean, count: number): { over: string; under: string | null } {
+  if (!owner) return { over: "ONLY THE ROOM'S OWNER CAN ADD AND REMOVE PROGRAMS.", under: null };
+  const starts = count === 0 ? 'WITH NONE, IT STARTS WITH SETTINGS.' : 'IT STARTS WITH THE FIRST ONE ON THE SIDE BAR.';
+  return {
+    over: 'WHAT IS ON THE SIDE BAR, FOR EVERYBODY WHO USES THIS COMPUTER.',
+    under: `${starts} REMOVING A PROGRAM DELETES NOTHING THAT WAS MADE WITH IT.`,
+  };
+}
+
+/** What a program's line says under its name. */
+export function programLineText(app: { id: string; blurb: string }, installed: boolean): string {
+  if (installed) return app.blurb;
+  return app.id === 'phone' ? 'Removed. It still comes up while a phone is in the dock.' : 'Removed.';
+}
+
 // ── Styles ───────────────────────────────────────────────────────────────────
 
 const STYLE_ID = 'crt-settings-styles';
 const CSS = `
-.crts { display: flex; flex-direction: column; gap: 16px; height: 100%; min-height: 0; overflow-y: auto; }
+.crts { display: flex; flex-direction: column; gap: 16px; height: 100%; min-height: 0; overflow-y: auto; container: crts / inline-size; }
 .crts-grid { display: flex; flex-wrap: wrap; gap: 18px; }
 .crts-opt { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 116px; padding: 12px 6px 10px;
   background: transparent; border: 2px solid ${AMBER.dim}; color: ${AMBER.hot}; font: inherit; cursor: pointer; text-shadow: inherit; }
@@ -165,6 +195,27 @@ const CSS = `
 .crts-tab.away span { color: ${AMBER.mid}; }
 .crts-tab:hover, .crts-tab:focus-visible { border-color: ${AMBER.hot}; outline: none; }
 .crts-tab.on { border-color: ${AMBER.white}; box-shadow: 0 0 0 2px ${AMBER.hot}; }
+.crts-progs { display: flex; flex-direction: column; border: 2px solid ${AMBER.dim}; }
+.crts-prog { display: flex; align-items: center; gap: 14px; padding: 8px 12px; }
+.crts-prog + .crts-prog { border-top: 2px solid ${AMBER.dim}; }
+.crts-prog img { width: 32px; height: 32px; flex: none; image-rendering: pixelated; }
+.crts-prog > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.crts-prog b { color: ${AMBER.white}; font-weight: normal; }
+.crts-prog i { color: ${AMBER.mid}; font-style: normal; font-size: 16px; line-height: 1.2; }
+.crts-prog.off b { color: ${AMBER.mid}; }
+.crts-prog .crtd-btn { flex: none; align-self: center; width: 112px; padding: 6px 0; }
+/* On the monitor's glass in the room the page is small: every option's icon
+   and name in one row, and the PROGRAMS list with names alone. */
+@container crts (max-width: 480px) {
+  .crts .crtd-big { font-size: 30px; }
+  .crts-grid { gap: 8px; }
+  .crts-opt { width: 100px; padding: 8px 0; }
+  .crts-opt img { width: 48px; height: 48px; }
+  .crts-wide { display: none; }
+  .crts-prog { gap: 10px; padding: 6px 8px; }
+  .crts-prog:not(.off) i { display: none; }
+  .crts-says { font-size: 16px; line-height: 1.3; }
+}
 /* The keyboard's place, apart from the picked monitor's mark. */
 .crts-tab:focus-visible { outline: 2px dashed ${AMBER.white}; outline-offset: 4px; }
 `;
@@ -211,6 +262,17 @@ export function paintSettingsOnTube(ctx: CrtScreenSurface, rect: { x: number; y:
     });
     return;
   }
+  if (shown.page === 'programs') {
+    const on = deskPrograms(shown.itemId);
+    drawPixelIcon(ctx, PIXEL_ICONS.programs, x, y, AMBER.hot, 2);
+    drawPixelText(ctx, 'PROGRAMS', x + 40, y + 4, AMBER.white);
+    // Two columns, in the side bar's order.
+    CRT_DESK_APPS.forEach((a, i) => {
+      const is = on.includes(a.id);
+      drawPixelText(ctx, `${is ? '■' : '□'} ${a.label}`, x + 40 + (i % 2) * 72, y + 18 + Math.floor(i / 2) * 11, is ? AMBER.hot : AMBER.mid);
+    });
+    return;
+  }
   SETTINGS_OPTIONS.forEach((o, i) => {
     const ox = x + i * 56;
     drawPixelIcon(ctx, PIXEL_ICONS[o.icon], ox + 4, y, AMBER.hot, 2);
@@ -248,7 +310,7 @@ export function mountCrtSettings(host: HTMLElement, deps: CrtSettingsDeps): CrtS
       img.alt = '';
       img.src = deps.iconUrl(o.icon, AMBER.hot);
       b.append(img, el('span', '', o.label));
-      b.addEventListener('click', () => (o.id === 'lock' ? showLock() : showDisplays()));
+      b.addEventListener('click', () => (o.id === 'lock' ? showLock() : o.id === 'programs' ? showPrograms() : showDisplays()));
       grid.append(b);
     }
     wrap.append(grid);
@@ -294,11 +356,78 @@ export function mountCrtSettings(host: HTMLElement, deps: CrtSettingsDeps): CrtS
     shown.page = 'lock';
     drawLock();
     wrap.querySelector<HTMLElement>('[data-k="lock"], [data-k="back"]')?.focus({ preventScroll: true });
-    // The room can change hands while the page is up: its button follows.
+    watchOwner(drawLock);
+  };
+
+  /** The room can change hands while a page is up: its buttons follow. */
+  const watchOwner = (draw: () => void) => {
     if (ownerTimer) clearInterval(ownerTimer);
     ownerTimer = setInterval(() => {
-      if (mayLockDrawers().ok !== lastOwner) drawLock();
+      if (mayLockDrawers().ok !== lastOwner) draw();
     }, 1000);
+  };
+
+  /** PROGRAMS: a line for each program there is, in the side bar's order,
+   *  with ADD or REMOVE for the room's owner. */
+  const drawPrograms = () => {
+    const owner = mayChangePrograms().ok;
+    lastOwner = owner;
+    const hadFocus = wrap.contains(document.activeElement);
+    const focused = (document.activeElement as HTMLElement | null)?.dataset?.f;
+    const scrolled = wrap.scrollTop;
+    const on = deskPrograms(deps.itemId);
+    wrap.replaceChildren();
+    const head = el('div', 'crts-head');
+    const img = el('img');
+    img.alt = '';
+    img.src = deps.iconUrl('programs', AMBER.hot);
+    const name = el('div', 'crtd-big');
+    name.append(el('span', 'crts-wide', 'ADD AND REMOVE '), 'PROGRAMS');
+    head.append(img, name);
+    const list = el('div', 'crts-progs');
+    for (const a of CRT_DESK_APPS) {
+      const is = on.includes(a.id);
+      const line = el('div', `crts-prog${is ? '' : ' off'}`);
+      line.dataset.program = a.id;
+      const icon = el('img');
+      icon.alt = '';
+      icon.src = deps.iconUrl(a.icon, is ? AMBER.hot : AMBER.dim);
+      const words = el('div');
+      words.append(el('b', '', a.title), el('i', '', programLineText(a, is)));
+      line.append(icon, words);
+      if (owner) {
+        // What the button showed is what it does, also when another of the
+        // owner's games changed the list in between.
+        const b = button('crtd-btn', is ? 'REMOVE' : 'ADD', `program:${a.id}`, () => {
+          const why = setProgramInstalled(deps.itemId, a.id, !is);
+          // A refusal (the room changed hands a moment ago) shows as the page again.
+          if (why) drawPrograms();
+        });
+        b.setAttribute('aria-label', `${is ? 'Remove' : 'Add'} ${a.title}`);
+        line.append(b);
+      }
+      list.append(line);
+    }
+    const back = button('crtd-btn', '◂ SETTINGS', 'back', () => showIcons());
+    back.dataset.k = 'back';
+    const says = programsPageText(owner, on.length);
+    wrap.append(head, el('div', 'crtd-p crtd-dim crts-says', says.over), list);
+    if (says.under) wrap.append(el('div', 'crtd-p crtd-dim crts-says', says.under));
+    wrap.append(back);
+    wrap.scrollTop = scrolled;
+    deps.onPicture();
+    if (hadFocus) {
+      const again = [...wrap.querySelectorAll<HTMLElement>('[data-f]')].find((e) => e.dataset.f === focused);
+      (again ?? back).focus({ preventScroll: true });
+    }
+  };
+
+  const showPrograms = () => {
+    shown.page = 'programs';
+    drawPrograms();
+    wrap.scrollTop = 0;
+    wrap.querySelector<HTMLElement>('[data-f]')?.focus({ preventScroll: true });
+    watchOwner(drawPrograms);
   };
 
   // The film roll's photos for IMAGES, newest first (null until read), and
@@ -489,6 +618,7 @@ export function mountCrtSettings(host: HTMLElement, deps: CrtSettingsDeps): CrtS
   const unsub = subscribeDeskGear(() => {
     if (shown.page === 'lock') drawLock();
     else if (shown.page === 'displays') drawDisplays();
+    else if (shown.page === 'programs') drawPrograms();
   });
   const unsubScreen2 = subscribeDisplays(() => {
     if (shown.page === 'displays') drawDisplays();
