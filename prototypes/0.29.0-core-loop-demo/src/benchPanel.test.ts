@@ -30,7 +30,7 @@ describe('what can be made at a bench', () => {
     expect(words()).toContain('🛠️ WORKBENCH · 4 min Makes machines out of building materials. 🔩 4/4 steel beams');
     expect(words()).toContain('CHARGING DOCK · 4 min Builds robots, and charges them. 🔩 2/2 steel beams');
     expect(words()).toMatch(/ORE CUTTER · 7 min .* 0\/1 insulation blanket .* 0\/6 copper pipes/);
-    expect([allButtons(), buttons()]).toEqual([['make:cargo-rack', 'make:machine-rack', 'make:workbench', 'make:shears'], ['make:workbench']]);
+    expect([allButtons(), buttons()]).toEqual([['make:cargo-rack', 'make:machine-rack', 'make:bookshelf', 'make:workbench', 'make:shears'], ['make:workbench']]);
     expect(allButtons({ at: { room: mats({ beam: 3 }), crates: noMaterials(), gadgets: NO_GADGETS } })).toEqual([]);
     // 📈 Who is good at it is done sooner, and nothing of theirs comes out broken. A beginner's may.
     expect(words({ skill: { level: 0, way: 0.4 } })).toMatch(/^🛠️ WORKBENCH 📈 YOUR ASSEMBLY 0 It grows with what you make\. .* ORE CUTTER · 8 min Digs .* 40 in 100 come out broken as you make them now, and none from ASSEMBLY 40 on\./);
