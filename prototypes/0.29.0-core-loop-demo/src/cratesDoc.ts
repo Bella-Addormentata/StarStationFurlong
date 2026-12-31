@@ -51,10 +51,10 @@ import { placedFurnitureIn, writeFurnitureItem } from './furnitureDoc';
 import { canLoad, loadWithFare, withoutFluids } from './gasCan';
 import { getPlayerName } from './identity';
 import { getIdentityPub } from './keypair';
-import { asOreCount, moreOre, noOre, oreTotal, rollsIn } from './ore';
+import { asOreCount, moreOre, noOre, oreOf, oreTotal, rollsIn, type MadeKind } from './ore';
+import { booksIn, forgetBooks, hearBooksOf, tellBooksTo, tellOfBooksIn } from './booksTold';
 import { RACK, asBay } from './racks';
 import { forgetRolls, hearRollsOf, tellOfRollsIn, tellRollsTo } from './rollsDoc';
-import type { RollKind } from './rollKinds';
 import { allOn, matOf, shared, sideOf } from './swaps';
 import { dealsIn } from './swapsDoc';
 import { SUIT_PARTS, partIn, type SuitPart } from './suit';
@@ -99,7 +99,7 @@ export function bindCratesDoc(doc: Y.Doc): void {
   boundDoc = doc;
   visit++;
   // (🧶 What a roll looks like may be known only after it is in a crate.)
-  const maps = ['crates', 'furniture', 'swaps', 'rolls'].map((of) => doc.getMap(of));
+  const maps = ['crates', 'furniture', 'swaps', 'rolls', 'books'].map((of) => doc.getMap(of));
   const open = new Set<Y.Transaction>();
   changing = open;
   doc.on('beforeTransaction', (change: Y.Transaction) => open.add(change));
@@ -141,6 +141,7 @@ const byAge = ([a, { at }]: [string, CrateLabel], [b, { at: other }]: [string, C
 
 function recordsIn(doc: Y.Doc): Records {
   hearRollsOf(doc);
+  hearBooksOf(doc);
   const labels: Array<[string, CrateLabel]> = [];
   /** 🗄️ The drawers that somebody left, as they were then. */
   const left: Array<[string, CrateLabel]> = [];
@@ -264,16 +265,20 @@ export function noteCrateCount(id: string, pack: string, all: CrateCount, doc = 
   doc.transact(() => {
     doc.getMap('crates').set(`pack:${id}:${pack}`, { ...is, by: getIdentityPub() });
     tellOfRollsIn(doc, is.in);
+    tellOfBooksIn(doc, is.in);
   });
 }
-/** 🧶 The room is to know what is on all the rolls that are in its crates, and on this one that the player has in hand, as far as
- *  this game does. */
-export function tellOfRolls(inHand: RollKind | null = null): void {
+/** 🧶 The room is to know what is on all the rolls that are in its crates, 📖 and in the books, and on the one that the player has in
+ *  hand, as far as this game does. */
+export function tellOfMade(inHand: MadeKind | null = null): void {
   if (!docAlive()) return;
-  const here = [...rollsIn(...crates().map(({ ore }) => ore)), ...(inHand ? [inHand] : [])];
+  const all = [...crates().map(({ ore }) => ore), ...(inHand ? [oreOf({ [inHand]: 1 })] : [])];
+  const [rolls, books] = [rollsIn(...all), booksIn(...all)];
   boundDoc!.transact(() => {
-    tellRollsTo(boundDoc!, here);
-    forgetRolls(boundDoc!, here);
+    tellRollsTo(boundDoc!, rolls);
+    forgetRolls(boundDoc!, rolls);
+    tellBooksTo(boundDoc!, books);
+    forgetBooks(boundDoc!, books);
   });
 }
 

@@ -73,6 +73,7 @@ import { mountCrtGames, paintGamesOnTube, type CrtGamesApp } from './crtGamesApp
 import { mountCrtMarket, paintMarketOnTube, type CrtMarketApp } from './crtMarketApp';
 import { mountCrtKnit, paintKnitOnTube, type CrtKnitApp } from './crtKnitApp';
 import { mountCrtSew, paintSewOnTube, type CrtSewApp } from './crtSewApp';
+import { mountCrtType, paintTypeOnTube, type CrtTypeApp } from './crtTypeApp';
 import { mountCrtSettings, paintSettingsOnTube, type CrtSettingsApp } from './crtSettingsApp';
 import { deskHasWebcam, mayLockDrawers, mayUseDrawer, readDeskPlaces, setDeskPlace, subscribeDeskGear } from './deskGearDoc';
 import { ITEM_NAME, ITEM_STORE, SMALL_MONITORS, deskPress, isSmallMonitor, standsAt, wrongStoreText, type DeskItem, type SmallMonitor } from './deskItems';
@@ -727,6 +728,10 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
       deps.handle?.setApp(app, paintSewOnTube);
       return;
     }
+    if (a.id === 'type' && typeApp) {
+      deps.handle?.setApp(app, paintTypeOnTube);
+      return;
+    }
     if (a.id === 'settings' && settingsApp) {
       deps.handle?.setApp(app, paintSettingsOnTube);
       return;
@@ -739,7 +744,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     content.replaceChildren();
     if (hadFocus) railBtns.get(a.id)?.focus({ preventScroll: true });
     if (a.id !== 'phone') setDockedPhoneHidden(true);
-    const tubePainter = a.id === 'maps' ? paintMapsOnTube : a.id === 'rooms' ? paintChatOnTube : a.id === 'video' ? paintVideoOnTube : a.id === 'build' ? paintBuildOnTube : a.id === 'games' ? paintGamesOnTube : a.id === 'market' ? paintMarketOnTube : a.id === 'knit' ? paintKnitOnTube : a.id === 'sew' ? paintSewOnTube : a.id === 'settings' ? paintSettingsOnTube : null;
+    const tubePainter = a.id === 'maps' ? paintMapsOnTube : a.id === 'rooms' ? paintChatOnTube : a.id === 'video' ? paintVideoOnTube : a.id === 'build' ? paintBuildOnTube : a.id === 'games' ? paintGamesOnTube : a.id === 'market' ? paintMarketOnTube : a.id === 'knit' ? paintKnitOnTube : a.id === 'sew' ? paintSewOnTube : a.id === 'type' ? paintTypeOnTube : a.id === 'settings' ? paintSettingsOnTube : null;
     if (a.id === 'phone') renderPhoneLink(content);
     else if (a.id === 'maps') {
       content.classList.remove('slot');
@@ -783,6 +788,13 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
         localPoint: glassLocal,
         onPicture: () => { if (app === 'sew') deps.handle?.setApp('sew', paintSewOnTube); },
       });
+    } else if (a.id === 'type') {
+      content.classList.remove('slot');
+      typeApp = mountCrtType(content, {
+        itemId: deps.itemId,
+        onPicture: () => { if (app === 'type') deps.handle?.setApp('type', paintTypeOnTube); },
+        openDrawer: () => enterDrawer(),
+      });
     } else if (a.id === 'settings') {
       content.classList.remove('slot');
       settingsApp = mountCrtSettings(content, {
@@ -810,6 +822,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     knitApp = null;
     sewApp?.unmount();
     sewApp = null;
+    typeApp?.unmount();
+    typeApp = null;
     chatApp?.unmount();
     chatApp = null;
     settingsApp?.unmount();
@@ -1397,6 +1411,8 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   let marketApp: CrtMarketApp | null = null;
   let knitApp: CrtKnitApp | null = null;
   let sewApp: CrtSewApp | null = null;
+  /** TYPE, while its window is up (crtTypeApp.ts). */
+  let typeApp: CrtTypeApp | null = null;
   /** SETTINGS, while it is up, and the bar's gear that opens it. */
   let settingsApp: CrtSettingsApp | null = null;
   let gearBtn: HTMLButtonElement | null = null;

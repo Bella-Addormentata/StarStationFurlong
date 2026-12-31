@@ -232,7 +232,7 @@ import { createBoardUI } from "./boardUI";
 import type { ChalkboardHandle } from "./chalkboardBuild";
 import { deskPrograms, type CrtDeskHandle } from "./crtDeskBuild";
 import { createCrtDeskUI } from "./crtDeskUI";
-import { readDeskPlaces, readDrawerLocked, subscribeDeskGear } from "./deskGearDoc";
+import { readDeskPlaces, readDrawerLocked, readPrinting, subscribeDeskGear } from "./deskGearDoc";
 import { createChalkboardUI } from "./chalkSession";
 import { disposeChalkboard } from "./chalkDoc";
 // ⛓️🥣 The faucet dish fixtures redraw from the last status the node sent.
@@ -338,7 +338,8 @@ import { gasIn, wearerOf } from "./suitDoc";
 import { showSuitStand } from "./suitStandBuild";
 import { createSuitUI } from "./suitUI";
 import { doorsLocked } from "./airlockHere";
-import { hatchDeskOf, seenWhole } from "./hatchBuild";
+import { hatchDeskOf } from "./hatchBuild";
+import { seenWhole } from "./hatchParts";
 import { createHatchUI } from "./hatchUI";
 import { MIDDLE, turnOf, type Other } from "./walkView";
 import type { WalkSeen, readWalkTick } from "./walkTick";
@@ -454,6 +455,8 @@ export interface PeerDressParts {
   arms?: Held;
   /** 🧵 The spool of yarn or roll of fabric in its paws (spoolHere.ts). */
   yarn?: MadeKind;
+  /** 📖 It is reading that, a book (readingHere.ts). */
+  reads?: true;
   /** 🧱 Or so many metal blocks (blocksHere.ts). */
   blocks?: number;
   /** 🎒 What there is to see of its backpack (backpack.ts). */
@@ -1074,6 +1077,7 @@ export class World {
         desk.setPlaces(readDeskPlaces(itemId));
         desk.setDrawerLocked(readDrawerLocked(itemId));
         desk.setPrograms(deskPrograms(itemId));
+        desk.setPrinting(readPrinting(itemId));
       }
     });
 
@@ -5304,9 +5308,9 @@ export class World {
       avatar.rig.eat(snack?.kind ?? null, gone);
       avatar.ateAt = snack?.at;
     }
-    const arms = dress?.arms ? JSON.stringify(dress.arms) : dress?.yarn ?? `${dress?.blocks ?? ""}`;
+    const arms = dress?.arms ? JSON.stringify(dress.arms) : dress?.yarn ? `${dress.yarn}${dress.reads ? " read" : ""}` : `${dress?.blocks ?? ""}`;
     if (arms !== (avatar.arms ?? "")) {
-      avatar.holding.show(dress?.arms ?? null, dress?.yarn, dress?.blocks);
+      avatar.holding.show(dress?.arms ?? null, dress?.yarn, dress?.blocks, dress?.reads);
       avatar.arms = arms;
     }
     // (The same object for as long as the entry says nothing new: it is a good 2 KB as text.)
@@ -5677,6 +5681,7 @@ export class World {
         this.floatOutside(avatar, avatar.walk, 1 - Math.pow(1 - 0.14, deltaTime * 60));
         continue;
       }
+      avatar.holding.tend(); // (📖 Whoever reads mostly sits.)
       const pos = avatar.rig.masterGroup.position;
       avatar.lastX = pos.x;
       avatar.lastZ = pos.z;
@@ -5954,7 +5959,7 @@ export class World {
   private refuseEntry(doorId: string): boolean {
     // 🚪 Nor through the inner doors of an airlock that has no air.
     if (doorsLocked()) {
-      showHint("🚪 There is no air in this airlock: its doors stay shut until you let some in, at the hatch.");
+      showHint("🚪 There is no air in this airlock: its doors stay shut until you let some in, with the valve beside the hatch.");
       return true;
     }
     const apart = this.dockingSystem?.comingApart(doorId);
@@ -8923,7 +8928,7 @@ export class World {
     }
 
     if (device.kind === "airlock") {
-      // 🚪 Its screen, and 👩‍🚀 what is on the other side of it.
+      // 🚪 What it is worked by, and 👩‍🚀 what is on the other side of it.
       deviceFocus.beginFocus(this.player, seenWhole(device, window.innerWidth / window.innerHeight), createHatchUI({
         itemId: deviceId, roomId: World.activeRoomId(), desk: hatchDeskOf(this.furnitureGroups.get(deviceId)), people: () => this.spacewalkers(),
       }));

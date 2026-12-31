@@ -201,6 +201,28 @@ export function setProgramInstalled(itemId: string, program: string, installed: 
   return null;
 }
 
+/** 🖨 What a desk's printer was told to print last: when, ms, how long all of it takes, ms, and how many stacks of paper it is. */
+export interface Printing { t: number; ms: number; sheets: number }
+/** No longer than this at a time, ms. */
+const MOST_PRINTING_MS = 60_000;
+export const deskPrintKey = (itemId: string): string => `${itemId}|print`;
+export function readPrinting(itemId: string): Printing | null {
+  if (!docAlive() || !itemId) return null;
+  const r = (gearMap!.get(deskPrintKey(itemId)) ?? {}) as Partial<Record<'itemId' | 't' | 'ms' | 'sheets', unknown>>;
+  if (r.itemId !== itemId || !Number.isFinite(r.t) || !Number.isFinite(r.ms) || (r.ms as number) <= 0 || (r.ms as number) > MOST_PRINTING_MS) return null;
+  return Number.isInteger(r.sheets) && (r.sheets as number) > 0 && (r.sheets as number) <= 20 ? { t: r.t as number, ms: r.ms as number, sheets: r.sheets as number } : null;
+}
+/** It begins to print now, for everybody in the room to see. What stopPrinting needs to know which that was. */
+export function tellPrinting(itemId: string, ms: number, sheets: number, t = Date.now()): number {
+  if (boundDoc === null) bindDeskGearDoc(new Y.Doc());
+  if (docAlive() && itemId) gearMap!.set(deskPrintKey(itemId), { itemId, t, ms, sheets });
+  return t;
+}
+/** …and does no longer, unless somebody else has begun something on it since. */
+export function stopPrinting(itemId: string, t: number): void {
+  if (docAlive() && readPrinting(itemId)?.t === t) gearMap!.delete(deskPrintKey(itemId));
+}
+
 /** Is the webcam standing on this desk (its VIDEO CHAT can see you)? */
 export function deskHasWebcam(itemId: string): boolean {
   return readDeskPlaces(itemId).webcam.at === 'desk';

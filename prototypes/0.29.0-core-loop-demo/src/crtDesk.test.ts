@@ -36,9 +36,9 @@ describe('the retro computer desk', () => {
     expect(def.device!.faceAngle).toBe(Math.PI);
   });
 
-  it('lists PHONE LINK, MAPS and CHAT ROOMS first, then VIDEO CHAT (calls work with or without the webcam), BUILD, GAMES, KNIT-CAD, SEW-CAD and MARKET', () => {
-    expect(CRT_DESK_APPS.map((a) => a.id)).toEqual(['phone', 'maps', 'rooms', 'video', 'build', 'games', 'knit', 'sew', 'market']);
-    expect(CRT_DESK_APPS.filter((a) => a.installed).map((a) => a.id)).toEqual(['phone', 'maps', 'rooms', 'video', 'build', 'games', 'knit', 'sew', 'market']);
+  it('lists PHONE LINK, MAPS and CHAT ROOMS first, then VIDEO CHAT (calls work with or without the webcam), BUILD, GAMES, KNIT-CAD, SEW-CAD, TYPE and MARKET', () => {
+    expect(CRT_DESK_APPS.map((a) => a.id)).toEqual(['phone', 'maps', 'rooms', 'video', 'build', 'games', 'knit', 'sew', 'type', 'market']);
+    expect(CRT_DESK_APPS.filter((a) => a.installed).map((a) => a.id)).toEqual(['phone', 'maps', 'rooms', 'video', 'build', 'games', 'knit', 'sew', 'type', 'market']);
     expect(CRT_DESK_APPS.filter((a) => a.needs === 'webcam').map((a) => a.id)).toEqual([]);
     for (const a of CRT_DESK_APPS) expect(PIXEL_ICONS[a.icon]).toBeDefined();
   });

@@ -48,9 +48,14 @@ export interface BenchState {
    *  as it is, 🧱 to be carried to a LATHE or a MILL. */
   made: { name: string; broken: boolean; tool?: boolean; outside?: boolean; loose?: boolean; block?: boolean } | null;
   /** Which of what can be made here they look at, where that is more than a few. */
-  group: Group;
+  group: Group | typeof BOOKS.group;
+  /** 📖 What there is to say of paper and books, at a WORKBENCH (bookBench.ts, HTML). */
+  books?: string;
   refused: string;
 }
+
+/** 📖 What is made there of what the player carries, and not of building materials. */
+export const BOOKS = { group: 'book', name: 'PAPER AND BOOKS' } as const;
 
 const TOOL_NAMES: Readonly<Record<AskedTool, string>> = { wrench: 'hex wrench', scanner: 'hull scanner' };
 
@@ -197,9 +202,11 @@ function recipesPart(state: BenchState): string {
   const groups = GROUPS.filter(({ group }) => all.some((one) => one.group === group));
   const shown = groups.find(({ group }) => group === state.group) ?? groups[0];
   const some = all.filter(({ group }) => group === shown.group);
-  return (groups.length > 1 ? panelChips(groups.map(({ group, name }) => panelChip(name, `group:${group}`, group === shown.group))) : '')
-    + (some.some((recipe) => lacksGadgets(recipe, state.at.gadgets)) ? panelLine('🔌 Motors and control boards come out of crates of your own in this room. An ELECTRONICS BENCH makes them, or somebody sells some on the MARKET.') : '')
-    + some.map((recipe) => recipeCard(recipe, state)).join('');
+  const books = state.books !== undefined && state.group === BOOKS.group;
+  const chips = [...groups, ...(state.books === undefined ? [] : [BOOKS])];
+  return (chips.length > 1 ? panelChips(chips.map(({ group, name }) => panelChip(name, `group:${group}`, group === (books ? BOOKS.group : shown.group)))) : '')
+    + (books ? state.books : (some.some((recipe) => lacksGadgets(recipe, state.at.gadgets)) ? panelLine('🔌 Motors and control boards come out of crates of your own in this room. An ELECTRONICS BENCH makes them, or somebody sells some on the MARKET.') : '')
+    + some.map((recipe) => recipeCard(recipe, state)).join(''));
 }
 
 /** All of it. */
@@ -214,7 +221,8 @@ export function benchPanelHtml(state: BenchState): string {
     own ? ownPart(state) : '',
     othersPart(state),
     skillPart(state),
-    own ? '' : toolsLine(state) + sourceLine(at) + recipesPart(state),
+    own && state.books !== undefined ? panelTitle(`📖 ${BOOKS.name}`) + state.books : '',
+    own ? '' : (state.books !== undefined && state.group === BOOKS.group ? '' : toolsLine(state) + sourceLine(at)) + recipesPart(state),
   ].join('');
 }
 

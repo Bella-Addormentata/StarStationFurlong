@@ -54,5 +54,8 @@ it('others see it, unless that fox has something else in its arms, or it is no y
   const isle = rollOf(KNITS[2]);
   expect(seen({ yarn: isle })).toEqual({ outfitId: 'default', look: null, yarn: isle });
   expect(seen({ yarn: blue, arms: { kind: 'cooler' } }).yarn).toBeUndefined();
+  // 📖 Of a book also whether that fox reads it. Nobody reads a spool.
+  const book = 'bookabcdefghijkl';
+  expect([seen({ yarn: book, reads: true }), seen({ yarn: book, reads: 'x' }).reads, seen({ yarn: blue, reads: true }).reads, seen({ yarn: 'pageblank' }).yarn]).toEqual([{ outfitId: 'default', look: null, yarn: book, reads: true }, undefined, undefined, 'pageblank']);
   expect([seen({ yarn: 'yarnzzz' }), seen({ yarn: 7 })]).toEqual([{ outfitId: 'default', look: null }, { outfitId: 'default', look: null }]);
 });

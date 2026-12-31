@@ -13,6 +13,7 @@ import { KNITS } from './knitTestKit';
 import { MATERIAL_LOOKS } from './materialShapes';
 import { noOre, oreInfo, oreOf } from './ore';
 import { colorsOf, rollOf } from './rolls';
+import { CARD, kindOfBook } from './books';
 import { plain, spun, yarnLook } from './yarn';
 
 /** What is written on the plate, with the size of each line, and what colour it is. */
@@ -134,6 +135,14 @@ it('🧶 has rolls of fabric in it, each in its colour, with bands of another on
   expect(all).toHaveLength(5 + 3 + 5); // (and the cardboard in each)
 });
 
+it('📖 has books in it, each in the colour of its cover, and paper', () => {
+  const group = build();
+  const book = kindOfBook({ what: 'skill', skill: 'assembly', vol: 1, to: 25, title: 'Screws', by: { key: 'ann-key', name: 'Ann' }, cover: 'card' });
+  showCrate(group, crate({ [book]: 3, pageblank: 2 }));
+  const all = colors(group);
+  expect([all.length, all.filter((one) => one === CARD.assembly).length]).toEqual([3 + 3 + 2, 3]); // (and the pages in each)
+});
+
 it('🧶 a pile is no crate, but rolls in a cradle', () => {
   const group = build();
   const big = (): THREE.Mesh[] => group.children.filter((o): o is THREE.Mesh => o instanceof THREE.Mesh && !(o instanceof THREE.InstancedMesh) && o.scale.x > 0.5);
@@ -158,7 +167,7 @@ it('is drawn anew when something else is in it, and seen and clicked wherever it
   group.updateMatrixWorld(true);
   const versions = (): number[] => piles(group).flatMap(({ instanceMatrix, instanceColor }) => [instanceMatrix.version, ...(instanceColor ? [instanceColor.version] : [])]);
   const before = versions();
-  expect(before).toHaveLength(24);
+  expect(before).toHaveLength(27);
   expect(down.intersectObjects(piles(group))).toEqual([]);
   for (const many of piles(group)) view.intersectsObject(many);
   showCrate(group, crate({ iron: 25, beam: 25 }));
@@ -174,7 +183,7 @@ it('leaves nothing behind once it is gone', () => {
   const gone = vi.fn();
   for (const many of piles(group)) many.addEventListener('dispose', gone);
   disposeItemGroup(group);
-  expect(gone).toHaveBeenCalledTimes(19);
+  expect(gone).toHaveBeenCalledTimes(21);
 });
 
 it('says whose it is and for whom, long names smaller, and is painted again only for something new', () => {

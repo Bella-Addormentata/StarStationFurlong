@@ -26,7 +26,9 @@ import { noOre, oreOf } from './ore';
 import { inArms, readPack, waiting } from './orePack';
 import { outRefusal } from './cratePanel';
 import { keepPackAppUp, packPageHtml, renderPackApp } from './packApp';
-import type { PackAppDeps, PackPage } from './packApp';
+import type { OwnBook, PackAppDeps, PackPage } from './packApp';
+import type { BookKind } from './bookKinds';
+import { kindOfBook, type Book } from './books';
 import { rollOf } from './rolls';
 import { bindSwapsDoc, noteMade } from './swapsDoc';
 import { movePart, swapWith, swaps, type Swap } from './swapsHere';
@@ -35,10 +37,32 @@ import { useTrunk } from './trunksHere';
 const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo <b>' }];
 const crate = (id: string, over: Partial<Crate> = {}): Crate => ({ id, label: { by: ann, at: 1, opens: [] }, ore: noOre(), owes: noOre(), stands: true, ...over });
 const page = (over: Partial<PackPage> = {}): PackPage => ({
-  pack: noOre(), paws: null, ravels: false, lays: true, arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), earned: crate('pay-1'), paid: noOre(), waits: [], elsewhere: [], clothes: [], hand: null, pieces: { metalwork: 0, assembly: 0, tailoring: 0, electronics: 0 }, me: ann.key, mayTake: () => false, mayPutOut: () => false, notGiven: '', refused: '', ...over,
+  pack: noOre(), paws: null, ravels: false, lays: true, arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), earned: crate('pay-1'), paid: noOre(), waits: [], elsewhere: [], clothes: [], hand: null, pieces: { metalwork: 0, assembly: 0, tailoring: 0, electronics: 0 }, books: [], twice: {}, me: ann.key, mayTake: () => false, mayPutOut: () => false, notGiven: '', refused: '', ...over,
 });
 const words = (over?: Partial<PackPage>): string => packPageHtml(page(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<PackPage>): string[] => [...packPageHtml(page(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
+
+describe('📖 the books on the PACK page', () => {
+  const book: Book = { what: 'skill', skill: 'assembly', vol: 2, to: 45, title: 'Bolts & <nuts>', by: bo, cover: 'card' };
+  const kind = kindOfBook(book) as BookKind;
+  const one: OwnBook = { kind, book, part: 0, read: false, reads: false };
+  const held = (over: Partial<PackPage> = {}): Partial<PackPage> => ({ pack: oreOf({ [kind]: 2, iron: 1 }), books: [one], ...over });
+  it('are there to be read, with who wrote them and what they help with', () => {
+    expect(words(held())).toMatch(/◆ 1 iron ore 📖 YOUR BOOKS Bolts &amp; &lt;nuts&gt; · 2 COPIES by Bo &lt;b&gt; ASSEMBLY, from level 25 to 45 READ IT TAKE IT IN YOUR PAWS ✋/);
+    expect(buttons(held()).slice(0, 2)).toEqual([`read:${kind}`, `hold:${kind}`]);
+    expect(buttons(held({ paws: kind })).slice(0, 2)).toEqual([`read:${kind}`, 'hold:']);
+    expect([words(held({ books: [{ ...one, part: 0.42 }] })), words(held({ books: [{ ...one, read: true }] }))]).toEqual([expect.stringContaining('42% read READ ON'), expect.stringContaining('✓ READ READ IT AGAIN')]);
+    const at = held({ paws: kind, books: [{ ...one, part: 0.42, reads: true }] });
+    expect([words(at), buttons(at).slice(0, 2)]).toEqual([expect.stringContaining('Your fox is reading it: 42% SHUT IT PUT IT AWAY'), ['shut:', 'hold:']]);
+    expect(words(held({ books: [{ ...one, book: null }] }))).toContain('A book · 2 COPIES. Your game does not know yet what is in it.');
+    const arms = { kind: 'cooler' as const };
+    expect([words(held({ arms })).includes('To read one, set down first what is in your arms.'), buttons(held({ arms })).some((what) => what.startsWith('read:'))]).toEqual([true, false]);
+  });
+  it('are said to have been read beside the skill that they help with', () => {
+    expect(words({ twice: { assembly: 45 } })).toMatch(/ASSEMBLY 0 .* 📖 You have read a book on it: what you make counts twice up to level 45\. .*TAILORING/);
+    expect(words()).not.toContain('counts twice');
+  });
+});
 
 describe('the PACK page', () => {
   it('says what is in the pack, or where to get some, and puts a crate down', () => {
