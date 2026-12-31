@@ -28,7 +28,9 @@ const infos = new Map<RollKind, RollInfo>();
 export const rollInfo = (kind: RollKind): RollInfo => infos.get(kind) ?? { kind, ...UNKNOWN };
 /** Said by rolls.ts, once it knows. */
 export function callRoll(kind: RollKind, knit: string, color: number): void {
-  const plain = knit.replace(/[<>&"'`]/g, (sign) => SIGNS[sign]);
+  const plain = plainWords(knit);
   infos.set(kind, { kind, name: `roll of ${plain}`, many: `rolls of ${plain}`, color, css: `#${color.toString(16).padStart(6, '0')}` });
 }
+/** What another player calls something, with nothing in it that means something in HTML. */
+export const plainWords = (text: string): string => text.replace(/[<>&"'`]/g, (sign) => SIGNS[sign]);
 const SIGNS: Readonly<Record<string, string>> = { '<': '‹', '>': '›', '&': '＆', '"': '”', "'": '’', '`': '’' };

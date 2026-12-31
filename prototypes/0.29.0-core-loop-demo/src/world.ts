@@ -232,7 +232,7 @@ import { createBoardUI } from "./boardUI";
 import type { ChalkboardHandle } from "./chalkboardBuild";
 import type { CrtDeskHandle } from "./crtDeskBuild";
 import { createCrtDeskUI } from "./crtDeskUI";
-import { readDeskPlaces, readDrawerLocked, subscribeDeskGear } from "./deskGearDoc";
+import { readDeskPlaces, readDrawerLocked, readPrinting, subscribeDeskGear } from "./deskGearDoc";
 import { createChalkboardUI } from "./chalkSession";
 import { disposeChalkboard } from "./chalkDoc";
 // ⛓️🥣 The faucet dish fixtures redraw from the last status the node sent.
@@ -453,6 +453,8 @@ export interface PeerDressParts {
   arms?: Held;
   /** 🧵 The spool of yarn or roll of fabric in its paws (spoolHere.ts). */
   yarn?: MadeKind;
+  /** 📖 It is reading that, a book (readingHere.ts). */
+  reads?: true;
   /** 🧱 Or so many metal blocks (blocksHere.ts). */
   blocks?: number;
   /** 🎒 What there is to see of its backpack (backpack.ts). */
@@ -1071,6 +1073,7 @@ export class World {
       for (const [itemId, desk] of this.crtDesks) {
         desk.setPlaces(readDeskPlaces(itemId));
         desk.setDrawerLocked(readDrawerLocked(itemId));
+        desk.setPrinting(readPrinting(itemId));
       }
     });
 
@@ -5297,9 +5300,9 @@ export class World {
       avatar.rig.eat(snack?.kind ?? null, gone);
       avatar.ateAt = snack?.at;
     }
-    const arms = dress?.arms ? JSON.stringify(dress.arms) : dress?.yarn ?? `${dress?.blocks ?? ""}`;
+    const arms = dress?.arms ? JSON.stringify(dress.arms) : dress?.yarn ? `${dress.yarn}${dress.reads ? " read" : ""}` : `${dress?.blocks ?? ""}`;
     if (arms !== (avatar.arms ?? "")) {
-      avatar.holding.show(dress?.arms ?? null, dress?.yarn, dress?.blocks);
+      avatar.holding.show(dress?.arms ?? null, dress?.yarn, dress?.blocks, dress?.reads);
       avatar.arms = arms;
     }
     // (The same object for as long as the entry says nothing new: it is a good 2 KB as text.)
@@ -5749,6 +5752,7 @@ export class World {
         avatar.heading,
       );
       avatar.rig.update(); // exactly once per frame per rig (per-instance clock)
+      avatar.holding.tend();
       // 🛒 A pallet jack rolls along with it.
       avatar.holding.jack?.step(pos, avatar.rig.getFacing(), avatar.rig.masterGroup.rotation.y, avatar.rig.getDrawnSize(), deltaTime);
     }

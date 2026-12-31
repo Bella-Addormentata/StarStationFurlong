@@ -8,6 +8,8 @@
 
 import * as THREE from 'three';
 import type { Held } from './arms';
+import { BOOK, buildBook } from './bookBuild';
+import type { PrintKind } from './bookKinds';
 import { showCrate } from './crateBuild';
 import { FURNITURE_DEFS, disposeItemGroup } from './furniture';
 import type { FurnitureKind, Rot } from './furniture';
@@ -53,6 +55,8 @@ export interface HeldView {
   readonly group: THREE.Group;
   /** 🛒 It is on the floor by the fox, and doesn't sway with it (jackView.ts). */
   readonly onFloor?: boolean;
+  /** 📖 It has that in its paws as it sits, too. */
+  readonly sits?: boolean;
   /** Its left arm and its right one. One that has none swings as it walks. */
   arms: readonly [ArmPose | null, ArmPose | null];
   dispose(): void;
@@ -202,6 +206,24 @@ export function buildRoll(kind: RollKind): HeldView {
     arms: [{ x: LIFTED, z: -0.06 }, { x: LIFTED, z: 0.06 }],
     dispose() {
       disposeItemGroup(mesh);
+      group.removeFromParent();
+    },
+  };
+}
+
+/** 📖 A book, or paper, between its paws. One that it reads is open. */
+export function buildPrint(kind: PrintKind, open = false): HeldView {
+  const { group: book, dispose } = buildBook(kind, open);
+  book.position.set(0, PAWS_Y + (open ? 0.14 : 0.1), BELLY_Z + (open ? 0.2 : 0.1));
+  const wide = open ? BOOK.wide : BOOK.wide / 2;
+  const out = Math.asin((wide + 0.05 - SHOULDER.x) / PAW_REACH);
+  const group = new THREE.Group().add(book);
+  return {
+    group,
+    sits: true,
+    arms: [{ x: LIFTED, z: -out }, { x: LIFTED, z: out }],
+    dispose() {
+      dispose();
       group.removeFromParent();
     },
   };

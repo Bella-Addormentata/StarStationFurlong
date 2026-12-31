@@ -6,7 +6,8 @@
  * also. also perhaps we could add a second monitor to the desk"; 2026-12-20:
  * "can we move the second monitor into the drawer, just make it look smaller
  * than it really is while in the drawer"; 2026-12-21: "Perhaps we could
- * allow for monitors to be stacked").
+ * allow for monitors to be stacked"; 2026-12-31: "Perhaps we could add a
+ * paper printer to the CRT desk drawer").
  *
  * Pure: where each item is (on the desktop at a spot, on top of a small
  * monitor, or in the drawer), how much of the desktop it takes, whether a
@@ -20,7 +21,7 @@
  */
 
 /** The movable desk items. */
-export const DESK_ITEMS = ['monitor', 'keyboard', 'trackball', 'webcam', 'headphones', 'monitor2', 'monitor3', 'monitor4', 'monitor5'] as const;
+export const DESK_ITEMS = ['monitor', 'keyboard', 'trackball', 'webcam', 'headphones', 'monitor2', 'monitor3', 'monitor4', 'monitor5', 'printer'] as const;
 export type DeskItem = (typeof DESK_ITEMS)[number];
 
 export function isDeskItem(v: unknown): v is DeskItem {
@@ -58,10 +59,11 @@ export const ITEM_STORE: Record<DeskItem, 'drawer' | null> = {
   monitor3: 'drawer',
   monitor4: 'drawer',
   monitor5: 'drawer',
+  printer: 'drawer',
 };
 
-/** A new desk: everything where the desk always had it, the webcam and the
- *  small monitors in the drawer (all optional). */
+/** A new desk: everything where the desk always had it, the webcam, the
+ *  small monitors and 🖨 the printer in the drawer (all optional). */
 export const DEFAULT_PLACES: DeskPlaces = {
   monitor: { at: 'desk', x: 0.05, z: -0.14 },
   keyboard: { at: 'desk', x: 0.01, z: 0.255 },
@@ -72,6 +74,7 @@ export const DEFAULT_PLACES: DeskPlaces = {
   monitor3: { at: 'drawer' },
   monitor4: { at: 'drawer' },
   monitor5: { at: 'drawer' },
+  printer: { at: 'drawer' },
 };
 
 /** The small monitors are a smaller set than the computer's own: about half
@@ -92,6 +95,7 @@ export const ITEM_SHAPE: Record<DeskItem, ItemShape> = {
   monitor3: { hw: 0.32 * MONITOR2_SCALE, hd: 0.22 * MONITOR2_SCALE },
   monitor4: { hw: 0.32 * MONITOR2_SCALE, hd: 0.22 * MONITOR2_SCALE },
   monitor5: { hw: 0.32 * MONITOR2_SCALE, hd: 0.22 * MONITOR2_SCALE },
+  printer: { hw: 0.2, hd: 0.13 },
 };
 
 /** What each is called on screen. */
@@ -105,6 +109,7 @@ export const ITEM_NAME: Record<DeskItem, string> = {
   monitor3: 'MONITOR 3',
   monitor4: 'MONITOR 4',
   monitor5: 'MONITOR 5',
+  printer: 'PRINTER',
 };
 
 /** The desktop's half sizes. */

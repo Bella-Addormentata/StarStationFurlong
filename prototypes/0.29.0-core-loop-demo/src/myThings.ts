@@ -22,9 +22,10 @@ import { momentAfter } from './sealedNotes';
 
 /** What an entry is on: a contact by their key, a room by its id, an offer by its
  *  nonce, one of the player's computers by what the rooms know them as there
- *  (identity.ts `getPlayerId`), and 📈 what they made on that one, for their
- *  skills (skillsHere.ts). */
-export type Kind = 'contact' | 'room' | 'offer' | 'computer' | 'skills';
+ *  (identity.ts `getPlayerId`), 📈 what they made on that one, for their
+ *  skills (skillsHere.ts), and 📖 a volume on one of these that they have read
+ *  (booksRead.ts). */
+export type Kind = 'contact' | 'room' | 'offer' | 'computer' | 'skills' | 'book';
 export const thingId = (kind: Kind, id: string): string => `${kind}:${id}`;
 
 /** A name on the list is no longer than this, but for one in a whole card. */
@@ -56,6 +57,8 @@ export interface Thing extends Entry {
   offer?: TransferOffer;
   /** 📈 How many pieces of each skill (skillsHere.ts reads that). */
   pieces?: unknown;
+  /** 📖 Up to which level the book went (booksRead.ts reads that). */
+  to?: unknown;
 }
 
 const isCard = (v: unknown): v is CardOnList => Number.isFinite((v as { issuedAt?: unknown } | null)?.issuedAt);

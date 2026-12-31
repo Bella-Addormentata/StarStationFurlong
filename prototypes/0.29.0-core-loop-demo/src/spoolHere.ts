@@ -5,13 +5,14 @@
  *
  * It counts as one of those in the pack all along, so it is as safe as those are. This only says which kind they have in
  * hand: everybody in the room sees that (peerLooks.ts), and the machine puts those on that they click a place for. 🧶 A roll of
- * fabric goes from a pile to a SEWING BENCH in the same way.
+ * fabric goes from a pile to a SEWING BENCH in the same way, 📖 and a book is what somebody reads there (readingHere.ts).
  *
  * Pinned by spoolHere.test.ts.
  */
 
 import { inArms, readPack, subscribePack } from './orePack';
 import type { MadeKind } from './ore';
+import { isPrint, type PrintKind } from './bookKinds';
 import { isRoll, type RollKind } from './rollKinds';
 import { isYarn, type YarnKind } from './yarn';
 
@@ -19,10 +20,11 @@ let held: MadeKind | null = null;
 const listeners = new Set<() => void>();
 const tell = (): void => { for (const listener of [...listeners]) listener(); };
 
-/** Which yarn, 🧶 or which roll of fabric (rolls.ts), is in their paws. Nothing once there is none of it in the pack any more, or while they carry something. */
+/** Which yarn, 🧶 which roll of fabric (rolls.ts) or 📖 which book is in their paws. Nothing once there is none of it in the pack any more, or while they carry something. */
 export const inPaws = (): MadeKind | null => (held !== null && (readPack()[held] ?? 0) > 0 && !inArms() ? held : null);
 export const yarnInPaws = (): YarnKind | null => { const kind = inPaws(); return isYarn(kind) ? kind : null; };
 export const rollInPaws = (): RollKind | null => { const kind = inPaws(); return isRoll(kind) ? kind : null; };
+export const printInPaws = (): PrintKind | null => { const kind = inPaws(); return isPrint(kind) ? kind : null; };
 export function takeInPaws(kind: MadeKind | null): void {
   held = kind;
   tell();

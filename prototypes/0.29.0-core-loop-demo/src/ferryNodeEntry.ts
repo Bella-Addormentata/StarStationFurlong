@@ -63,12 +63,12 @@ export type RoomKind = 'gate' | 'ferry' | 'stop';
  *  A map that is read and not here reads as empty: `missed` tells of one. */
 export const MAPS: Readonly<Record<RoomKind, readonly string[]>> = {
   gate: [
-    'atlas', 'crates', 'departures', 'doorLayout', 'doorPolicy', 'doors', 'exterior', 'ferryBerths', 'floorPlan', 'furniture',
+    'atlas', 'books', 'crates', 'departures', 'doorLayout', 'doorPolicy', 'doors', 'exterior', 'ferryBerths', 'floorPlan', 'furniture',
     'hauls', 'moduleBuild', 'moves', 'oreDig', 'oreRobots', 'players', 'racks', 'robot', 'rolls', 'roomInfo', 'ship', 'shipSummaries', 'stationKeeping', 'stationMoves',
     'stationSummaries', 'swaps',
   ],
   ferry: [
-    'crates', 'doorLayout', 'doorPolicy', 'doors', 'exterior', 'floorPlan', 'furniture', 'hauls', 'moduleBuild', 'moves',
+    'books', 'crates', 'doorLayout', 'doorPolicy', 'doors', 'exterior', 'floorPlan', 'furniture', 'hauls', 'moduleBuild', 'moves',
     'oreDig', 'oreRobots', 'players', 'racks', 'robot', 'rolls', 'roomInfo', 'ship', 'stationKeeping', 'stationMoves', 'stationSummaries', 'swaps',
   ],
   stop: ['departures'],
@@ -81,8 +81,8 @@ const IDLE: readonly string[] = ['departureBoards', 'doorGrants', 'doorRequests'
  *  view of the atlas, of the stations and their moves) is for a player's game
  *  to say: such a map of a copy takes no write. */
 export const WRITES: Readonly<Record<RoomKind, readonly string[]>> = {
-  gate: ['crates', 'departures', 'doors', 'ferryBerths', 'furniture', 'hauls', 'moves', 'oreRobots', 'robot', 'rolls'],
-  ferry: ['crates', 'doors', 'furniture', 'hauls', 'moves', 'oreRobots', 'robot', 'rolls', 'ship'],
+  gate: ['books', 'crates', 'departures', 'doors', 'ferryBerths', 'furniture', 'hauls', 'moves', 'oreRobots', 'robot', 'rolls'],
+  ferry: ['books', 'crates', 'doors', 'furniture', 'hauls', 'moves', 'oreRobots', 'robot', 'rolls', 'ship'],
   stop: ['departures'],
 };
 

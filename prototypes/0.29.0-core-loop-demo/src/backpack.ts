@@ -9,9 +9,7 @@
  * Pure: no DOM, no docs. Pinned by backpack.test.ts.
  */
 
-import { ORES, lumpsOf } from './ore';
-import { isRoll } from './rollKinds';
-import { isYarn } from './yarn';
+import { ORES, isMade, lumpsOf } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT } from './orePack';
 
@@ -31,6 +29,6 @@ export function packLook(ore: OreCount): PackLook | null {
  *  ore that only a later version knows is left out.) */
 export function asPackLook(value: unknown): PackLook | null {
   if (!Array.isArray(value)) return null;
-  const lumps = value.slice(0, LUMPS).filter((lump): lump is OreKind => ORES.some(({ kind }) => kind === lump) || isYarn(lump) || isRoll(lump));
+  const lumps = value.slice(0, LUMPS).filter((lump): lump is OreKind => ORES.some(({ kind }) => kind === lump) || isMade(lump));
   return lumps.length > 0 ? lumps : null;
 }
