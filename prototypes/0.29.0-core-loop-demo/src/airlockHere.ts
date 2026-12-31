@@ -1,11 +1,11 @@
 /**
- * 🚪 The airlock of the room the player is in (airlock.ts): whether it can be one, setting its pumps, and that the air comes back as soon as
- * somebody is in there who has no space suit on.
+ * 🚪 The airlock of the room the player is in (airlock.ts): whether it can be one, setting its pumps, opening its hatch, and that the air
+ * comes back as soon as somebody is in there who has no space suit on.
  *
  * Pinned by airlockHere.test.ts.
  */
 
-import { FULL, MOST_LOCK, airIn, doorsShut, hatchOpen, phaseOf, turned, untilDone, type Lock, type NotPumped } from './airlock';
+import { FULL, MOST_LOCK, airIn, doorsShut, hatchOpen, hatchSet, phaseOf, turned, untilDone, type Lock, type NotPumped } from './airlock';
 import { roomStateHere } from './croupier';
 import { roomHalfExtents } from './floorPlanDoc';
 import { readAllFurniture } from './furnitureDoc';
@@ -54,6 +54,12 @@ export function pumpOut(now = Date.now()): NotPumped | null {
 export function letAirIn(now = Date.now()): void {
   if (roomStateHere() && lockHere().to === 'space') noteLock(turned(lockHere(), 'air', now));
 }
+/** Open the hatch, or shut it. It opens only with no air in there. */
+export function setHatch(open: boolean, now = Date.now()): void {
+  const is = lockHere();
+  const next = hatchSet(is, open, now);
+  if (roomStateHere() && next !== is) noteLock(next);
+}
 /** Once a second: nobody stays in there without a suit. Who that is for, if it was just let in for them. */
 export function tendAirlock(now = Date.now()): readonly string[] | null {
   if (!roomStateHere() || lockHere().to !== 'space') return null;
@@ -69,5 +75,5 @@ export const isHatchOpen = (now = Date.now()): boolean => has('airlock-hatch') &
 
 setHatchReader(() => {
   const [lock, now] = [lockHere(), Date.now()];
-  return { phase: phaseOf(lock, now), air: airIn(lock, now), left: untilDone(lock, now), never: whyNoAirlock(), others: outside() };
+  return { phase: phaseOf(lock, now), open: hatchOpen(lock, now), air: airIn(lock, now), left: untilDone(lock, now), never: whyNoAirlock(), others: outside() };
 });

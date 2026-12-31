@@ -341,7 +341,8 @@ import { gasIn, wearerOf } from "./suitDoc";
 import { showSuitStand } from "./suitStandBuild";
 import { createSuitUI } from "./suitUI";
 import { doorsLocked } from "./airlockHere";
-import { hatchDeskOf, seenWhole } from "./hatchBuild";
+import { hatchDeskOf } from "./hatchBuild";
+import { seenWhole } from "./hatchParts";
 import { createHatchUI } from "./hatchUI";
 import { MIDDLE, turnOf, type Other } from "./walkView";
 import type { WalkSeen, readWalkTick } from "./walkTick";
@@ -5960,7 +5961,7 @@ export class World {
   private refuseEntry(doorId: string): boolean {
     // 🚪 Nor through the inner doors of an airlock that has no air.
     if (doorsLocked()) {
-      showHint("🚪 There is no air in this airlock: its doors stay shut until you let some in, at the hatch.");
+      showHint("🚪 There is no air in this airlock: its doors stay shut until you let some in, with the valve beside the hatch.");
       return true;
     }
     const apart = this.dockingSystem?.comingApart(doorId);
@@ -8938,7 +8939,7 @@ export class World {
     }
 
     if (device.kind === "airlock") {
-      // 🚪 Its screen, and 👩‍🚀 what is on the other side of it.
+      // 🚪 What it is worked by, and 👩‍🚀 what is on the other side of it.
       deviceFocus.beginFocus(this.player, seenWhole(device, window.innerWidth / window.innerHeight), createHatchUI({
         itemId: deviceId, roomId: World.activeRoomId(), desk: hatchDeskOf(this.furnitureGroups.get(deviceId)), people: () => this.spacewalkers(),
       }));
