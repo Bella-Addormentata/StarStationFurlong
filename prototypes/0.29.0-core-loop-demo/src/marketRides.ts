@@ -21,7 +21,7 @@
 
 import { aboutOf, hasJust, headOf, isName, isOpen, playerName, type Board, type Head, type Signed } from './market';
 import { ORES, type OreKind } from './ore';
-import { isUsableOrbit, orbitForSlot, stationOrbit } from './orbits';
+import { baseOrbit, isUsableOrbit, orbitForSlot, stationOrbit } from './orbits';
 import { PACK_LIMIT } from './orePack';
 import { peerName } from './peerName';
 import { planRecordHop, type HopPlan } from './stationDirectory';
@@ -112,12 +112,12 @@ const shipName = (name: string): string => peerName(name, MAX_NAME, 'a ship');
 export function stopAt(station: StationRecord, now: number): Stop | null {
   const { welcomeRoomId, name, planetId, orbitSlot, move } = station;
   if (move && now < move.arriveAt && stationInTransit(station, move.departAt)) return null;
-  // (With what station keeping made of it, which another game may not have heard of.)
-  const { planet, radiusKm, phase0 } = stationOrbit(station);
-  const flown = { radiusKm, phase0 };
-  const { radiusKm: high, phase0: from } = orbitForSlot(planetId, orbitSlot);
-  const isItsSlots = (radiusKm === high && phase0 === from) || !isUsableOrbit(planet, flown);
-  return { at: welcomeRoomId, name: stationName(name), slot: orbitSlot, ...(!isItsSlots && { orbit: flown }) };
+  // (With what station keeping made of it, which another game may not have heard of; unless that is a bit out of bounds.)
+  const flown = stationOrbit(station);
+  const { radiusKm, phase0 } = isUsableOrbit(flown.planet, flown) ? flown : baseOrbit(station);
+  const slots = orbitForSlot(planetId, orbitSlot);
+  const isItsSlots = radiusKm === slots.radiusKm && phase0 === slots.phase0;
+  return { at: welcomeRoomId, name: stationName(name), slot: orbitSlot, ...(!isItsSlots && { orbit: { radiusKm, phase0 } }) };
 }
 
 function asStop(value: unknown, region: string): Stop | null {
@@ -153,8 +153,10 @@ export const rideIn = ({ region, from, to, friends, picked }: RideTerms): Record
 export const liftIn = ({ rider, ride, from, to, fare, ship, mins, comes }: LiftTerms): Record<string, unknown> => ({
   lift: { rider, ride, from, to, ...(fare && { fare }), ship: { room: ship.room, name: shipName(ship.name) }, mins, comes },
 });
-/** …and of one that is over. */
+/** …and of one that is over: as either of them doesn't want to any more, or as they are there. */
 export const OVER = { ride: { ride: {} }, lift: { lift: {} } } as const;
+export const BACK = 'back';
+export const DONE = 'done';
 
 const HEAD = ['v', 'seller', 'id', 'rev', 'from', 'until', 'state', 'sig', 'name'];
 

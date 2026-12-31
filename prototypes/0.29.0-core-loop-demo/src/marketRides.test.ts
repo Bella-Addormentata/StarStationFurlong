@@ -90,8 +90,12 @@ describe('a request for a ride', () => {
     expect([flight.departAt, flight.fuelCost].map(Math.round)).toEqual([planRecordHop(hub, mill, NOW)!.departAt, planRecordHop(hub, mill, NOW)!.fuelCost].map(Math.round));
     trim = { radiusKm: orbitForSlot(PLANET, 0).radiusKm, phase0: 1 };
     expect(stopAt(hub, NOW)!.orbit).toEqual(trim);
+    trim = { radiusKm: 6_900, phase0: orbitForSlot(PLANET, 0).phase0 };
+    expect(stopAt(hub, NOW)!.orbit).toEqual(trim);
     trim = { radiusKm: 6_500, phase0: 0 };
     expect(stopAt(hub, NOW)).toEqual(HUB);
+    const low = { radiusKm: 6_371 + 201, phase0: 1 };
+    expect(stopAt({ ...hub, orbit: low }, NOW)).toEqual({ ...HUB, orbit: low });
     setStationTrimResolver(null);
   });
 

@@ -88,5 +88,5 @@ export const settle = (players: readonly Player[]): Promise<void> => allHear(pla
 
 const words = (news: RideNews): string => {
   if (!('name' in news)) return `${news.lift.name} ${news.what === 'offer' ? 'offers' : 'comes'}`;
-  return `${news.name} ${{ gone: 'doesn\'t come', picked: 'picked them', off: 'called it off' }[news.what]}`;
+  return `${news.name} ${{ gone: 'doesn\'t come', picked: 'picked them', off: 'called it off', other: 'is off by another computer', there: 'says they are there' }[news.what]}`;
 };
