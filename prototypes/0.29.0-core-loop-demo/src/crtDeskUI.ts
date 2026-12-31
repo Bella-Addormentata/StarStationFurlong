@@ -823,8 +823,9 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
   };
 
   /** Esc: the docked phone's home screen takes the phone out; what is open
-   *  in an app closes first; an app other than the first on the rail goes
-   *  back to that one; otherwise the desk lets go as usual. */
+   *  in an app closes first; an app other than the computer's first goes back
+   *  to that one, which takes a docked phone out; otherwise the desk lets go
+   *  as usual. */
   const onKey = (e: KeyboardEvent) => {
     if (!root) return;
     // 🔆 - and = turn the big screen's brightness, as its knobs do.
@@ -852,10 +853,14 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
     }
     const closed = escapeInApp();
     const back = home();
-    if (!closed && app === back) return;
+    // Nothing left to go back to. A phone still in the dock comes out first:
+    // the desk doesn't let go by Esc while it holds one (deviceFocus.ts).
+    if (!closed && app === back && !docked) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    if (!closed) pick(back);
+    if (closed) return;
+    if (app === back) eject();
+    else pick(back);
   };
 
   /** Esc inside the app that is up: true when something there closed. */
