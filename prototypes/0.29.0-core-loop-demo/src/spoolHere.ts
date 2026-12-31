@@ -32,8 +32,9 @@ export const inPaws = (): MadeKind | null => (held !== null && (lentFrom() !== n
 export function lentFrom(): string | null {
   if (held === null || !lent) return null;
   const room = buildRoomId();
-  if (room !== '' && room !== lent.room) return null;
-  // (A room that one lost touch with for a moment comes in again.)
+  // (A room that one lost touch with for a moment comes in again: until then the game is in no room, or its records are still on their way.)
+  if (room === '') return lent.shelf;
+  if (room !== lent.room) return null;
   if (!roomStateHere()) return lent.shelf;
   const shelf = crateOf(lent.shelf);
   return shelf?.stands && (shelf.ore[held] ?? 0) > 0 ? lent.shelf : null;

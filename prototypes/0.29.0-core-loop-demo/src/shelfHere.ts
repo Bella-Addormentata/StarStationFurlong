@@ -6,6 +6,9 @@
  * And everybody may read what stands there, for as long as they are in the room: a book is never used up. It is in their fox's
  * paws then (spoolHere.ts), but as far as the records go it never left the shelf. So nobody has to bring it back, and none is lost.
  *
+ * One copy of a book is as good as another. So what a player may take back is as many copies of it as they put there, and not those very
+ * ones: after somebody who may has taken one along, whoever comes first gets the next. A trunk has it the same way.
+ *
  * As far as those records go the shelf is a crate (cratesHere.ts) as the tray in a trunk is (trunksHere.ts), into which only books go.
  * When it goes, it is put away with what is on it, and players take theirs out on the PACK page of their phone.
  *

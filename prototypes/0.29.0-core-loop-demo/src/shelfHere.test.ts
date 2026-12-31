@@ -17,7 +17,7 @@ import { bindCratesDoc, crateOf, crates } from './cratesDoc';
 import { atHand, mayTakeAway, movable, moveCargo, type AtCrate } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, deleteFurnitureItem, writeFurnitureItem } from './furnitureDoc';
-import { bindModuleBuildDoc } from './moduleBuildDoc';
+import { bindModuleBuildDoc, buildRoomId } from './moduleBuildDoc';
 import { noOre, oreTotal, type OreCount } from './ore';
 import { readPack } from './orePack';
 import { bookInPaws, readBook, shutBook, tendReading } from './readingHere';
@@ -191,6 +191,10 @@ describe('📖 reading one there', () => {
 
   it('goes on while the room is out of reach for a moment', () => {
     const id = lend();
+    const home = room;
+    // (The game lets go of the room's records, and is in no room until it has them again: main.ts leaveRoom.)
+    home.destroy();
+    expect([buildRoomId(), inPaws(), lentFrom(), tendLent()]).toEqual(['', hot, id, null]);
     setRoomStateArrivedCheck(() => false);
     enter(new Y.Doc(), 'home');
     expect([inPaws(), lentFrom(), tendLent()]).toEqual([hot, id, null]);
