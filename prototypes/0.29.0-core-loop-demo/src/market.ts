@@ -223,8 +223,10 @@ export function newListingId(): string {
 
 export const isOpen = ({ state }: Pick<Entry, 'state'>): boolean => state === 'open';
 /** What an entry is about: a listing, or 📋 something that is to be brought somewhere, or what became of that
- *  (marketJobs.ts), or 🏠 a module that a company sells (marketHomes.ts), or 📜 shares of one (marketShares.ts). */
-export const aboutOf = (entry: Signed): 'listing' | 'job' | 'brings' | 'home' | 'shares' => (['job', 'brings', 'home', 'shares'] as const).find((kind) => kind in entry) ?? 'listing';
+ *  (marketJobs.ts), or 🏠 a module that a company sells (marketHomes.ts), or 📜 shares of one (marketShares.ts), or
+ *  🚕 a ride that somebody asks for, or offers (marketRides.ts). */
+export const aboutOf = (entry: Signed): 'listing' | (typeof KINDS)[number] => KINDS.find((kind) => kind in entry) ?? 'listing';
+const KINDS = ['job', 'brings', 'home', 'shares', 'ride', 'lift'] as const;
 export const listingKey = ({ seller, id }: Pick<Entry, 'seller' | 'id'>): string => `${seller}:${id}`;
 /** Where an entry is filed: each revision has a place of its own, and so has the end, which would
  *  be lost otherwise where another computer of the seller's made the same revision open. */
@@ -308,6 +310,10 @@ export const termsIn = ({ seller: _seller, name: _name, id: _id, rev: _rev, from
  *  and as many of those one player has room for. If one went before that, somebody could put the
  *  listing back. */
 export const MOST_A_WEEK = 100;
+/** 🚕 Rides that one player asks for at a time: it is one as a rule, and one more for each other computer of theirs that
+ *  hasn't heard of it; and offers of one driver that are open. */
+const MOST_RIDES = 3;
+export const MOST_LIFTS = 5;
 /** Open listings there are on the whole board at most, and notes of ended ones. (Beyond that many
  *  there should be a board for each region.) */
 export const MOST_LISTED = 2_000;
@@ -335,6 +341,8 @@ export interface Board {
   homes: Signed[];
   /** 📜 …and of shares of companies (marketShares.ts). */
   shares: Signed[];
+  /** 🚕 …and of rides that players ask for, and that others offer them (marketRides.ts). */
+  rides: Signed[];
   /** The last entry of each of this player's own listings, the ended ones too. */
   mine: Signed[];
   /** The entries that any game may clear away, by where they are filed. */
@@ -365,6 +373,10 @@ const SHARES = [
   { of: (entry: Signed) => aboutOf(entry) === 'brings', share: MOST_A_WEEK },
   { of: (entry: Signed) => aboutOf(entry) === 'home', share: MOST_OPEN },
   { of: (entry: Signed) => aboutOf(entry) === 'shares', share: MOST_OPEN },
+  { of: (entry: Signed) => aboutOf(entry) === 'ride' && isOpen(entry), share: MOST_RIDES },
+  { of: (entry: Signed) => aboutOf(entry) === 'ride' && !isOpen(entry), share: MOST_A_WEEK },
+  { of: (entry: Signed) => aboutOf(entry) === 'lift' && isOpen(entry), share: MOST_LIFTS },
+  { of: (entry: Signed) => aboutOf(entry) === 'lift' && !isOpen(entry), share: MOST_A_WEEK },
 ];
 
 /** What everybody makes of these entries, whose signatures were checked. `me` is who looks, by a
@@ -410,11 +422,11 @@ export function readBoard(entries: Iterable<Signed>, me: string, now: number): B
   }
 
   board.sort((one, other) => other.from - one.from || byEnd(one, other));
-  const [listed, jobs, homes, shares] = [[] as Signed[], [] as Signed[], [] as Signed[], [] as Signed[]];
-  const lists = { listing: listed, job: jobs, brings: jobs, home: homes, shares };
+  const [listed, jobs, homes, shares, rides] = Array.from({ length: 5 }, () => [] as Signed[]);
+  const lists = { listing: listed, job: jobs, brings: jobs, home: homes, shares, ride: rides, lift: rides };
   for (const entry of board) if (entry.until > now && entry.from <= now + GRACE) lists[aboutOf(entry)].push(entry);
   return {
-    listings: listed.map(asListing).filter((listing) => listing !== null), jobs, homes, shares,
+    listings: listed.map(asListing).filter((listing) => listing !== null), jobs, homes, shares, rides,
     mine: board.filter(({ seller }) => seller === me),
     prune,
     rightClock,
