@@ -25,7 +25,7 @@ const STYLE = `
 .radio-readout .radio-says { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
 #radio-corner { position:fixed; left:14px; bottom:12px; z-index:4980; box-sizing:border-box; max-width:min(400px,calc(100vw - 24px)); padding:5px 8px 5px 12px; border-radius:16px; background:rgba(6,9,14,.82); border:1px solid rgba(255,180,84,.35); }
 #radio-corner[hidden] { display:none; }
-body:has(#walk-ui) #radio-corner, body:has(#helm-phone-dock.in:not(.compact)) #radio-corner { display:none; }
+body:has(#walk-ui:not(.at-hatch)) #radio-corner, body:has(#helm-phone-dock.in:not(.compact)) #radio-corner { display:none; }
 /* (Before the eyes of a pilot with the flight goggles on, z 6000, that hide the dock.) */
 body:has(#ssf-goggles) #radio-corner#radio-corner:not([hidden]) { display:block; z-index:6001; }
 body:has(#ssf-goggles) #radio-corner [data-radio=page] { display:none; }
