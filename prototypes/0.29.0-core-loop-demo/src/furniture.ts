@@ -5847,8 +5847,8 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       kind: "poster",
       front: { x: 0, z: 1.0 },
       faceAngle: Math.PI,
-      eye: { x: 0.45, y: 1.68, z: 1.75 },
-      anchor: { x: 0.45, y: POSTER_Y, z: 0 },
+      eye: { x: -0.45, y: 1.68, z: 2 },
+      anchor: { x: -0.45, y: POSTER_Y, z: 0 },
     },
   },
   // 🎁 A sack with something in it for somebody (sacksHere.ts), and as little for the DEV menu.

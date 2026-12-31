@@ -8,8 +8,12 @@ import { posterIn } from './books';
 import { me } from './cratesHere';
 import type { DeviceUI } from './devices';
 import { createMachinePanel } from './machinePanel';
-import { downRefusal, posterPanelHtml } from './posterPanel';
+import { downRefusal, posterAwayWords, posterPanelHtml } from './posterPanel';
+import { posterImage } from './posterPaint';
 import { posterAt, takeDown } from './postersHere';
+
+/** On a screen no wider than that the panel is before the poster, px. */
+const NARROW = 700;
 
 export interface PosterUIDeps {
   itemId: string;
@@ -24,14 +28,15 @@ export function createPosterUI({ itemId, editsRoom, done }: PosterUIDeps): Devic
     id: 'device-poster',
     html() {
       const at = posterAt(itemId);
-      return posterPanelHtml({ crate: at?.crate ?? null, poster: at?.kind ? posterIn(at.kind) : null, me: me().key, edits: editsRoom(), refused });
+      const image = at?.kind && window.innerWidth < NARROW ? posterImage(at.kind, 252) : '';
+      return posterPanelHtml({ crate: at?.crate ?? null, poster: at?.kind ? posterIn(at.kind) : null, image, me: me().key, edits: editsRoom(), refused });
     },
     async press(what) {
       if (what !== 'down') return;
-      const mine = posterAt(itemId)?.crate.label.by.key === me().key;
+      const by = posterAt(itemId)?.crate.label.by;
       const why = await takeDown(itemId, editsRoom());
       refused = why ? downRefusal(why) : '';
-      if (!why) done(mine ? '🖼️ You have it in your pack again.' : '🖼️ It is off the wall, and waits for whose it is.');
+      if (!why) done(!by || by.key === me().key ? '🖼️ You have it in your pack again.' : posterAwayWords(by.name));
     },
   });
 }

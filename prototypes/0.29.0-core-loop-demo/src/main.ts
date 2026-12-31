@@ -12082,7 +12082,7 @@ function setupSpacePhoneOverlay() {
       const view = document.getElementById("phone-app-pack");
       if (view) {
         renderPackApp(view, {
-          find: (item) => world && (item.kind === "knit-rug" ? spotForRug : item.kind === "poster" ? spotOnWall : spotFacingPlayer)(world, item),
+          find: (item) => world && (item.kind === "poster" ? spotOnWall(world, item, window.gameRenderer?.camera.getWorldDirection(new THREE.Vector3())) : (item.kind === "knit-rug" ? spotForRug : spotFacingPlayer)(world, item)),
           editsRoom: () => canEditRoom().ok,
           laysRugs: () => canEditRoom().ok && !world.around.barred("knit-rug"),
           hangsPosters: () => canEditRoom().ok,

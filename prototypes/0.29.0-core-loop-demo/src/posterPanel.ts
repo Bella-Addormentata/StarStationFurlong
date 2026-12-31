@@ -17,16 +17,19 @@ export interface PosterState {
   crate: Crate | null;
   /** null: nobody has told this game yet what is on it. */
   poster: Poster | null;
+  /** What it looks like, for a screen on which this panel hides it (posterPaint.ts posterImage). */
+  image?: string;
   me: string;
   /** May the player edit the room? */
   edits: boolean;
   refused: string;
 }
 
-export function posterPanelHtml({ crate, poster, me, edits, refused }: PosterState): string {
+export function posterPanelHtml({ crate, poster, image = '', me, edits, refused }: PosterState): string {
   const mine = crate?.label.by.key === me;
   return [
     panelTitle('🖼️ POSTER'),
+    image,
     poster ? panelLine(`<b>${esc(nameOfPoster(poster))}</b>`, 'color:#e0e2ee;') + (poster.line && poster.title ? panelLine(esc(poster.line)) : '') + panelLine(`Printed by ${esc(poster.by.name)}.`)
       : panelLine('Your game does not know yet what is on this one.'),
     crate ? panelLine(mine ? 'You hung it up here.' : `${esc(crate.label.by.name)} hung it up here.`) : '',

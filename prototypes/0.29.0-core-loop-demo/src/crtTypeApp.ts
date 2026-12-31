@@ -212,17 +212,19 @@ export function mountCrtType(host: HTMLElement, deps: CrtTypeDeps): CrtTypeApp {
     said = '';
     refresh();
     page.scrollTop = 0;
-    left.scrollTop = 0;
+    // (What there is to choose for a poster is all under its button.)
+    if (to === 'poster') left.scrollTop = pinPane.offsetTop - left.offsetTop;
   };
   const skills = SKILLS.map(({ skill }) => ({ skill, b: button('', () => pick({ skill, vol: bestVolume(skill) })) }));
   const recipes = button('YARNS AND DRAWINGS', () => pick('recipes'));
   const posters = button('FOR A WALL', () => pick('poster'));
+  const pinPane = pane('POSTER', posters);
   const volumes = VOLUMES.map(({ vol }) => ({ vol, b: button('', () => { if (typeof on !== 'string') pick({ skill: on!.skill, vol }); }) }));
   const [levels, found] = [el('div', 'crtt-list'), el('div', 'crtt-list')];
   levels.append(...volumes.map(({ b }) => b));
   const [picksLevels, picksThings] = [pane('VOLUME AND LEVELS', levels), pane('PICK WHAT IS IN IT', found)];
   const left = el('div', 'crtk-col');
-  left.append(pane('BOOK ON A SKILL', ...skills.map(({ b }) => b)), pane('RECIPE BOOK', recipes), pane('POSTER', posters), picksLevels, picksThings, ...poster.left);
+  left.append(pane('BOOK ON A SKILL', ...skills.map(({ b }) => b)), pane('RECIPE BOOK', recipes), pinPane, picksLevels, picksThings, ...poster.left);
   /** What can go into a recipe book, as buttons; they stay the same ones for as long as nothing about them changes. */
   let things = '';
   function showThings(is: RecipeDraft): void {

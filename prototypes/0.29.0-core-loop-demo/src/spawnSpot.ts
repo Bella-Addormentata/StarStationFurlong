@@ -37,7 +37,7 @@ const AT_HAND = 0.9;
 export interface SpotWanted {
   near?: { x: number; z: number };
   pad?: number;
-  ok?: (at: { x: number; z: number }) => boolean;
+  ok?: (at: SpawnSpot) => boolean;
 }
 
 /** Where it stands, and which way it is turned, if that isn't as it was. */
@@ -226,8 +226,16 @@ export function spotForRug(world: World, item: FurnitureItem): SpawnSpot | null 
   return findSpawnSpot(world, item, ANYWHERE, { ok: ok(half) }) ?? findSpawnSpot(world, item);
 }
 
-/** 🖼️ And for what hangs on a wall: on the one nearest to the player, in a free place there. */
-export const spotOnWall = (world: World, item: FurnitureItem): SpawnSpot | null => findSpawnSpot(world, item, [{ margin: 0 }]);
+/** 🖼️ And for what hangs on a wall: in the free place nearest to the player, on a wall that is to be seen from where they `look` right now, if
+ *  there is any place on one. */
+export function spotOnWall(world: World, item: FurnitureItem, look?: { x: number; z: number }): SpawnSpot | null {
+  const flush = [{ margin: 0 }];
+  const isSeen = ({ rot = 0 }: SpawnSpot): boolean => {
+    const out = rotXZ(0, 1, rot);
+    return out.x * look!.x + out.z * look!.z < 0;
+  };
+  return (look && findSpawnSpot(world, item, flush, { ok: isSeen })) ?? findSpawnSpot(world, item, flush);
+}
 
 /** Where somebody at a machine looks at it from, and what they look at (devices.ts DeviceTarget). */
 export type Sight = Readonly<Record<'eye' | 'anchor', { x: number; z: number }>>;
