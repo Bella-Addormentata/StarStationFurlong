@@ -21,7 +21,7 @@
 import type * as Y from 'yjs';
 import { fareIdOf, isFare, noCount, type Crate, type CrateLabel } from './crates';
 import { crateCountOf, crateOf, crates, cratesIn, noteCrateCount, writeCrate, writeLabel } from './cratesDoc';
-import { inTurn, me, takeAll, thatFits, writeMove, type OutOf } from './cratesHere';
+import { forMe, inTurn, me, takeAll, thatFits, writeMove, type OutOf } from './cratesHere';
 import { roomStateHere } from './croupier';
 import type { GateRoom } from './gateLink';
 import { getIdentityPub } from './keypair';
@@ -31,9 +31,10 @@ import { buildRoomId } from './moduleBuildDoc';
 import { lessOre, noOre, oreList, oreTotal, type OreCount } from './ore';
 import { cratedAll, moveCrated, packRoom, readPack, withPack } from './orePack';
 import { storageOf } from './playersHere';
-import { isOnWith, myRide, whoComes } from './ridesHere';
+import { TOGETHER_MS, isOnWith, myRide, whoComes } from './ridesHere';
 import { fareWords } from './ridesPage';
 import { whereIs, type Standing } from './rideWays';
+import { flightIn } from './shipDoc';
 
 /** What main.ts does for it: as for rideGates.ts. */
 export interface FareDeps {
@@ -56,7 +57,6 @@ type Box = Crate & { label: CrateLabel & { fare: NonNullable<CrateLabel['fare']>
 const isBox = (one: Crate | undefined): one is Box => one !== undefined && isFare(one.id) && one.label.fare !== undefined;
 const isFull = (one: Crate | undefined): one is Box => isBox(one) && oreTotal(one.ore) > 0;
 const isMine = ({ label }: Box): boolean => label.by.key === getIdentityPub();
-const isForMe = ({ label: { fare } }: Box): boolean => fare.who.key === getIdentityPub();
 
 /** (Not on a copy of the room from before, nor while they walk from one into the next.) */
 const isIn = (room: string): boolean => roomStateHere() && room !== '' && buildRoomId() === room;
@@ -69,25 +69,31 @@ function missing(lift: Lift): number {
   const box = crateOf(boxOf(lift));
   return !lift.fare || (isBox(box) && box.label.fare.there) ? 0 : Math.max(0, lift.fare.units - (box?.ore[lift.fare.kind] ?? 0));
 }
-/** Is what the driver asked for in the box, for a ride on the ship that the player is aboard? */
-export const isPaid = (lift: Lift): boolean => lift.fare !== null && isIn(lift.ship.room) && missing(lift) === 0;
+/** Is what the driver asked for in the box, as the record of the ship has it that the player is aboard, or away from there
+ *  as whoever put it in knows themselves? */
+export function isPaid(lift: Lift): boolean {
+  if (!lift.fare) return false;
+  if (isIn(lift.ship.room)) return missing(lift) === 0;
+  const mine = dueOf(boxOf(lift)) && cratedAll().crates.get(boxOf(lift));
+  return !!mine && mine.in[lift.fare.kind] - mine.out[lift.fare.kind] >= lift.fare.units;
+}
 /** So much of what a driver asks for they have with them. */
 export const hasWithThem = (fare: Fare): number => readPack()[fare.kind];
 
 /** …with this on it, of what it says on the ride. */
-const marked = (box: Box, { rode, there }: Pick<Box['label']['fare'], 'rode' | 'there'>): CrateLabel => {
-  const { who, lift, at } = box.label.fare;
-  return { ...box.label, fare: { who, lift, at, ...(rode && { rode }), ...(there && { there }) } };
+const marked = ({ label }: Box, how: Pick<Box['label']['fare'], 'rode' | 'there'>): CrateLabel => {
+  const { who, lift, at } = label.fare;
+  return { ...label, fare: { who, lift, at, ...how } };
 };
 /** Have they come to where they wanted to go, on this ship; or did the rider say so? */
-const areThere = ({ id, label: { fare } }: Box, station: string | null): boolean => (fare.rode === true && fare.at === station) || dueNow().some((one) => one.id === id && one.isOver);
+const areThere = ({ id, label: { fare } }: Box, station: string | null): boolean => (fare.rode === true && fare.at === station) || dueOf(id)?.isOver === true;
 /** …or are they aboard there now, though their game was closed as they left? */
-const wokeUpThere = (box: Box, station: string | null): boolean => isMine(box) && box.label.fare.at === station && isOnWith(box.label.fare.lift) !== false;
+const wokeUpThere = ({ label: { fare } }: Box, station: string | null): boolean => fare.at === station && isOnWith(fare.lift) === true;
 
 function markBoxes({ roomId, station, isUnderWay }: FaresAt): void {
   for (const box of boxesIn(roomId).filter((one) => !one.label.fare.there)) {
     const { rode } = box.label.fare;
-    if (areThere(box, station) || wokeUpThere(box, station)) writeLabel(box.id, marked(box, { rode, there: true }));
+    if (areThere(box, station) || wokeUpThere(box, station)) writeLabel(box.id, marked(box, { there: true }));
     else if (isUnderWay && isMine(box) && !rode) writeLabel(box.id, marked(box, { rode: true }));
     // (They came out somewhere else. On the next flight the rider may not be aboard.)
     else if (rode && !isUnderWay && station !== null) writeLabel(box.id, marked(box, {}));
@@ -108,6 +114,8 @@ interface Due {
   isOver?: true;
   /** When they were seen aboard last, in whichever tab of this browser. */
   aboard?: number;
+  /** They have it out of the box again, or some of it, and the ship is still to hear so. */
+  isOut?: true;
 }
 const KEY = 'ssf-fares';
 const storage = storageOf();
@@ -133,10 +141,14 @@ const forget = ({ id }: Pick<Due, 'id'>): void => {
   keep(dueNow().filter((one) => one.id !== id));
   tries.delete(id);
 };
+const dueOf = (id: string): Due | undefined => dueNow().find((one) => one.id === id);
 const change = (id: string, to: (one: Due) => Due): void => keep(dueNow().map((one) => (one.id === id ? to(one) : one)));
 
 /** The rider says that they are there: the fare is the driver's, wherever the ship is. */
 export function payAnyway(lift: Lift): void {
+  const box = isIn(lift.ship.room) ? crateOf(boxOf(lift)) : undefined;
+  // (They may have paid at another computer, and this one knows of it only by the box.)
+  if (isBox(box) && isMine(box)) writeLabel(box.id, marked(box, { there: true }));
   change(boxOf(lift), (one) => ({ ...one, isOver: true }));
 }
 
@@ -161,11 +173,13 @@ async function put(ride: Ride, lift: Lift, fare: Fare): Promise<void> {
   const isIn = await inTurn((): boolean => {
     // (Another tab may have been first.)
     const [now, units] = [Date.now(), missing(lift)];
-    if (units === 0 || hasWithThem(fare) < units) return false;
+    if (units === 0) return false;
     const label: CrateLabel = { by: me(), at: now, opens: [], fare: { who: { key: lift.who, name: lift.name }, lift: lift.entry.id, at: ride.to.at } };
-    forget({ id });
-    keep([...dueNow(), { id, ship, address: '', lift: lift.entry.id, since: now, aboard: now }]);
-    return writeMove({ id, label }, 'in', amount(fare, units), { also: () => writeCrate(id, label) });
+    return writeMove({ id, label }, 'in', amount(fare, units), { also: () => {
+      writeCrate(id, label);
+      forget({ id });
+      keep([...dueNow(), { id, ship, address: '', lift: lift.entry.id, since: now }]);
+    } });
   });
   if (isIn !== true) return;
   news.push(`🚕 Your fare, ${fareWords(fare)}, is in the fare box. ${lift.name} gets it as you arrive together.`);
@@ -188,8 +202,13 @@ const passTo = async (room: string): Promise<string | null> => (await deps?.pass
 
 /** What the ship's own record says of a box, once that has all that the player's pack ever put in and took out: null where
  *  nobody answers. (It may never have heard of the box, if their game was cut off just then.) */
-async function look(one: Due, station: string | null): Promise<{ box?: Crate; count: ReturnType<typeof noCount> } | null> {
-  let seen: { box?: Crate; count: ReturnType<typeof noCount> } | null = null;
+interface Seen {
+  box?: Crate;
+  count: ReturnType<typeof noCount>;
+  isDocked: boolean;
+}
+async function look(one: Due, station: string | null): Promise<Seen | null> {
+  let seen: Seen | null = null;
   for (const address of new Set([await passTo(one.ship), one.address])) {
     const isSent = !!address && await deps!.visit({ roomId: one.ship, address }, (doc) => {
       const { pack, crates: known } = cratedAll();
@@ -200,11 +219,14 @@ async function look(one: Due, station: string | null): Promise<{ box?: Crate; co
         noteCrateCount(one.id, pack, mine, doc);
       }
       const box = find();
-      if (isBox(box) && areThere(box, station)) writeLabel(one.id, marked(box, { ...box.label.fare, there: true }), doc);
-      seen = { box: find(), count: crateCountOf(one.id, pack, doc) };
+      if (isBox(box) && areThere(box, station)) writeLabel(one.id, marked(box, { there: true }), doc);
+      seen = { box: find(), count: crateCountOf(one.id, pack, doc), isDocked: (flightIn(doc)?.status ?? 'docked') === 'docked' };
       return true;
     });
-    if (isSent) return seen;
+    if (isSent) {
+      change(one.id, ({ isOut: _, ...it }) => it);
+      return seen;
+    }
   }
   return null;
 }
@@ -214,13 +236,17 @@ async function look(one: Due, station: string | null): Promise<{ box?: Crate; co
 async function fetchBack(one: Due, station: string | null): Promise<void> {
   const first = await look(one, station);
   if (!first) return;
-  const { box, count } = first;
+  const { box, count, isDocked } = first;
   if (!isFull(box) || box.label.fare.there) return forget(one);
+  // (They were aboard as it left, and where that ends nobody knows yet. After two days it doesn't matter any more.)
+  if (box.label.fare.rode && !isDocked && Date.now() - one.since < TOGETHER_MS) return;
   const took = await withPack((): OreCount | null => {
-    // (Another tab may have had it out since.)
+    // (Since they asked, another tab may have had it out, or they may have said that they are there.)
     const isOut = oreTotal(lessOre(cratedAll().crates.get(one.id)?.out ?? noOre(), count.out)) > 0;
     const fits = thatFits(box.ore, packRoom());
-    return !isOut && oreTotal(fits) > 0 && moveCrated(box, one.ship, 'out', fits, () => count) ? fits : null;
+    if (isOut || dueOf(one.id)?.isOver || oreTotal(fits) === 0 || !moveCrated(box, one.ship, 'out', fits, () => count)) return null;
+    change(one.id, (it) => ({ ...it, isOut: true }));
+    return fits;
   });
   if (!took) return;
   const rest = lessOre(box.ore, took);
@@ -230,8 +256,6 @@ async function fetchBack(one: Due, station: string | null): Promise<void> {
 
 // ── Once a second ────────────────────────────────────────────────────────────
 
-/** One thing at a time. */
-let isBusy = false;
 /** When a ship was tried last, and how often: again after so long, and then after twice as long each time. */
 const tries = new Map<string, { at: number; times: number }>();
 const AGAIN_MS = 30_000;
@@ -269,7 +293,7 @@ const isAboard = ({ aboard: last = -Infinity }: Due, now: number): boolean => Ma
 
 /** What there is to do now for whoever is aboard… */
 function jobAboard(at: FaresAt, now: number): (() => Promise<void>) | null {
-  const isTheirs = (box: Crate): boolean => isBox(box) && (box.label.fare.there ? isForMe(box) : isMine(box) && !at.isUnderWay && isOnWith(box.label.fare.lift) === false);
+  const isTheirs = (box: Crate): boolean => isBox(box) && oreTotal(forMe(box)) > 0 && (box.label.fare.there || (!at.isUnderWay && isOnWith(box.label.fare.lift) === false));
   const box = packRoom() > 0 && boxesIn(at.roomId).find(isTheirs);
   if (box) return () => takeOut(box, isTheirs);
   // (What is the driver's by now, or was, is no matter of theirs any more.)
@@ -289,8 +313,8 @@ function jobAboard(at: FaresAt, now: number): (() => Promise<void>) | null {
 /** …and for whoever isn't aboard any more, in no tab of theirs. */
 function jobAway(at: FaresAt, now: number): (() => Promise<void>) | null {
   if (at.roomId === '') return null;
-  const isWanted = (one: Due): boolean => one.isOver === true || (packRoom() > 0 && (isGone(one, now) || isOnWith(one.lift) === false));
-  const one = dueNow().find((due) => due.ship !== at.roomId && !isAboard(due, now) && isWanted(due) && isDue(due.id, now));
+  const isWanted = (one: Due): boolean => one.isOver || one.isOut || (packRoom() > 0 && (isGone(one, now) || isOnWith(one.lift) === false));
+  const one = dueNow().find((due) => !isAboard(due, now) && isWanted(due) && isDue(due.id, now));
   return one ? () => fetchBack(one, at.station) : null;
 }
 
@@ -299,21 +323,18 @@ export function tendFares(at: FaresAt, now = Date.now()): string[] {
   if (dueNow().length > 0) wantBoard();
   lookAround(at, now);
   markBoxes(at);
-  for (const { id, label } of boxesIn(at.roomId).filter((box) => isForMe(box) && !box.label.fare.there)) {
+  for (const { id, label } of boxesIn(at.roomId).filter(({ label: { fare } }) => fare.who.key === getIdentityPub() && !fare.there)) {
     tellOnce(`${id} ${label.at}`, `🚖 ${label.by.name} is aboard, and the fare is in the fare box: ${oreList(crateOf(id)!.ore)}. You get it as you arrive together.`);
   }
-  const job = isBusy ? null : jobAboard(at, now) ?? jobAway(at, now);
-  if (job) {
-    isBusy = true;
-    void job().catch((e: unknown) => console.warn('[rides] the fare is where it was:', e)).finally(() => { isBusy = false; });
-  }
+  const job = jobAboard(at, now) ?? jobAway(at, now);
+  void job?.().catch((e: unknown) => console.warn('[rides] the fare is where it was:', e));
   const all = news;
   news = [];
   return all;
 }
 
 export function forgetFaresForTest(): void {
-  [deps, news, isBusy, inMemory] = [null, [], false, null];
+  [deps, news, inMemory] = [null, [], null];
   told.clear();
   tries.clear();
   goneSince.clear();

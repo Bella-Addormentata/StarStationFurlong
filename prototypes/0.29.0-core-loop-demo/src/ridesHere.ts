@@ -31,7 +31,7 @@ export const LIFT_STANDS_MS = 10 * MINUTE;
 const LIFT_LASTS_MS = 30 * MINUTE;
 /** So long both stand, once they go together: more than any two flights take. (Between the highest two orbits one can
  *  leave every ten hours, and flies for almost two.) */
-const TOGETHER_MS = 48 * 60 * MINUTE;
+export const TOGETHER_MS = 48 * 60 * MINUTE;
 /** Whoever picked an offer waits so long for an answer, which the driver's game gives by itself. And so long a game has
  *  to have had the board open before it calls anything too late: it may not have heard yet of what was said while it was
  *  closed, or asleep. */

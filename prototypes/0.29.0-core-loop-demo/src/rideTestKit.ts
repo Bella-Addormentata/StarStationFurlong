@@ -149,17 +149,20 @@ export class Rider {
   isDeaf = false;
   /** Their game can't tell the passes to its own modules now. */
   isLost = false;
-  /** They answer after so long, ms. */
+  /** They answer after so long, ms… */
   lag = 0;
+  /** …of which this comes after they were heard. */
+  slow = 0;
   /** The computer that holds a room now, if that isn't the one of before: a pass that names another one leads nowhere. */
   readonly holders = new Map<string, string>();
   private constructor(readonly player: Player, private code: Awaited<ReturnType<typeof appCodeOf>>) {}
 
-  /** …or one more tab of the same browser of theirs. */
-  static async make(name: string, others: Rider[] = [], tabOf?: Rider): Promise<Rider> {
+  /** …or the `same` one once more: in another tab of that browser, or at another computer, where they have another pack. */
+  static async make(name: string, others: Rider[] = [], same?: Rider, isTab = true): Promise<Rider> {
     let code: Awaited<ReturnType<typeof appCodeOf>>;
-    const player = await Player.make(name, others.map((other) => other.player), tabOf?.player, async () => { code = await appCodeOf(); });
-    if (tabOf) Object.assign(player.game, { browser: tabOf.player.game.browser });
+    const player = await Player.make(name, others.map((other) => other.player), same?.player, async () => { code = await appCodeOf(); });
+    if (same && isTab) Object.assign(player.game, { browser: same.player.game.browser });
+    if (same && !isTab) for (const key of ['ssf-ore-pack', 'ssf-fares']) player.game.kept.delete(key);
     const one = new Rider(player, code!);
     one.as(({ app, stations, directory, gates }) => {
       localStorage.setItem('ssf-player-name', name);
@@ -188,7 +191,9 @@ export class Rider {
           if (this.lag > 0) await new Promise((done) => setTimeout(done, this.lag));
           const doc = this.modules.get(room.roomId);
           if (room.roomId !== 'Mill-hall' && room.address !== passTo(room.roomId, this.holders.get(room.roomId))) return false;
-          return !!doc && this.as(() => change(doc)) && !this.isDeaf;
+          const isHeard = !!doc && this.as(() => change(doc)) && !this.isDeaf;
+          if (this.slow > 0) await new Promise((done) => setTimeout(done, this.slow));
+          return isHeard;
         },
       };
       gates.forgetRideGatesForTest();

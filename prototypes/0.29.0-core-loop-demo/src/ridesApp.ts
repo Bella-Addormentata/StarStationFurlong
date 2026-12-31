@@ -17,7 +17,7 @@ import { boardState, boardWords, wantBoard } from './marketBoard';
 import type { Lift, Ride } from './marketRides';
 import { pressOnce } from './phoneKeys';
 import {
-  askForRide, comingFor, endTogether, myOffers, myRide, offerLift, offersHere, pickLift, pickedOffer, requestOf, requestsHere, takeBackLift, takeBackRide, tendRides, whoComes,
+  askForRide, comingFor, endTogether, isOnWith, myOffers, myRide, offerLift, offersHere, pickLift, pickedOffer, requestOf, requestsHere, takeBackLift, takeBackRide, tendRides, whoComes,
 } from './ridesHere';
 import {
   OFF_LIFT, OFF_RIDE, OVER_LIFT, OVER_RIDE, askedWords, hereWords, liftKey, nextFare, requestsShown, rideKey, rideWords, ridesPageHtml, type Asked, type RidesPage,
@@ -242,7 +242,9 @@ const heardOf = new Set<string>();
 function tendArrival(at: RidesHere, now: number): string[] {
   const [ride, lift] = [myRide(now), whoComes(now)];
   if (!ride || !lift) return [];
+  // (The fare waits until the board is heard of, too: whether the ride is on.)
   if (at.station?.welcomeRoomId === ride.to.at) {
+    if (isOnWith(lift.entry.id) === null) return [];
     endTogether('rider');
     return [`🚕 You are at ${ride.to.name}, and your ride is over. ${lift.name} hears of that.`];
   }

@@ -4521,7 +4521,7 @@ async function joinRoomAtEpoch(
     initRides(ridesHereNow);
     const toModules: FareDeps = {
       passTo: resolveOwnRoomAddress,
-      visit: (room, change) => (yjsSync && room.roomId === activeBootstrap?.roomId ? Promise.resolve(change(yjsSync.doc)) : rideLink.visit(room, change)),
+      visit: (room, change) => (yjsSync && room.roomId === activeBootstrap?.roomId ? Promise.resolve(roomStateArrivedNow() && change(yjsSync.doc)) : rideLink.visit(room, change)),
     };
     initRideGates({ ...toModules, playerName: getPlayerName });
     initFares(toModules);
