@@ -13,7 +13,7 @@ import type { Around } from './armsHere';
 import { moveRefusal } from './cratePanel';
 import type { Named } from './crates';
 import { crateOf } from './cratesDoc';
-import { newCrate, takeShare } from './cratesHere';
+import { moveCargo, newCrate, takeShare } from './cratesHere';
 import { whoIsMeant } from './crateUI';
 import type { DeviceUI } from './devices';
 import { getIdentityPub } from './keypair';
@@ -23,8 +23,12 @@ import { inArms, packRoom } from './orePack';
 import { pieceInBay } from './rackFloor';
 import { rackPanelHtml } from './rackPanel';
 import type { RackPage } from './rackPanel';
+import { layDown, ownRolls } from './pilesHere';
 import { bayOf } from './racks';
 import { inRack } from './racksHere';
+import { isRoll } from './rollKinds';
+import { rollRefusal } from './rollPanel';
+import { takeInPaws } from './spoolHere';
 import { asShare, newest } from './warehouse';
 import { isMarkedOut, logsOf, markOut, shareNoted, usersNoted } from './warehouseDoc';
 import { askShare, letUse, mayUse, noteAtRack, roomsShare } from './warehouseHere';
@@ -57,6 +61,23 @@ export function createRackUI({ itemId, around, people, goTo, putIn }: RackUIDeps
     else noteAtRack({ rack: itemId, no }, { did: 'put', crate: out.id, what: noOre() });
   }
 
+  /** 🧶 A roll of fabric goes in this bay, or on the pile that is there. */
+  async function lay(where: 'lay' | 'on', no: number, roll: string): Promise<void> {
+    if (!mayUse(around.editsRoom()) || !isRoll(roll)) return;
+    const [bay, there] = [bayOf(itemId, no), inRack(itemId).get(no)];
+    const at = { left: around.left, editsRoom: around.editsRoom, back: noOre() };
+    if (where === 'on') {
+      const moved = there ? await moveCargo(there, 'in', roll, 1, at) : 0;
+      refused = typeof moved === 'string' ? moveRefusal(moved) : moved === 0 ? rollRefusal('gone') : '';
+      return;
+    }
+    const why = there ? 'gone' : await layDown(roll, () => {
+      const spot = pieceInBay(bay);
+      return spot ? { ...spot.pos, rot: spot.rot, bay } : null;
+    }, at);
+    refused = !why ? '' : why === 'bare' || why === 'many' || why === 'no floor' ? staysWords('gone') : rollRefusal(why);
+  }
+
   return createMachinePanel({
     id: 'device-rack',
     html() {
@@ -67,7 +88,7 @@ export function createRackUI({ itemId, around, people, goTo, putIn }: RackUIDeps
         me: getIdentityPub(), held, why: whyNotDown(around, cargo(held), 'rack'),
         due: oreTotal(dueOf(cargo(held), around).ore), quote: quoteFor(cargo(held), around), uses: mayUse(edits),
         edits, out: isMarkedOut(itemId), who: usersNoted(), share: shareNoted(), people: people(), got: roomsShare().ore, fits: packRoom() > 0,
-        log: newest(logsOf(itemId)).map((line) => ({ ...line, label: crateOf(line.crate)?.label ?? null })), now: Date.now(), refused,
+        log: newest(logsOf(itemId)).map((line) => ({ ...line, label: crateOf(line.crate)?.label ?? null })), now: Date.now(), rolls: ownRolls(), refused,
       });
     },
     async press(what) {
@@ -79,6 +100,11 @@ export function createRackUI({ itemId, around, people, goTo, putIn }: RackUIDeps
       else if (verb === 'put') {
         const [no, quote] = of.split(':');
         putIn(bayOf(itemId, Number(no)), quote);
+      }
+      else if (verb === 'hold') takeInPaws(isRoll(of) ? of : null);
+      else if (verb === 'lay' || verb === 'on') {
+        const [no, roll] = of.split(':');
+        await lay(verb, Number(no), roll);
       }
       else if (verb === 'new') putNew(Number(of));
       else if (verb === 'out') { if (around.editsRoom()) markOut(itemId, of === 'yes'); }

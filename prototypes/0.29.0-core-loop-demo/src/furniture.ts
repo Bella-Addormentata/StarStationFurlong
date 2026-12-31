@@ -133,6 +133,7 @@ import { buildElectronicsBench } from "./electronicsBuild";
 import { buildKnitRug, buildKnittingMachine } from "./knitBuild";
 import { RUG_SIZE } from "./knitting";
 import { buildSewingBench } from "./sewingBuild";
+import { buildSpinningMachine } from "./spinnerBuild";
 import { buildFabricCutter } from "./cutterBuild";
 import { buildWorkshop } from "./workshopBuild";
 import { buildFuelCell } from "./fuelCellBuild";
@@ -239,6 +240,7 @@ export type FurnitureKind =
   | "workbench"
   // 🔌 …with motors and control boards out of this one in the harder of them.
   | "electronics-bench"
+  | "spinning-machine"
   | "knitting-machine"
   | "sewing-bench"
   | "fabric-cutter"
@@ -5583,7 +5585,22 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       anchor: { x: 0.36, y: 1.0, z: 0.05 },
     },
   },
-  // 🧶 The knitting machine: cotton into fabric (knittingHere.ts)…
+  // 🧵 The spinning machine: raw materials into yarn (spinningHere.ts)…
+  "spinning-machine": {
+    kind: "spinning-machine",
+    build: buildSpinningMachine,
+    footprint: { w: 2, d: 1 },
+    functions: ["spinningMachine"],
+    device: {
+      kind: "spinningMachine",
+      front: { x: -0.4, z: -1.05 },
+      faceAngle: 0,
+      // (Its screen is at the right, with the threads beside it.)
+      eye: { x: -0.6, y: 1.16, z: -1.02 },
+      anchor: { x: -0.6, y: 1.05, z: -0.14 },
+    },
+  },
+  // 🧶 …the knitting machine: yarn into fabric (knittingHere.ts)…
   "knitting-machine": {
     kind: "knitting-machine",
     build: buildKnittingMachine,

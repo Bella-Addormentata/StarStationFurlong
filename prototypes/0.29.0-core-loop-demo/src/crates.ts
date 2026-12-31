@@ -38,7 +38,7 @@ import { asCargo, isGadget, type Cargo } from './cargo';
 import { hash53 } from './hash53';
 import { asGarment, type Garment } from './garment';
 import { asKnit, type Knit } from './knit';
-import { ORES, asOreCount, leastOre, lessOre, moreOre, mostOre, noOre, oreTotal } from './ore';
+import { asOreCount, leastOre, lessOre, moreOre, mostOre, noOre, oreTotal, kindsIn, rollsIn } from './ore';
 import type { OreCount } from './ore';
 import { isMaterials, type Materials } from './moduleBuild';
 import { peerName } from './peerName';
@@ -103,7 +103,12 @@ export interface CrateLabel {
    *  a knit on it (knitting.ts), 🧵 or is a garment by now (garment.ts). 🔌 A machine has its motors and control boards
    *  among its `goods`. And a crate with such in it says that they were made here, until who made them has seen it. */
   holds?: { kind: string; parts: Materials; broken?: true; counted?: true; goods?: OreCount; knit?: Knit; garment?: Garment };
+  /** 🧶 It is no bin, but rolls of fabric that lie on one another (pilesHere.ts). */
+  pile?: true;
 }
+
+/** 🧶 As many rolls lie in a pile. */
+export const PILE_LIMIT = 10;
 
 /** All that one pack's player ever put into a crate, and all that they took out. */
 export interface CrateCount {
@@ -141,6 +146,10 @@ export const isSwap = (id: string): boolean => id.startsWith('swap-');
 export const isTill = (id: string): boolean => id.startsWith('sale-');
 /** What players call a piece like that. */
 export const nameOf = (id: string): string => (isCan(id) ? 'gas can' : isSack(id) ? 'sack' : 'crate');
+/** 🧶 Is it a pile of fabric? (Who plays an older version may have put something else in it: then it is a crate, with all that.) */
+export const isPile = ({ label, ore }: Pick<Crate, 'label' | 'ore'>): boolean => label.pile === true && !label.holds && oreTotal(ore) === rollsIn(ore).reduce((sum, kind) => sum + ore[kind], 0);
+/** How much goes into it. */
+export const limitOf = (crate: Pick<Crate, 'label' | 'ore'>): number => (isPile(crate) ? PILE_LIMIT : CRATE_LIMIT);
 /** 🤝 The mat itself, which nothing is ever in. */
 export const isMat = (id: string): boolean => id.startsWith('mat-');
 /** Is it a piece of furniture, and not a part of one? */
@@ -213,7 +222,7 @@ export function mayTake({ label, ore }: Pick<Crate, 'label' | 'ore'>, key: strin
 /** 🧬 Is it something that the player with this key left as they beamed out, and can take back into
  *  their pack? (Others may have put building materials in.) */
 export const isLeftBy = ({ id, label, ore }: Pick<Crate, 'id' | 'label' | 'ore'>, key: string): boolean =>
-  label.left === true && label.by.key === key && isCrate(id) && ORES.some(({ kind }) => ore[kind] > 0);
+  label.left === true && label.by.key === key && isCrate(id) && kindsIn(ore).some(({ kind }) => ore[kind] > 0);
 
 /** Who may open it from now on, as somebody says so: nobody, everybody, or one more player, if
  *  one more fits on it, or one fewer, who is on it already. */
@@ -278,14 +287,14 @@ function asPaid(value: unknown): CrateLabel['paid'] | null {
 
 /** A crate's label out of a room's record, or null for anything else. */
 export function asCrateLabel(value: unknown): CrateLabel | null {
-  const { by, at, opens, berth, turn, to, pays, came, paid, left, co, holds } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
+  const { by, at, opens, berth, turn, to, pays, came, paid, left, co, holds, pile } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
   const [owner, sent] = [calledUpTo(co === true ? MAX_COMPANY : MAX_NAME, by), asSent(to)];
   if (!owner || !isTime(at)) return null;
   const [pay, brought, got, boxed] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid), asHolds(holds)];
   return {
     by: owner, at, opens: co === true ? [] : asOpens(opens), ...(isBerth(berth) && { berth }), ...(isTurn(turn) && { turn }),
     ...(sent && { to: sent }), ...(brought ? { came: brought } : pay && oreTotal(pay) > 0 && { pays: pay }), ...(got && { paid: got }), ...(left === true && { left }), ...(co === true && { co }),
-    ...(boxed && { holds: boxed }),
+    ...(boxed && { holds: boxed }), ...(pile === true && { pile }),
   };
 }
 

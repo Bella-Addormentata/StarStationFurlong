@@ -1,7 +1,7 @@
 // gasCanPanel.ts tests: what a gas can's panel and its plate say, and which buttons there are.
 
 import { describe, expect, it } from 'vitest';
-import type { Cargo } from './cargo';
+import type { SomeCargo } from './cargo';
 import type { Sending } from './cratePanel';
 import type { Crate, CrateLabel, Place } from './crates';
 import type { Asked } from './deliverHere';
@@ -19,7 +19,7 @@ const bo = { key: 'bo-key', name: 'Bo' };
 const cy = { key: 'cy-key', name: 'Cy <3' };
 const moon = { station: 'moon', room: 'moon-dock', name: 'Moon base' };
 const label = (by = ann, more: Partial<CrateLabel> = {}): CrateLabel => ({ by, at: 1, opens: [], ...more });
-const can = (inside: Partial<Cargo> = {}, by = ann, more: Partial<CrateLabel> = {}, id = 'can-a'): Crate => ({ id, label: label(by, more), ore: { ...noOre(), ...inside }, owes: noOre(), stands: true });
+const can = (inside: SomeCargo = {}, by = ann, more: Partial<CrateLabel> = {}, id = 'can-a'): Crate => ({ id, label: label(by, more), ore: { ...noOre(), ...inside }, owes: noOre(), stands: true });
 /** What the tanks of a module have in them, of which all may go out, unless `more` says so. */
 const tanks = (has: Partial<Record<Fluid, number>> = {}, more: Partial<Record<Fluid, Partial<TanksFor>>> = {}): TanksFor[] =>
   FLUIDS.map(({ kind }) => ({ kind, has: has[kind] ?? 0, holds: has[kind] === undefined ? 0 : 2000, out: has[kind] ?? 0, room: has[kind] === undefined ? 0 : 2000 - has[kind], ...more[kind] }));
@@ -58,7 +58,7 @@ describe('the plate on a can', () => {
 });
 
 describe('what is in it', () => {
-  const bars = (inside: Partial<Cargo>): string => insideBars({ ore: { ...noOre(), ...inside } }).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  const bars = (inside: SomeCargo): string => insideBars({ ore: { ...noOre(), ...inside } }).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
   it('is on a bar, out of what a can holds of that', () => {
     expect([bars({}), bars({ hydrogen: 300 }), bars({ carbondioxide: 50 })]).toEqual(['IT IS EMPTY', 'HYDROGEN 300 of 1,000', 'CO₂ 50 of 50']);
@@ -67,7 +67,7 @@ describe('what is in it', () => {
 
   it('may be two things, where two players each poured one in, or something newer than this game', () => {
     expect(bars({ hydrogen: 1200, water: 5 })).toBe('HYDROGEN 1,200 of 1,000 WATER 5 of 50 Two players each put something else in at the same moment. Nothing more goes in until one of them is out.');
-    expect(bars({ neon: 4 } as Partial<Cargo>)).toBe('There is something in it that your game does not know yet.');
+    expect(bars({ neon: 4 } as SomeCargo)).toBe('There is something in it that your game does not know yet.');
   });
 });
 
@@ -112,7 +112,7 @@ describe('one with something in it', () => {
     expect(words({ can: full, tanks: there })).toContain(`${last}The can is full.`);
     expect(words({ can: can({ water: 5 }), tanks: tanks({ hydrogen: 800 }) })).toContain(`${last}There is water in it. Something else goes in once that is out.`);
     expect(words({ can: can({ hydrogen: 1, water: 5 }), tanks: there })).toContain(`${last}There is hydrogen in it. Something else goes in once that is out.`);
-    expect(words({ can: can({ neon: 5 } as Partial<Cargo>), tanks: there })).toContain(`${last}Nothing goes into it now.`);
+    expect(words({ can: can({ neon: 5 } as SomeCargo), tanks: there })).toContain(`${last}Nothing goes into it now.`);
   });
 
   it('is emptied into the tanks as far as they have room, or says why not', () => {
@@ -167,7 +167,7 @@ describe('what else can be done with it', () => {
 
   it('📮 pays whoever takes it there out of its owner’s pack, and has what is still with it to take back', () => {
     const pays = (over: Partial<GasCanState>): string[] => buttons(over).filter((what) => what.startsWith('pay:'));
-    const sent = (inside: Partial<Cargo>, more: Partial<CrateLabel> = {}) => ({ can: can({ oxygen: 400, ...inside }, ann, { to: { ...moon, at: 9 }, ...more }), sends: to(moon) });
+    const sent = (inside: SomeCargo, more: Partial<CrateLabel> = {}) => ({ can: can({ oxygen: 400, ...inside }, ann, { to: { ...moon, at: 9 }, ...more }), sends: to(moon) });
     // Before it goes anywhere there is nothing to say, whatever is in the pack.
     expect(pays({ sends: to(moon), pack: oreOf({ iron: 12 }) })).toEqual([]);
     expect(pays({ ...sent({}), pack: oreOf({ iron: 12, ice: 5 }) })).toEqual(['pay:', 'pay:iron:5', 'pay:iron:10', 'pay:ice:5']);

@@ -9,7 +9,7 @@ const player = vi.hoisted(() => ({ me: { key: 'ann-key', name: 'Ann' } }));
 vi.mock('./identity', () => ({ getPlayerId: () => player.me.name, getPlayerName: () => player.me.name }));
 vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key, hasStoredIdentity: () => true }));
 
-import type { Cargo } from './cargo';
+import type { Cargo, SomeCargo } from './cargo';
 import { CRATE_LIMIT, MAX_CRATES } from './crates';
 import { bindCratesDoc, countBy, crateOf, crates, noteCrateCount, noteFreighted, noteToldFreight, subscribeCrates, unitsInCrates, writeCrate } from './cratesDoc';
 import {
@@ -229,7 +229,7 @@ describe('ore between the pack and a crate', () => {
 
 describe('🧱 building materials', () => {
   const mats = (more: Partial<Materials>): Materials => ({ ...noMaterials(), ...more });
-  const cargo = (more: Partial<Cargo>): Cargo => ({ ...noOre(), ...more });
+  const cargo = (more: SomeCargo): Cargo => ({ ...noOre(), ...more });
   const stock = (): Materials => readRoomBuilds().stock;
 
   it('go out of the room’s own into a crate, but for those that its builds will use, and none through the pack', async () => {

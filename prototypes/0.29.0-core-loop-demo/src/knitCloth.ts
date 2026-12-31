@@ -5,7 +5,7 @@
  */
 
 import * as THREE from 'three';
-import { unpackStitches, type Knit } from './knit';
+import { lookOf, unpackStitches, type Seen } from './knit';
 import { glows, lightPixels, looksOf, paintFabric } from './knitPaint';
 
 /** A texture of a canvas of its own. */
@@ -19,7 +19,7 @@ function picture(): { canvas: HTMLCanvasElement; map: THREE.CanvasTexture } {
 
 export interface KnitCloth {
   /** Have it look like that knit; whether there was anything new to paint. */
-  show(knit: Pick<Knit, 'yarns' | 'stitches'>): boolean;
+  show(knit: Seen): boolean;
   /** How far up the picture its top edge is, 0 to 1. */
   upTo(part: number): void;
   dispose(): void;
@@ -42,8 +42,8 @@ export function knitCloth(of: THREE.MeshStandardMaterial | THREE.MeshToonMateria
     texture.needsUpdate = true;
   };
   return {
-    show({ yarns, stitches }) {
-      const [next, all, looks] = [`${yarns.join()}:${stitches}`, unpackStitches(stitches), looksOf(yarns)];
+    show(knit) {
+      const [next, all, looks] = [lookOf(knit), unpackStitches(knit.stitches), looksOf(knit)];
       if (next === shown || !all) return false;
       shown = next;
       paintFabric(canvas, all, looks);

@@ -145,10 +145,10 @@ export function layOut(other: Named, find: FindSpot, now = Date.now()): { mat: s
 export function puttable({ out, bound, on, side, lie, waits, owes }: Swap, kind: OreKind, left: AtCrate['left']): number {
   if (!out || bound || !crateOf(on[side])) return 0;
   const room = Math.max(0, Math.min(CRATE_LIMIT - oreTotal(lie[side]) - oreTotal(waits[side]), left()));
-  return Math.min(readPack()[kind], owes.put[kind] + room);
+  return Math.min(readPack()[kind] ?? 0, (owes.put[kind] ?? 0) + room);
 }
 /** …and take back from there. */
-export const takeable = ({ bound, side, lie }: Swap, kind: OreKind): number => (bound ? 0 : Math.min(lie[side][kind], packRoom()));
+export const takeable = ({ bound, side, lie }: Swap, kind: OreKind): number => (bound ? 0 : Math.min(lie[side][kind] ?? 0, packRoom()));
 
 /** Do that, `most` at most, with as many as that is by the time it is this tab's turn at the
  *  pack. `still`: does the player want it even then? */

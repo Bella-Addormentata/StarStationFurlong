@@ -3,15 +3,17 @@
 import { describe, expect, it } from 'vitest';
 import { cratePanelHtml, crateTitle, leftForYou, moveRefusal, opensLine, plateWords } from './cratePanel';
 import type { CrateState, Sending } from './cratePanel';
-import { NO_GADGETS, type Cargo } from './cargo';
+import { NO_GADGETS, type SomeCargo } from './cargo';
 import { MAX_NAMED } from './crates';
 import type { Crate, CrateLabel, Place } from './crates';
 import type { Asked } from './deliverHere';
 import type { Listing } from './market';
 import { noMaterials } from './moduleBuild';
 import type { Materials } from './moduleBuild';
+import { KNITS } from './knitTestKit';
 import { noOre, oreOf } from './ore';
 import { PACK_LIMIT } from './orePack';
+import { rollOf } from './rolls';
 import type { Deal } from './stallPanel';
 
 const ann = { key: 'ann-key', name: 'Ann' };
@@ -21,7 +23,7 @@ const label = (opens: CrateLabel['opens'] = [], by = ann): CrateLabel => ({ by, 
 /** The same on its way to the Moon. */
 const moon = { station: 'moon', room: 'moon-dock', name: 'Moon base' };
 const going = (opens?: CrateLabel['opens']): CrateLabel => ({ ...label(opens), to: { ...moon, at: 9 } });
-const crate = (cargo: Partial<Cargo> = {}, opens?: CrateLabel['opens'], more: Partial<Crate> = {}): Crate =>
+const crate = (cargo: SomeCargo = {}, opens?: CrateLabel['opens'], more: Partial<Crate> = {}): Crate =>
   ({ id: 'crate-a', label: label(opens), ore: { ...noOre(), ...cargo }, owes: noOre(), stands: true, ...more });
 const mats = (more: Partial<Materials>): Materials => ({ ...noMaterials(), ...more });
 /** These are the stops to pick from. */
@@ -29,17 +31,17 @@ const to = (...stops: Place[]): Sending => ({ stops, calls: stops.map(({ room })
 /** Ann at an empty crate of Ann’s own, with an empty pack, in a room with no building materials;
  *  as much of a kind fits as `over.fits` says. */
 const at = (over: Partial<CrateState> = {}): CrateState => ({
-  crate: crate(), me: ann.key, pack: noOre(), spare: noMaterials(), stuck: noMaterials(), fits: () => 0, left: Infinity, amount: 'all', people: [], sends: to(), lift: false, away: false, refused: '', deals: [], stores: { companies: [], sure: '', log: [], now: 0 }, unpacks: { why: 'gone', sure: false }, ...over,
+  crate: crate(), me: ann.key, pack: noOre(), spare: noMaterials(), stuck: noMaterials(), fits: () => 0, left: Infinity, amount: 'all', people: [], sends: to(), lift: false, away: false, rolls: { own: [], sure: null, lays: false }, refused: '', deals: [], stores: { companies: [], sure: '', log: [], now: 0 }, unpacks: { why: 'gone', sure: false }, ...over,
 });
 /** So much of each kind fits, one way and the other. */
-const fits = (goes: Partial<Cargo>, comes: Partial<Cargo> = {}): CrateState['fits'] => (way, kind) => (way === 'in' ? goes : comes)[kind] ?? 0;
+const fits = (goes: SomeCargo, comes: SomeCargo = {}): CrateState['fits'] => (way, kind) => (way === 'in' ? goes : comes)[kind] ?? 0;
 const words = (over?: Partial<CrateState>): string => cratePanelHtml(at(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<CrateState>): string[] => [...cratePanelHtml(at(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
 /** The buttons of which one holds, with that one marked. */
 const picked = (over: Partial<CrateState>): string[] => [...cratePanelHtml(at(over)).matchAll(/data-press="([^"]*)" aria-pressed="true"/g)].map(([, what]) => what);
 
 describe('the plate on a crate', () => {
-  const plate = (says: CrateLabel, ore: Partial<Cargo> = {}): [string, string] => plateWords(crate(ore, undefined, { label: says }));
+  const plate = (says: CrateLabel, ore: SomeCargo = {}): [string, string] => plateWords(crate(ore, undefined, { label: says }));
 
   it('has its owner on it, and who else it is for, two of them by name', () => {
     expect(plate(label())).toEqual(['ANN', '']);
@@ -73,6 +75,9 @@ describe('whose it is and who opens it', () => {
     expect(opensLine(label([bo]), 'bo-key')).toBe('Only you and Ann can open it.');
     expect(opensLine(label([bo]), 'cy-key')).toBe('Only Ann and Bo can open it. You can put something in.');
     expect(opensLine(label('all'), 'cy-key')).toBe('Everybody here can open it.');
+    // 🧶 Nobody opens a pile of fabric.
+    const pile = (opens?: CrateLabel['opens']): CrateLabel => ({ ...label(opens), pile: true });
+    expect([opensLine(pile(), 'ann-key'), opensLine(pile([bo]), 'cy-key'), opensLine(pile('all'), 'cy-key')]).toEqual(['Only you can take from it.', 'Only Ann and Bo can take from it. You can lay one on top.', 'Everybody here can take from it.']);
   });
 
   it('🚀 is said of a company’s', () => {
@@ -303,7 +308,7 @@ describe('the panel', () => {
   });
 
   it('📮 has its owner say what whoever takes it there gets, of what there is enough of in it', () => {
-    const pays = (cargo: Partial<Cargo>, pay?: Partial<Cargo>, more: Partial<CrateLabel> = {}): Partial<CrateState> =>
+    const pays = (cargo: SomeCargo, pay?: SomeCargo, more: Partial<CrateLabel> = {}): Partial<CrateState> =>
       ({ crate: crate(cargo, [], { label: { ...going(), ...(pay && { pays: oreOf(pay) }), ...more } }) });
     const [all, on] = [buttons, picked].map((which) => (over: Partial<CrateState>): string[] => which(over).filter((what) => what.startsWith('pay:')));
     expect(all(pays({ iron: 12, ice: 5, silica: 4, beam: 30 }))).toEqual(['pay:', 'pay:iron:5', 'pay:iron:10', 'pay:ice:5']);
@@ -360,5 +365,35 @@ describe('the panel', () => {
     expect(buttons(state)).toEqual(['for:nobody', 'for:k2', ...many.filter(({ key }) => key !== 'k2').map(({ key }) => `for:${key}`), 'for:all']);
     expect(words(state)).toMatch(/EVERYBODY No more than 8 names fit on it\. Take one off to put another on\.$/);
     expect(buttons({ ...state, crate: crate({}, many.slice(1)) })).toContain('for:bo-key');
+  });
+});
+
+describe('🧶 a pile of fabric', () => {
+  const [plain, , isle] = KNITS.map(rollOf);
+  const pile = (cargo: SomeCargo, opens?: CrateLabel['opens']): Crate => crate(cargo, undefined, { label: { ...label(opens), pile: true } });
+
+  it('is no crate: it says which rolls lie there, and lets its owner take one, or have others do so', () => {
+    const over = { crate: pile({ [isle]: 2, [plain]: 1 }), people: [bo], rolls: { own: [plain], sure: null, lays: true } };
+    expect(words(over)).toMatch(/^🧶 YOUR PILE OF FABRIC Only you can take from it\. ROLLS ON ONE ANOTHER 3 \/ 10 2 rolls of FAIR ISLE .* PUT ONE OF YOURS ON TOP PLAIN WHO CAN TAKE FROM IT, beside you\? NOBODY BO EVERYBODY/);
+    expect(buttons(over).slice(0, 7)).toEqual([`out1:${isle}`, `rug:${isle}`, `ravel:${isle}`, `out1:${plain}`, `rug:${plain}`, `ravel:${plain}`, `in1:${plain}`]);
+    // Nothing else goes in, whatever is in the pack.
+    expect(buttons({ ...over, pack: { ...noOre(), iron: 9 } }).some((what) => what.includes('iron'))).toBe(false);
+  });
+
+  it('has nothing for others to take, but they may lay one on top', () => {
+    const over = { crate: pile({ [isle]: 1 }), me: cy.key, rolls: { own: [plain], sure: null, lays: false } };
+    expect(buttons(over)).toEqual([`in1:${plain}`]);
+    expect(words(over)).toMatch(/^🧶 ANN’S PILE OF FABRIC Only Ann can take from it\. You can lay one on top\./);
+    expect(buttons({ ...over, crate: pile({ [isle]: 1 }, 'all') })).toEqual([`out1:${isle}`, `ravel:${isle}`, `in1:${plain}`]);
+  });
+
+  it('is full with ten', () => {
+    const over = { crate: pile({ [isle]: 10 }), rolls: { own: [plain], sure: isle, lays: false } };
+    expect([words(over).includes('No more go on this pile.'), buttons(over).includes(`in1:${plain}`), words(over).includes('PRESS AGAIN')]).toEqual([true, false, true]);
+  });
+
+  it('a crate has them among other things, each with its picture', () => {
+    const over = { crate: crate({ [isle]: 2, iron: 1 }), pack: { ...noOre(), [plain]: 1 }, fits: fits({ [plain]: 1 }, { [isle]: 2, iron: 1 }) };
+    expect(words(over)).toMatch(/PUT IN, out of your pack .*\+ 1 ROLL OF PLAIN .*TAKE OUT.* − 1 IRON ORE .*− 2 ROLLS OF FAIR ISLE/);
   });
 });

@@ -2170,7 +2170,9 @@ export class VoxelCharacter {
 
   private showClothes(): void {
     const on = this.clothes !== null && !this.sizeHeld;
-    this.clothes?.show(on, this.currentState === 'idle' || this.currentState === 'walk');
+    const stands = this.currentState === 'idle' || this.currentState === 'walk';
+    this.clothes?.show(on, stands);
+    if (on) this.clothes!.stride(stands ? this.leftLeg.rotation.x : 0, stands ? this.rightLeg.rotation.x : 0);
     for (const tuft of this.tufts) tuft.visible = !on;
     for (const part of this.bib) part.visible = !(on && this.clothes!.high);
   }

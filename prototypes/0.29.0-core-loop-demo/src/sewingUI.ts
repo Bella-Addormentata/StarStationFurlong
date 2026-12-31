@@ -17,14 +17,17 @@ import type { DeviceUI } from './devices';
 import { lyingAt, outlineOf, type Cut, type Garment, type Shape, type Spot } from './garment';
 import { garmentPicture } from './garmentPicture';
 import { lastTime } from './handwork';
-import { KNIT_H, KNIT_W, type Knit } from './knit';
+import { KNIT_H, KNIT_W, lookOf, type Knit } from './knit';
 import { knitPicture } from './knitPaint';
 import { PANEL_CSS, showLive } from './machinePanel';
+import { ownRolls } from './pilesHere';
+import { isRoll, type RollKind } from './rollKinds';
+import { knitOn } from './rolls';
 import { createCutting, createStitching, nextOf, type Cutting, type Next, type Stitching } from './sewing';
 import { MAT_AT, STITCH_AT, TOP, type SewingTop } from './sewingBuild';
 import { MAT } from './sewingPaint';
 import { sewingAt, type OnBench } from './sewingDoc';
-import { asLastTime, callOffSewing, cutOut, freeCutters, letCut, mayCallOffSewing, ownAt, rollsHere, sewSeam, sewingBlocked, startSewing, stopCutter } from './sewingHere';
+import { asLastTime, callOffSewing, cutOut, freeCutters, letCut, mayCallOffSewing, ownAt, sewSeam, sewingBlocked, startSewing, stopCutter } from './sewingHere';
 import { sewRefusal, sewingPanelHtml, workBarHtml } from './sewingPanel';
 import { skillLevel } from './skillsHere';
 import { toolsHere } from './trunksHere';
@@ -65,7 +68,7 @@ export function workView(aspect: number, { x, y, w, h }: Region = ALL_OF_IT): { 
 }
 
 export function createSewingUI({ itemId, top, editsRoom, find, putOn }: SewingUIDeps): DeviceUI {
-  let [refused, sure, roll] = ['', false, null as string | null];
+  let [refused, sure, roll] = ['', false, null as RollKind | null];
   let sewn: { id: string; garment: Garment } | null = null;
   let notOn: NotOn | null = null;
   let [panel, bar, capture] = [null, null, null] as Array<HTMLDivElement | null>;
@@ -79,7 +82,7 @@ export function createSewingUI({ itemId, top, editsRoom, find, putOn }: SewingUI
     if (!of.cut) return knitPicture(of.knit);
     if ('edges' in of || 'by' in of) return garmentPicture(of as Garment);
     const { knit, cut } = of as { knit: Knit; cut: Cut };
-    const key = `${knit.yarns.join()}:${knit.stitches}:${JSON.stringify([cut.shape, cut.lay])}`;
+    const key = `${lookOf(knit)}:${JSON.stringify([cut.shape, cut.lay])}`;
     if (!pictures.has(key) && !asked.some((one) => one.key === key)) asked.push({ key, of: { knit, cut } });
     return pictures.get(key) ?? '';
   };
@@ -221,7 +224,10 @@ export function createSewingUI({ itemId, top, editsRoom, find, putOn }: SewingUI
   async function press(what: string): Promise<void> {
     const wasSure = sure;
     [refused, sure, notOn] = ['', false, null];
-    if (what.startsWith('roll:')) roll = what.slice('roll:'.length);
+    if (what.startsWith('roll:')) {
+      const of = what.slice('roll:'.length);
+      roll = isRoll(of) ? of : null;
+    }
     else if (what.startsWith('sew:')) {
       const cut = cuts.find(({ id }) => id === what.slice('sew:'.length))?.cut;
       const why = cut && roll ? await startSewing(itemId, roll, cut) : null;
@@ -266,7 +272,7 @@ export function createSewingUI({ itemId, top, editsRoom, find, putOn }: SewingUI
       showPanel = showLive(panel, {
         html() {
           const on = sewingAt(itemId);
-          const rolls = on ? [] : rollsHere().map((crate) => ({ id: crate.id, knit: boxOf(crate)!.knit! }));
+          const rolls = on ? [] : ownRolls().flatMap((id) => { const knit = knitOn(id); return knit ? [{ id, knit }] : []; });
           if (!rolls.some(({ id }) => id === roll)) roll = rolls[0]?.id ?? null;
           return sewingPanelHtml({
             on, own: !!on && ownAt(itemId) !== null, now: Date.now(), blocked: sewingBlocked(itemId), mayStop: !!on && mayCallOffSewing(on.sewing, editsRoom()), sure,
