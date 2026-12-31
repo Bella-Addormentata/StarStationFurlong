@@ -230,7 +230,7 @@ import { boardKindOf, readBoardScreen } from "./boardDoc";
 import { lookBoardPhotos } from "./boardPhotos";
 import { createBoardUI } from "./boardUI";
 import type { ChalkboardHandle } from "./chalkboardBuild";
-import type { CrtDeskHandle } from "./crtDeskBuild";
+import { deskPrograms, type CrtDeskHandle } from "./crtDeskBuild";
 import { createCrtDeskUI } from "./crtDeskUI";
 import { readDeskPlaces, readDrawerLocked, readPrinting, subscribeDeskGear } from "./deskGearDoc";
 import { createChalkboardUI } from "./chalkSession";
@@ -1074,11 +1074,13 @@ export class World {
     subscribeWallpaperLayout(() => this.reconcileWallpaper());
     // 🎨 #184: repaint air-hockey tables when their colour skins change.
     subscribeAirHockeyTheme(() => this.reconcileAirHockeyTheme());
-    // 🗄 Move the computer desks' items (webcam, headphones) when they move.
+    // 🗄 Move the computer desks' items (webcam, headphones) when they move,
+    // and list the programs that are on each computer.
     subscribeDeskGear(() => {
       for (const [itemId, desk] of this.crtDesks) {
         desk.setPlaces(readDeskPlaces(itemId));
         desk.setDrawerLocked(readDrawerLocked(itemId));
+        desk.setPrograms(deskPrograms(itemId));
         desk.setPrinting(readPrinting(itemId));
       }
     });

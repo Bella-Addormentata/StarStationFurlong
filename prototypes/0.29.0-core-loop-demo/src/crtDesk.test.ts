@@ -2,11 +2,13 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import ts from 'typescript';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
 import { FURNITURE_DEFS } from './furniture';
-import { CRT_DESK_APPS, CRT_DESK_SETTINGS } from './crtDeskBuild';
-import { SETTINGS_OPTIONS, lockPageText, paintSettingsOnTube } from './crtSettingsApp';
-import { CRT_SCREEN_H, CRT_SCREEN_W, LED_H, LED_W, crtClock, paintCrtLed, paintCrtScreen } from './crtDeskScreen';
+import { CRT_DESK_APPS, CRT_DESK_SETTINGS, deskHome, deskPrograms, deskRail } from './crtDeskBuild';
+import { SETTINGS_OPTIONS, lockPageText, paintSettingsOnTube, programLineText, programsPageText } from './crtSettingsApp';
+import { CRT_SCREEN_H, CRT_SCREEN_W, LED_H, LED_W, crtClock, idleAppsLine, paintCrtLed, paintCrtScreen } from './crtDeskScreen';
+import { bindDeskGearDoc, deskProgramKey, readProgramInstalled, resetDeskGearForTest, setDeskOwnerCheck, setProgramInstalled, subscribeDeskGear } from './deskGearDoc';
 import { dockScale } from './phoneDock';
 import { PIXEL_ICONS } from './pixelFont';
 
@@ -41,11 +43,11 @@ describe('the retro computer desk', () => {
     for (const a of CRT_DESK_APPS) expect(PIXEL_ICONS[a.icon]).toBeDefined();
   });
 
-  it('opens SETTINGS from the bar, not the rail: the drawer lock, then the displays', () => {
+  it('opens SETTINGS from the bar, not the rail: the drawer lock, the displays, then the programs', () => {
     expect(CRT_DESK_SETTINGS.rail).toBe(false);
     expect(PIXEL_ICONS[CRT_DESK_SETTINGS.icon]).toBeDefined();
     expect(CRT_DESK_APPS.map((a) => a.id)).not.toContain('settings');
-    expect(SETTINGS_OPTIONS.map((o) => o.id)).toEqual(['lock', 'displays']);
+    expect(SETTINGS_OPTIONS.map((o) => o.id)).toEqual(['lock', 'displays', 'programs']);
     for (const o of SETTINGS_OPTIONS) expect(PIXEL_ICONS[o.icon]).toBeDefined();
     // On the tube: the rail leaves SETTINGS off, the window names it, and
     // its page stays inside the glass.
@@ -140,6 +142,104 @@ describe('the retro computer desk', () => {
     phone.delete('dock-hidden');
     phone.delete('active');
     expect(onScreen(view)).toBe(false);
+  });
+});
+
+describe("the programs on a desk's computer", () => {
+  afterEach(() => resetDeskGearForTest());
+  const ALL = CRT_DESK_APPS.map((a) => a.id);
+  const ids = (apps: readonly { id: string }[]) => apps.map((a) => a.id);
+
+  it('are all of them until the owner removes one, on that desk alone', () => {
+    expect(deskPrograms('desk-1')).toEqual(ALL);
+    bindDeskGearDoc(new Y.Doc());
+    expect(deskPrograms('desk-1')).toEqual(ALL);
+    let told = 0;
+    subscribeDeskGear(() => { told++; });
+    expect(setProgramInstalled('desk-1', 'maps', false)).toBeNull();
+    expect(told).toBe(1);
+    expect(deskPrograms('desk-1')).toEqual(ALL.filter((id) => id !== 'maps'));
+    expect(deskPrograms('desk-2')).toEqual(ALL);
+    // Back again, at its own place; what is so already is not written again.
+    expect(setProgramInstalled('desk-1', 'maps', true)).toBeNull();
+    expect(setProgramInstalled('desk-1', 'maps', true)).toBeNull();
+    expect(told).toBe(2);
+    expect(deskPrograms('desk-1')).toEqual(ALL);
+  });
+
+  it("are the room owner's to pick", () => {
+    const doc = new Y.Doc();
+    bindDeskGearDoc(doc);
+    setDeskOwnerCheck(() => ({ ok: false, reason: 'NOT YOURS' }));
+    expect(setProgramInstalled('desk-1', 'maps', false)).toMatch(/OWNER/);
+    expect(doc.getMap('deskGear').size).toBe(0);
+    expect(programsPageText(false, 9)).toEqual({ over: expect.stringMatching(/ONLY THE ROOM'S OWNER/), under: null });
+    expect(programsPageText(true, 9).over).not.toMatch(/OWNER/);
+  });
+
+  it('removed at two computers at once are both gone, for everybody', () => {
+    const a = new Y.Doc();
+    const b = new Y.Doc();
+    bindDeskGearDoc(a);
+    setProgramInstalled('desk-1', 'maps', false);
+    bindDeskGearDoc(b);
+    setProgramInstalled('desk-1', 'games', false);
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+    for (const doc of [a, b]) {
+      bindDeskGearDoc(doc);
+      expect(deskPrograms('desk-1')).toEqual(ALL.filter((id) => id !== 'maps' && id !== 'games'));
+    }
+  });
+
+  it('a bad record removes nothing', () => {
+    const doc = new Y.Doc();
+    bindDeskGearDoc(doc);
+    const map = doc.getMap('deskGear');
+    for (const bad of [null, 'no', { itemId: 'desk-2', app: 'maps', installed: false }, { itemId: 'desk-1', app: 'games', installed: false }, { itemId: 'desk-1', app: 'maps', installed: 0 }]) {
+      map.set(deskProgramKey('desk-1', 'maps'), bad);
+      expect(readProgramInstalled('desk-1', 'maps')).toBe(true);
+    }
+  });
+
+  it('are what the side bar lists, with the one that is up, and the phone while it is docked', () => {
+    expect(ids(deskRail(['knit', 'sew'], 'knit', false))).toEqual(['knit', 'sew']);
+    // Removed while somebody is in it: listed until they leave it.
+    expect(ids(deskRail(['knit', 'sew'], 'maps', false))).toEqual(['maps', 'knit', 'sew']);
+    expect(ids(deskRail(['knit', 'sew'], 'settings', true))).toEqual(['phone', 'knit', 'sew']);
+    expect(ids(deskRail([], 'settings', false))).toEqual([]);
+  });
+
+  it('say what the computer starts with: the first of them, or SETTINGS', () => {
+    expect(deskHome(ALL)).toBe('phone');
+    expect(deskHome(['knit', 'sew'])).toBe('knit');
+    expect(deskHome([])).toBe('settings');
+    expect(programsPageText(true, 0).under).toMatch(/STARTS WITH SETTINGS/);
+    expect(programLineText({ id: 'phone', blurb: 'x' }, false)).toMatch(/dock/);
+    expect(programLineText({ id: 'maps', blurb: 'x' }, true)).toBe('x');
+  });
+
+  it('are named on the idle screen, as many as fit', () => {
+    expect(idleAppsLine(['KNIT', 'SEW'], 33)).toBe('APPS: KNIT · SEW');
+    expect(idleAppsLine([], 33)).toBe('NO PROGRAMS ON IT');
+    const all = idleAppsLine(CRT_DESK_APPS.map((a) => a.label), 33);
+    expect(all).toMatch(/^APPS: PHONE · MAPS · .* \+\d$/);
+    expect([...all].length).toBeLessThanOrEqual(33);
+  });
+
+  it('are painted inside the glass: a short side bar, an empty one, and the PROGRAMS page', () => {
+    for (const app of [null, 'settings', 'knit']) {
+      for (const programs of [[], ['knit', 'sew'], ALL]) {
+        const { surface, rects } = recorder();
+        const apps = [...deskRail(programs, app, false), CRT_DESK_SETTINGS];
+        paintCrtScreen(surface, { apps, app, docked: false, clock: '09:05', blink: true, paintApp: paintSettingsOnTube }, null);
+        expect(rects.length).toBeGreaterThan(50);
+        for (const r of rects) {
+          expect(r.x + r.w).toBeLessThanOrEqual(CRT_SCREEN_W);
+          expect(r.y + r.h).toBeLessThanOrEqual(CRT_SCREEN_H);
+        }
+      }
+    }
   });
 });
 
