@@ -65,7 +65,7 @@ it('ELECTRONICS is as they say', () => {
 });
 
 it('appears letter by letter, and is read line by line', () => {
-  const book = { skill: 'metalwork', vol: 2, title: 'Hot “metal”' } as const;
+  const book = { what: 'skill', skill: 'metalwork', vol: 2, title: 'Hot “metal”' } as const;
   const whole = typedOf(book, 1);
   expect(whole.split('\n').slice(0, 4)).toEqual(['Hot “metal”', 'METALWORK, VOLUME 2: LEVELS 25 TO 50', '', `1. ${linesOf(book)[0]}`]);
   expect([typedOf(book, 0), typedOf(book, -1), typedOf(book, 2) === whole, whole.startsWith(typedOf(book, 0.4))]).toEqual(['', '', true, true]);

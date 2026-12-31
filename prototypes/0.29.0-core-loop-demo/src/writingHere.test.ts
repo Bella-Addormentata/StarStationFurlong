@@ -23,14 +23,14 @@ const two = { skill: 'metalwork', vol: 2 } as const;
 
 it('takes its time, and is written once that is over', () => {
   const all = msToWrite(2, 40);
-  expect(manuscript(two, 40)).toEqual({ ...two, title: 'METALWORK 2', named: false, goal: 40, done: null, part: 0, left: all });
+  expect(manuscript(two, 40)).toEqual({ what: 'skill', ...two, title: 'METALWORK 2', named: false, goal: 40, done: null, part: 0, left: all });
   expect(writeOn(two, all / 4, 40)).toBe(false);
   expect(manuscript(two, 40)).toMatchObject({ part: 0.25, left: all * 0.75, done: null });
   expect([writeOn(two, all, 40), writeOn(two, 500, 40)]).toEqual([true, false]);
   const done = manuscript(two, 40);
-  expect([done, isWritten(done)]).toEqual([{ ...two, title: 'METALWORK 2', named: false, goal: 40, done: 40, part: 1, left: 0 }, true]);
+  expect([done, isWritten(done)]).toEqual([{ what: 'skill', ...two, title: 'METALWORK 2', named: false, goal: 40, done: 40, part: 1, left: 0 }, true]);
   // Another volume is another book, and one that they know nothing for can't be begun.
-  expect([manuscript({ ...two, vol: 1 }, 40).part, manuscript({ ...two, vol: 3 }, 40), writeOn({ ...two, vol: 3 }, 1000, 40)]).toEqual([0, { skill: 'metalwork', vol: 3, title: 'METALWORK 3', named: false, goal: null, done: null, part: 0, left: 0 }, false]);
+  expect([manuscript({ ...two, vol: 1 }, 40).part, manuscript({ ...two, vol: 3 }, 40), writeOn({ ...two, vol: 3 }, 1000, 40)]).toEqual([0, { what: 'skill', skill: 'metalwork', vol: 3, title: 'METALWORK 3', named: false, goal: null, done: null, part: 0, left: 0 }, false]);
 });
 
 it('goes on where it ended, once they are better', () => {

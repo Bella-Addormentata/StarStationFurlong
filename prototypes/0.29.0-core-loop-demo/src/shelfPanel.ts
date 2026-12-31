@@ -5,7 +5,7 @@
  */
 
 import type { BookKind } from './bookKinds';
-import { levelsWords, nameOfSkill, type Book } from './books';
+import { aboutWords, nameOfSkill, type Book } from './books';
 import { cargoList } from './cargo';
 import { coverImage } from './coverPaint';
 import { fullBar, letting, owesLine } from './cratePanel';
@@ -71,7 +71,7 @@ const copies = (n: number): string => (n > 1 ? ` · ${n} COPIES` : '');
 /** The books side by side, as they stand there: one that is pressed says what it is. */
 const covers = ({ on, at }: ShelfState): string => panelChips(on.map(({ kind, book, copies: n, read }) => panelChip(
   // (Three side by side, however long the word is.)
-  `<span style="display:flex; flex-direction:column; align-items:center; gap:3px; width:58px; font-size:9px; letter-spacing:0;">${coverImage(kind, 40) || '📖'}<span>${book ? nameOfSkill(book.skill) : 'A BOOK'}</span><span>${read ? '✓ ' : ''}${book ? `VOL. ${book.vol}` : ''}${n > 1 ? ` ×${n}` : ''}</span></span>`, `look:${kind}`, kind === at,
+  `<span style="display:flex; flex-direction:column; align-items:center; gap:3px; width:58px; font-size:9px; letter-spacing:0;">${coverImage(kind, 40) || '📖'}<span>${!book ? 'A BOOK' : book.what === 'skill' ? nameOfSkill(book.skill) : 'RECIPES'}</span><span>${read ? '✓ ' : ''}${!book ? '' : book.what === 'skill' ? `VOL. ${book.vol}` : `${book.things.length} IN IT`}${n > 1 ? ` ×${n}` : ''}</span></span>`, `look:${kind}`, kind === at,
 )));
 
 /** The one that the player looks at, and what they can do with it. */
@@ -84,7 +84,7 @@ function lookedAt({ on, at, arms }: ShelfState): string {
   return [
     panelLine(`<b>${esc(book.title)}</b>${copies(one.copies)}`, 'color:#e0e2ee;'),
     panelLine(`by ${esc(book.by.name)}`),
-    panelLine(`${nameOfSkill(book.skill)}, ${levelsWords(book)}`),
+    panelLine(esc(aboutWords(book))),
     reads ? panelLine(`Your fox is reading it: ${Math.floor(100 * part)}%`, PANEL_GOOD) : read ? panelLine('✓ READ', PANEL_GOOD) : part > 0 ? panelLine(`${Math.floor(100 * part)}% read`) : '',
     arms ? panelLine('To read it, set down first what is in your arms.') : '',
     panelChips([

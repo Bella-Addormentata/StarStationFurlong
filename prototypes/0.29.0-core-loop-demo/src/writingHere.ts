@@ -6,14 +6,14 @@
  * What of it others get to read is on paper (bookBench.ts). Pinned by writingHere.test.ts.
  */
 
-import { MAX_TITLE, VOLUMES, msToWrite, plainTitle, volumeOf, writesTo, type Book, type VolumeNo } from './books';
+import { MAX_TITLE, VOLUMES, msToWrite, plainTitle, volumeOf, writesTo, type SkillBook, type VolumeNo } from './books';
 import { storageOf } from './playersHere';
 import { SKILLS, type Skill } from './skills';
 import { skillLevel } from './skillsHere';
 
 const KEY = 'ssf-manuscripts';
 
-export type Which = Pick<Book, 'skill' | 'vol'>;
+export type Which = Pick<SkillBook, 'skill' | 'vol'>;
 interface Kept {
   /** How long they have been at it, ms. */
   ms: number;
@@ -47,6 +47,7 @@ function keep(which: Which, is: Kept): boolean {
 }
 
 export interface Manuscript extends Which {
+  what: 'skill';
   title: string;
   /** Has it a title of the player's own? */
   named: boolean;
@@ -66,7 +67,7 @@ export function manuscript(which: Which, level = skillLevel(which.skill)): Manus
   const goal = done === undefined ? now : Math.max(done, now ?? 0);
   const whole = goal === null ? Infinity : msToWrite(vol, goal);
   const written = done === undefined ? ms : Math.max(ms, msToWrite(vol, done));
-  return { skill, vol, title: title ?? plainTitle(which), named: title !== undefined, goal, done: done ?? null, part: Math.min(1, written / whole), left: goal === null ? 0 : Math.max(0, whole - written) };
+  return { what: 'skill', skill, vol, title: title ?? plainTitle({ what: 'skill', ...which }), named: title !== undefined, goal, done: done ?? null, part: Math.min(1, written / whole), left: goal === null ? 0 : Math.max(0, whole - written) };
 }
 export const isWritten = ({ goal, done }: Pick<Manuscript, 'goal' | 'done'>): boolean => goal !== null && done !== null && done >= goal;
 

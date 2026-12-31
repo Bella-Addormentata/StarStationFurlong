@@ -27,10 +27,16 @@ export function createDrawings<F extends string, T>({ key, field, most, as }: { 
     const is = as(what);
     return typeof id === 'string' && /^[\w-]{1,40}$/.test(id) && Number.isFinite(at) && is ? { id, at, [field]: is } as unknown as Kept<F, T> : null;
   };
+  /** What was stored when it was read last, and what that is: it is asked for again and again. */
+  let seen: { text: string; all: ReadonlyArray<Kept<F, T>> } | null = null;
   function all(): Array<Kept<F, T>> {
     try {
-      const had: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
-      return (Array.isArray(had) ? had : []).map(asKept).filter((one) => one !== null).sort((a, b) => b.at - a.at);
+      const text = localStorage.getItem(key) ?? '[]';
+      if (seen?.text !== text) {
+        const had: unknown = JSON.parse(text);
+        seen = { text, all: (Array.isArray(had) ? had : []).map(asKept).filter((one) => one !== null).sort((a, b) => b.at - a.at) };
+      }
+      return [...seen.all];
     } catch {
       return [];
     }

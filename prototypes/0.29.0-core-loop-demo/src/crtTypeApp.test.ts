@@ -8,9 +8,13 @@ vi.mock('./identity', () => ({ getPlayerId: () => 'Ann', getPlayerName: () => 'A
 vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key', hasStoredIdentity: () => true }));
 
 import type { CrtScreenSurface } from './crtDeskScreen';
-import { pageWords, paintTypeOnTube, printMs, printerWords, volumeWords } from './crtTypeApp';
+import { pageWords, paintTypeOnTube, printMs, printerWords, thingWords, volumeWords } from './crtTypeApp';
+import { KNITS } from './knitTestKit';
+import { thingKey } from './recipeBook';
+import { pickThing, recipeDraft, writeDown } from './recipeWriting';
 import { VOLUMES } from './books';
 import { callIt, manuscript, writeOn } from './writingHere';
+import { noteFound } from './yarnsFound';
 
 let store = new Map<string, string>();
 beforeEach(() => {
@@ -41,9 +45,24 @@ it('and under the page is what there is to know of it', () => {
   expect(says(50)).toBe('ALL OF IT IS WRITTEN. IT HELPS UP TO LEVEL 50.');
 });
 
+it('📒 a recipe book is of what they pick', () => {
+  const says = (writing = false): string => pageWords(recipeDraft(), writing, 0);
+  const mix = { yarn: { cotton: 4, iron: 1, copper: 1 } };
+  expect([says(), thingWords(mix, 0), thingWords({ knit: { ...KNITS[0], name: 'Stars' } }, 0.5), thingWords(mix, 1)]).toEqual([
+    'PICK WHAT IS IN IT: UP TO 6 OF THE YARNS THAT YOU FOUND AND OF WHAT YOU DREW WITH KNIT-CAD AND SEW-CAD.', 'YARN: OXBLOOD AND VERDIGRIS TWEED COTTON YARN', 'KNIT: STARS, 50%', 'YARN: OXBLOOD AND VERDIGRIS TWEED COTTON YARN, ✓',
+  ]);
+  noteFound(mix.yarn);
+  noteFound({ cotton: 4, gold: 1, iron: 1 });
+  for (const yarn of [mix.yarn, { cotton: 4, gold: 1, iron: 1 }]) pickThing(thingKey({ yarn }));
+  expect(says()).toBe('WHOEVER READS IT CAN MAKE THAT, TOO. 2 MINUTES TO GO.');
+  writeDown(30_000);
+  expect(says(true)).toBe('25%, 2 MINUTES TO GO, WHILE YOU SIT HERE. HITTING KEYS HELPS A LITTLE.');
+  writeDown(90_000);
+  expect(says()).toBe('ALL OF IT IS WRITTEN. WHOEVER READS IT CAN MAKE THAT, TOO.');
+});
+
 it('the printer says what it is short of', () => {
-  const [none, done] = [manuscript(which, 40), (writeOn(which, Infinity, 40), manuscript(which, 40))];
-  expect([printerWords('away', 9, done), printerWords('locked', 9, done), printerWords('ready', 9, none), printerWords('ready', 1, done), printerWords('ready', 2, done)]).toEqual([
+  expect([printerWords('away', 9, 2), printerWords('locked', 9, 2), printerWords('ready', 9, null), printerWords('ready', 1, 2), printerWords('ready', 2, 2)]).toEqual([
     'IT IS IN THE DRAWER. PUT IT ON THE DESK', 'IT IS IN THE DRAWER, AND THAT IS LOCKED', 'THERE IS NOTHING TO PRINT YET', 'THIS ONE TAKES 2 STACKS OF PAPER. A WORKBENCH MAKES PAPER OF COTTON', '',
   ]);
   expect([printMs(1), printMs(4)]).toEqual([5500, 13_000]);

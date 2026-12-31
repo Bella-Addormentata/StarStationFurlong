@@ -19,6 +19,12 @@ export const foundYarns = (): Recipe[] => drawings.all().map(({ mix }) => ({ nee
 /** Does the player know this yarn: by a recipe that every machine has, or by one of their own? */
 export const isKnownYarn = (yarn: YarnKind, found: readonly Recipe[] = foundYarns()): boolean => [...RECIPES, ...found].some((one) => one.yarn === yarn);
 
+/** 📒 They have read of it in a book (recipesHere.ts). False if there is no room for it: none that they found themselves goes for it. */
+export function noteTold(mix: Mix, now = Date.now()): boolean {
+  const made = spun(mix);
+  return made !== null && (isKnownYarn(made.yarn) || typeof drawings.keep(mix, null, now) === 'object');
+}
+
 /** They found that this makes something. True if it is new to them. (Once there are as many as there can be, the first one goes.) */
 export function noteFound(mix: Mix, now = Date.now()): boolean {
   const made = spun(mix);

@@ -4,7 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { PAPER, isBook, isPages, isPrint, printInfo } from './bookKinds';
-import { CARD, LEAST_LEVELS, VOLUMES, asBook, bookIn, helpsWords, kindOfBook, minutesWords, msToRead, msToWrite, plainTitle, volumeOf, writesTo, type Book } from './books';
+import { CARD, LEAST_LEVELS, VOLUMES, asBook, bookIn, helpsWords, kindOfBook, minutesWords, msToRead, msToWrite, plainTitle, volumeOf, writesTo, type SkillBook } from './books';
 import { asCargo, cargoInfo, cargoList, unitsWords } from './cargo';
 import { KNITS } from './knitTestKit';
 import { noMaterials } from './moduleBuild';
@@ -14,7 +14,7 @@ import { plain } from './yarn';
 
 const [, , ISLE] = KNITS;
 const ann = { key: 'ann-key', name: 'Ann' };
-const book = (over: Partial<Book> = {}): Book => ({ what: 'skill', skill: 'metalwork', vol: 2, to: 45, title: 'Hot metal', by: ann, ...over });
+const book = (over: Partial<SkillBook> = {}): SkillBook => ({ what: 'skill', skill: 'metalwork', vol: 2, to: 45, title: 'Hot metal', by: ann, ...over });
 const copy = <T>(of: T): T => JSON.parse(JSON.stringify(of)) as T;
 
 describe('the name of a book', () => {
@@ -57,7 +57,7 @@ it('a record of one is only what makes sense', () => {
     { ...book(), by: null }, { ...book(), cover: 'leather' }, { ...book(), cover: null }]) expect(asBook(wrong)).toBeNull();
   expect(asBook({ ...book(), title: '  ' })!.title).toBe('METALWORK 2');
   expect([...asBook({ ...book(), title: 'x'.repeat(500) })!.title].length).toBeLessThanOrEqual(32);
-  expect(plainTitle({ skill: 'tailoring', vol: 4 })).toBe('TAILORING 4');
+  expect(plainTitle({ what: 'skill', skill: 'tailoring', vol: 4 })).toBe('TAILORING 4');
 });
 
 describe('a count with books in it', () => {
@@ -81,7 +81,7 @@ describe('writing and reading', () => {
     expect(VOLUMES.map(({ vol, from, to }) => [vol, from, to])).toEqual([[1, 0, 25], [2, 25, 50], [3, 50, 75], [4, 75, 100]]);
     for (const { vol, hours, paper } of VOLUMES) expect([volumeOf(vol).vol, hours, paper]).toEqual([vol, 2 ** vol, vol]);
     // A minute is an hour of the game's; the first takes a couple of those, and to read it one.
-    expect([msToWrite(1, 25), msToRead({ vol: 1, to: 25 }), msToWrite(4, 100)]).toEqual([120_000, 60_000, 960_000]);
+    expect([msToWrite(1, 25), msToRead({ what: 'skill', vol: 1, to: 25 }), msToWrite(4, 100)]).toEqual([120_000, 60_000, 960_000]);
     // One that goes only half as far takes half as long.
     expect(msToWrite(3, 60) * 2.5).toBeCloseTo(msToWrite(3, 75));
   });

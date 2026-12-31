@@ -28,8 +28,8 @@ import { learn, piecesOf, skillLevel } from './skillsHere';
 
 const NOW = 20_800 * 24 * 3_600_000;
 const KIND: BookKind = 'bookaaaaaaaaaaaa';
-const two = (to = 45) => ({ skill: 'metalwork', vol: 2, to }) as const;
-const one = { skill: 'metalwork', vol: 1, to: 25 } as const;
+const one = { what: 'skill', skill: 'metalwork', vol: 1, to: 25, title: 'Hot metal', by: { key: 'ann', name: 'Ann' } } as const;
+const two = (to = 45) => ({ ...one, vol: 2, to }) as const;
 const deps = { decode: () => null, isWelcome: () => false, file: () => undefined, now: () => NOW } as unknown as Parameters<typeof listThingsHere>[0];
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: NOW });
