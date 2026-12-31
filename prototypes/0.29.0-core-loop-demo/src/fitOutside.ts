@@ -454,12 +454,13 @@ export class FitOutside {
 
   dispose(): void {
     this.isDone = true;
+    const has = this.hands.length > 0 || this.work !== null;
     this.dropWork();
     for (const site of [...this.sites.values()]) this.drop(site);
     for (const arc of this.arcs.values()) arc.dispose();
     this.arcs.clear();
     this.group.removeFromParent();
-    if (this.hands.length > 0) this.deps.carries(null);
+    if (has) this.deps.carries(null);
     this.hands = [];
     this.deps.rooms.close();
   }

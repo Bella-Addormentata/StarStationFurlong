@@ -120,6 +120,19 @@ describe('building by hand', () => {
     expect(said.at(-1)).toMatch(/^It is on\./);
   });
 
+  it('🚪 whoever goes in while they fit the last part that they have holds nothing any more, for the others either', async () => {
+    builds.press();
+    over();
+    for (let i = 0; i < 3; i++) {
+      builds.press();
+      await weld();
+    }
+    builds.press();
+    expect(carried.at(-1)).toEqual({ kinds: [], at: { job: 'module-a', no: expect.any(Number) } });
+    builds.dispose();
+    expect([carried.at(-1), on().length, left('squaretube')]).toEqual([null, 3, 6]);
+  });
+
   it('🖱️ the pointer finds the ghosts, and then the spots', () => {
     builds.press();
     goTo(9.5, 1.7, -8);
