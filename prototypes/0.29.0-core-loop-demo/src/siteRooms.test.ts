@@ -79,6 +79,17 @@ it('🏗️ has the build of a room next door, where that is and what door it ha
   expect(wanted.at(-1)).toEqual([]);
 });
 
+it('🪢 has a room on the line that a hose goes to, however far off that is', () => {
+  const { wanted } = lineTo({});
+  bindModuleBuildDoc(new Y.Doc(), 'lock');
+  atlas.poses = [...Array.from({ length: 5 }, (_, i) => pose(`m${i}`, 5 + i)), pose('far', 90)];
+  const rooms = siteRooms('lock', HATCH);
+  rooms.call(['lock', 'far']);
+  rooms.call(['far']);
+  rooms.call(['m4']);
+  expect(wanted).toEqual([['m0', 'm1', 'm2', 'm3'], ['far', 'm0', 'm1', 'm2'], ['m4', 'far', 'm0', 'm1']]);
+});
+
 it('without a line there is the own room alone', () => {
   bindModuleBuildDoc(new Y.Doc(), 'lock');
   atlas.poses = [pose('next', 8)];

@@ -49,7 +49,7 @@ const crateWith = (id: string, cargo: SomeCargo): void => {
   noteCrateCount(id, 'stock', { in: { ...noOre(), ...cargo }, out: noOre() });
 };
 const outside = (over: Partial<FitDeps> = {}): FitOutside => new FitOutside({
-  rooms: { now: (): RoomOutside[] => [{ room: 'lock', name: 'The lock', doc, at: { x: 0, z: 0, rotY: 0 }, door: (id) => (id === 'east' ? { wall: 'x+', lateral: 0, half } : null) }], close },
+  rooms: { now: (): RoomOutside[] => [{ room: 'lock', name: 'The lock', doc, at: { x: 0, z: 0, rotY: 0 }, door: (id) => (id === 'east' ? { wall: 'x+', lateral: 0, half } : null) }], call: () => {}, close },
   at: () => at, atHatch: () => isAtHatch, people: () => people, say: (text) => void said.push(text), solid: (bodies) => void solid.push(...bodies), carries: (one) => void carried.push(one), ...over,
 });
 const on = (): number[] => [...(sitesIn(doc)[0]?.record.fitted ?? [])];

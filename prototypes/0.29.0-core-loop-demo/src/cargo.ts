@@ -10,7 +10,8 @@
  *
  * ⚙️ So are metal blocks, which a WORKSHOP casts, and what players cut out of those on a LATHE and a MILL (machining.ts):
  * nozzles, engine bells, gas cylinders, valves, and the neck rings of space suits. 📜 And so are the panels and tubes that they make of
- * building materials on a SHEET ROLLER and a PIPE BENDER.
+ * building materials on a SHEET ROLLER and a PIPE BENDER. 🪢 And hoses, which a WORKBENCH makes and players in space suits fit
+ * between two modules (hoseLine.ts).
  *
  * All of it is counted alike, a unit each. A building material takes two or three units of
  * ore (workshop.ts), so whoever makes them first has fewer crates to haul.
@@ -28,7 +29,7 @@ import type { ListedKind, MadeKind, OreCount, OreKind, SomeOre } from './ore';
  *  `copper` is the ore there. */
 export type PartKind = Exclude<MaterialKind, 'copper'> | 'pipe';
 /** 🔌 What goes into the harder machines, beside building materials: ⚙️ all but the first two are of metal (machining.ts). */
-export type GadgetKind = 'motor' | 'board' | 'block' | 'nozzle' | 'bell' | 'cylinder' | 'valve' | 'ring' | 'panel' | 'squaretube' | 'roundtube';
+export type GadgetKind = 'motor' | 'board' | 'block' | 'nozzle' | 'bell' | 'cylinder' | 'valve' | 'ring' | 'panel' | 'squaretube' | 'roundtube' | 'hose';
 /** (All but 🧵 yarn and 🧶 rolls of fabric, of which there are too many kinds for a list.) */
 export type ListedCargo = ListedKind | PartKind | GadgetKind;
 export type CargoKind = OreKind | ListedCargo;
@@ -70,6 +71,7 @@ export const GADGETS: ReadonlyArray<CargoInfo & { kind: GadgetKind; icon: string
   { kind: 'panel', gadget: true, icon: '📜', one: 'flat panel', many: 'flat panels', css: '#dfe8f2' },
   { kind: 'squaretube', gadget: true, icon: '🔲', one: 'square tube', many: 'square tubes', css: '#b7c9dc' },
   { kind: 'roundtube', gadget: true, icon: '↪️', one: 'round tube', many: 'round tubes', css: '#eca988' },
+  { kind: 'hose', gadget: true, icon: '🪢', one: 'hose', many: 'hoses', css: '#8fb8c8' },
 ];
 export const isGadget = (kind: unknown): kind is GadgetKind => GADGETS.some((one) => one.kind === kind);
 

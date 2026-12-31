@@ -1,6 +1,6 @@
 /**
  * 🔌 What motors and control boards look like, wherever they are to be seen: on the ELECTRONICS BENCH that makes them
- * (electronicsBuild.ts), and in a crate (crateBuild.ts). ⚙️ And metal blocks, what is cut out of those, 📜 and the panels and tubes of a hull (machining.ts).
+ * (electronicsBuild.ts), and in a crate (crateBuild.ts). ⚙️ And metal blocks, what is cut out of those, 📜 and the panels and tubes of a hull (machining.ts), 🪢 and a hose (hoseLine.ts).
  */
 
 import * as THREE from 'three';
@@ -140,6 +140,17 @@ function roundTubeShape(length: number, height: number): THREE.BufferGeometry {
   return mergeGeometries([...legs, ...ends, inColor(new THREE.TorusGeometry(turn, r, 14, 18, Math.PI).rotateZ(-Math.PI / 2).rotateX(Math.PI / 2).translate(from + leg, r, 0), 0xe09a74)]);
 }
 
+/** 🪢 A hose, coiled up flat, with a coupling of brass at either end. */
+function hoseShape(length: number, height: number): THREE.BufferGeometry {
+  const r = height * 0.27;
+  const ring = (wide: number, y: number, color: number, turn = 0): THREE.BufferGeometry => inColor(new THREE.TorusGeometry(wide, r, 8, 30).rotateX(Math.PI / 2).rotateZ(turn).translate(0, y, 0), color);
+  const wide = length / 2 - r;
+  const end = (x: number, z: number, y: number): THREE.BufferGeometry[] => [
+    inColor(new THREE.CylinderGeometry(r * 1.5, r * 1.5, length * 0.13, 6).rotateZ(Math.PI / 2).translate(x, y, z), 0xd9a94a), inColor(new THREE.CylinderGeometry(r * 0.95, r * 0.95, length * 0.06, 10).rotateZ(Math.PI / 2).translate(x + length * 0.09, y, z), 0xf0c873),
+  ];
+  return mergeGeometries([ring(wide, r, 0x33414d), ring(wide * 0.94, r * 2.7, 0x3d4d5a, 0.03), ring(wide * 0.68, r, 0x33414d), ring(wide * 0.62, r * 2.6, 0x3d4d5a), ...end(-length * 0.1, 0, r * 1.5), ...end(-length * 0.06, r * 3.4, r * 2.6)]);
+}
+
 /** Lying along x, standing on y = 0. Their colors are in them (gadgetSkin). */
 export const GADGET_SHAPES: Readonly<Record<GadgetKind, (length: number, height: number) => THREE.BufferGeometry>> = {
   motor: motorShape, board: (length, height) => boardShape(length, height),
@@ -147,6 +158,6 @@ export const GADGET_SHAPES: Readonly<Record<GadgetKind, (length: number, height:
   nozzle: (length, height) => turnedShape('nozzle', 0xc7ced6, 0x6d5a4e, length, height),
   bell: (length, height) => turnedShape('bell', 0xb98a5e, 0x5a4a42, length, height),
   cylinder: (length, height) => turnedShape('cylinder', 0x7fb7d6, 0x3a4454, length, height),
-  ring: ringShape, panel: panelShape, squaretube: squareTubeShape, roundtube: roundTubeShape,
+  ring: ringShape, panel: panelShape, squaretube: squareTubeShape, roundtube: roundTubeShape, hose: hoseShape,
 };
 export const gadgetSkin = (): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.25 });

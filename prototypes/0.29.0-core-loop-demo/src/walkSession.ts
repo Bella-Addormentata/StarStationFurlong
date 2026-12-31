@@ -11,6 +11,8 @@
  * 🧑‍🏭 And they build modules by hand out there (fitOutside.ts): G takes parts at the hatch, sets one in at its ghost, and welds it on while it is
  * held. A click on the ghost and a button held down on the glowing spots do the same.
  *
+ * 🪢 And they fit hoses between the modules (hoseOutside.ts): H, or the button for it, does what comes next, and a click works each of a hose's parts.
+ *
  * 📻 With the gauges is the readout of their radio (radioReadout.ts): 1 to 9 pick a channel, 0 turns it off, and M mutes them.
  *
  * What the thrusters burn is out of the cylinders of the suit, and written down as they go (suitDoc.ts). The way home always works.
@@ -23,6 +25,8 @@ import { setCutterShot, cutterShot } from './cutterView';
 import { FitOutside, type Target } from './fitOutside';
 import type { FurnitureItem } from './furniture';
 import type { FitSaid } from './handFitting';
+import type { FindSpot } from './cratesHere';
+import { HoseOutside, type HoseTarget } from './hoseOutside';
 import { hatchSpot } from './hatchSpot';
 import { DOOR_AT, hatchDeskOf } from './hatchBuild';
 import { sideOf, type HatchPart } from './hatchParts';
@@ -41,7 +45,7 @@ import { minutesWords } from './suit';
 import type { SuitOn } from './suitBuild';
 import { gasIn, noteGasIn } from './suitDoc';
 import { suitOn } from './suitsHere';
-import { WalkView, type Other } from './walkView';
+import { WalkView, pawsOf, type Other } from './walkView';
 import { setOwnWalk } from './walkTick';
 import { createWalkSound, type WalkSound } from './walkSound';
 
@@ -67,8 +71,11 @@ export interface WalkDeps {
   people(): readonly Other[];
   /** They changed it out there. */
   tookLine(line: Line): void;
-  /** What they have with them for a module that they build by hand, for the others (fitOutside.ts). */
+  /** What they have with them for a module that they build by hand (fitOutside.ts), and 🪢 the hose (hoseOutside.ts), for the others. */
   fits(said: FitSaid | null): void;
+  /** Where a crate finds a place in the airlock, and may they edit that? */
+  find: FindSpot;
+  edits(): boolean;
 }
 
 /** How high and how low one is past everything there is. */
@@ -107,6 +114,7 @@ const OWN_KEYS: Readonly<Record<string, string>> = { KeyE: 'in', KeyV: 'view', K
 const CLICK = 6;
 const TOO_FAR = 'Go to the hatch first.';
 const FIT = 'KeyG';
+const HOSE = 'KeyH';
 
 const STYLE = `
 #walk-ui { position:absolute; inset:0; pointer-events:auto; touch-action:none; outline:none; cursor:grab; color:${INK.amber}; font-family:'SF Mono','Monaco','Consolas',monospace; user-select:none; -webkit-user-select:none; }
@@ -159,7 +167,7 @@ export interface WalkSession {
   dispose(): void;
 }
 
-export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, people, tookLine, fits }: WalkDeps): WalkSession {
+export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, people, tookLine, fits, find, edits }: WalkDeps): WalkSession {
   const station = stationOutside(roomId);
   const { around, reel, hull } = outsideOf(hatch, station.bodies);
   const desk = hatchDeskOf(station.group.children.find(({ userData }) => userData.hatch === hatch.id));
@@ -180,10 +188,10 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
   root.id = 'walk-ui';
   root.tabIndex = 0;
   root.setAttribute('role', 'application');
-  root.setAttribute('aria-label', 'Out in space. W, A, S, D, R and F push, the arrow keys turn, X brakes, Q pulls in on the rope, E goes in at the hatch, C holds on at its lever, its valve and the ends of the lines, G takes parts for a module there, sets one in at its place and welds it on while it is held, V changes the view, 1 to 9 pick a channel of the radio, 0 turns it off, M mutes you, Escape flies home.');
+  root.setAttribute('aria-label', 'Out in space. W, A, S, D, R and F push, the arrow keys turn, X brakes, Q pulls in on the rope, E goes in at the hatch, C holds on at its lever, its valve and the ends of the lines, G takes parts for a module there, sets one in at its place and welds it on while it is held, H takes a hose there, clips it on at a port of a module and turns its valve, V changes the view, 1 to 9 pick a channel of the radio, 0 turns it off, M mutes you, Escape flies home.');
   root.innerHTML = `<style>${STYLE}</style>
     <div class="visor"></div>
-    <div class="box does"><button type="button" class="go" data-act="in" hidden>GO IN (E)</button><button type="button" data-act="take" class="go take" hidden>TAKE PARTS (G)</button><button type="button" data-act="hold" class="desk" hidden>HOLD ON (C)</button><button type="button" data-act="pull" class="pull">PULL IN (Q)</button><button type="button" data-act="home">FLY HOME (ESC)</button><button type="button" data-act="view">VISOR (V)</button></div>
+    <div class="box does"><button type="button" class="go" data-act="in" hidden>GO IN (E)</button><button type="button" data-act="take" class="go take" hidden>TAKE PARTS (G)</button><button type="button" data-act="hose" class="go hoses" hidden>TAKE A HOSE (H)</button><button type="button" data-act="hold" class="desk" hidden>HOLD ON (C)</button><button type="button" data-act="pull" class="pull">PULL IN (Q)</button><button type="button" data-act="home">FLY HOME (ESC)</button><button type="button" data-act="view">VISOR (V)</button></div>
     <div class="say"></div>
     <div class="stack"><div class="box gauges">
       <div><span>🌬️ AIR</span><span class="air"></span></div><div class="bar"><i class="airBar"></i></div>
@@ -194,12 +202,13 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
     <div class="box fit" hidden>
       <div><span class="site"></span><span class="percent"></span></div><div class="bar"><i class="siteBar"></i></div>
       <div class="step"></div><div class="needs"></div><div class="has"></div>
-    </div></div>
+    </div>
+    <div class="box fit hose" hidden></div></div>
     <div class="box pad">${PAD.map(([code, sign, name]) => `<button type="button" data-hold="${code}" aria-label="${name}">${sign}</button>`).join('')}</div>
     <div class="hush" role="status" aria-live="polite"></div>
     <div class="dark" style="opacity:1"></div>`;
   const part = (name: string): HTMLElement => root.querySelector<HTMLElement>(`.${name}`)!;
-  const [says, hush, dark, airIs, airBar, gasIs, gasBar, speedIs, offIs, inButton, deskButton, pullButton, takeButton, fitBox, siteIs, percentIs, siteBar, stepIs, needsIs, hasIs] = ['say', 'hush', 'dark', 'air', 'airBar', 'gas', 'gasBar', 'speed', 'off', 'go', 'desk', 'pull', 'take', 'fit', 'site', 'percent', 'siteBar', 'step', 'needs', 'has'].map(part);
+  const [says, hush, dark, airIs, airBar, gasIs, gasBar, speedIs, offIs, inButton, deskButton, pullButton, takeButton, fitBox, siteIs, percentIs, siteBar, stepIs, needsIs, hasIs, hoseButton, hoseBox] = ['say', 'hush', 'dark', 'air', 'airBar', 'gas', 'gasBar', 'speed', 'off', 'go', 'desk', 'pull', 'take', 'fit', 'site', 'percent', 'siteBar', 'step', 'needs', 'has', 'hoses', 'hose'].map(part);
   const say = (text: string, lasts = SAY_MS): void => {
     says.textContent = hush.textContent = text;
     sayUntil = performance.now() + lasts;
@@ -225,27 +234,41 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
     else if (what === 'home') flyHome();
     else if (what === 'view') look();
     else if (what === 'hold') stepUp();
-    else if (what === 'take') fit.press();
+    else if (what === 'take') pressFit();
+    else if (what === 'hose') hoses.press();
   };
 
   // ── 🧑‍🏭 The modules that are being built ──────────────────────────────────────
 
+  const rooms = siteRooms(roomId, around.door);
+  let has: { fit: FitSaid | null; hose: FitSaid['hose'] | null } = { fit: null, hose: null };
+  const carries = (more: Partial<typeof has>): void => {
+    has = { ...has, ...more };
+    const said = has.fit || has.hose ? { kinds: [], ...has.fit, ...(has.hose && { hose: has.hose }) } : null;
+    view.carry(said);
+    fits(said);
+    sound?.clank();
+  };
   const fit = new FitOutside({
-    rooms: siteRooms(roomId, around.door), at: () => walk.at, atHatch: () => atHatch(walk, around), people, say,
+    rooms, at: () => walk.at, atHatch: () => atHatch(walk, around), people, say,
     solid(bodies) {
       station.bodies.push(...bodies);
       Object.assign(around, lanesAround(station.bodies));
     },
-    carries(said) {
-      view.carry(said);
-      fits(said);
-      sound?.clank();
-    },
+    carries: (said) => carries({ fit: said }),
   });
-  station.group.add(fit.group);
+  // 🪢 …and the hoses.
+  const hoses = new HoseOutside({
+    roomId, rooms, me: () => walk, atHatch: () => atHatch(walk, around), people, paws: pawsOf, say, far: around.far,
+    carries: (said) => carries({ hose: said }), isBusy: () => has.fit !== null, find, edits,
+  });
+  station.group.add(fit.group, hoses.group);
+  /** G, but not with a hose in their paws. */
+  const pressFit = (): void => (hoses.has ? say('You have a hose in your paws: clip it on first, or go in once to put it back.') : fit.press());
   /** The pointer that they hold down to weld, and on which spot it is. */
   let welds: { id: number; at: PointerEvent; spot: number } | null = null;
-  const targetAt = (e: MouseEvent): Target | null => (walk.home ? null : fit.pick(rayTo(e).ray));
+  const targetAt = (e: MouseEvent): Target | null => (walk.home || hoses.has ? null : fit.pick(rayTo(e).ray));
+  const hoseAt = (e: MouseEvent): HoseTarget | null => (walk.home ? null : hoses.pick(rayTo(e).ray));
 
   // ── 🖐️ What there is to work on the hull ───────────────────────────────────
 
@@ -274,6 +297,15 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
     if (!atHatch(walk, around)) return say(TOO_FAR);
     if (hatchDoes(shown()).some((does) => does.act === part && does.why === null)) works[part]();
     say(wordsOf(part), 4000);
+  };
+  /** The part of a hose that a mouse is on. */
+  let onHose = '';
+  const pointHose = (at: HoseTarget | null): void => {
+    const is = JSON.stringify(at);
+    if (is === onHose) return;
+    onHose = is;
+    const words = hoses.point(at);
+    if (words) say(words, 4000);
   };
   let pointed: HatchPart | null = null;
   const pointAt = (part: HatchPart | null): void => {
@@ -335,16 +367,19 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
     } else if (holdsOn) {
       // (The arrow keys go between the parts. Whoever flies on lets go of it.)
       const goesOn = HELD[e.code] && !e.code.startsWith('Arrow');
-      if (!goesOn && !['Escape', 'KeyC', 'KeyE', FIT].includes(e.code)) return;
+      if (!goesOn && !['Escape', 'KeyC', 'KeyE', FIT, HOSE].includes(e.code)) return;
       letGoOfIt();
       if (goesOn) held.add(e.code);
       else if (e.code === 'KeyE') goIn();
-      else if (e.code === FIT) fit.press();
+      else if (e.code === FIT) pressFit();
+      else if (e.code === HOSE) hoses.press();
     } else if (e.key === 'Escape') flyHome();
     else if (OWN_KEYS[e.code]) { if (!e.repeat) act(OWN_KEYS[e.code]); }
     else if (e.code === FIT) {
-      if (!e.repeat && !walk.home) fit.press();
+      if (!e.repeat && !walk.home) pressFit();
       held.add(FIT);
+    } else if (e.code === HOSE) {
+      if (!e.repeat && !walk.home) hoses.press();
     } else if (HELD[e.code] || BRAKE.includes(e.code) || e.code === 'KeyQ') held.add(e.code);
     else return;
     e.preventDefault();
@@ -376,7 +411,10 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
     if (welds?.id === e.pointerId) welds.at = e;
     else if (!drag && !holdsOn && e.pointerType === 'mouse') {
       pointAt((e.target === root && atHatch(walk, around) && desk?.pick(rayTo(e))) || null);
-      if (!pointed) root.classList.toggle('points', e.target === root && targetAt(e) !== null);
+      const target = !pointed && e.target === root ? targetAt(e) : null;
+      const hose = !pointed && !target && e.target === root ? hoseAt(e) : null;
+      pointHose(hose);
+      if (!pointed) root.classList.toggle('points', target !== null || hose !== null);
     }
     if (drag?.id !== e.pointerId) return;
     // (As if one took hold of what one sees.)
@@ -397,6 +435,10 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
     const target = part ? null : targetAt(e);
     if (part) workOn(part);
     else if (target?.what === 'ghost') fit.place(target.no);
+    else if (!target) {
+      const hose = hoseAt(e);
+      if (hose) hoses.click(hose);
+    }
   };
   const onClick = (e: MouseEvent): void => {
     e.stopPropagation();
@@ -409,6 +451,7 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
   let looksAway = false;
   /** The button of the gamepad that is G is down. */
   let padFits = false;
+  let padHose = false;
   /** What the keys, the buttons, the pointer and a gamepad ask for. */
   const asked = (dt: number): Asks => {
     if (holdsOn) return NOTHING;
@@ -436,9 +479,12 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
       asks.pull ||= press(2) > 0.5;
       if (press(1) > 0.5 && atHatch(walk, around)) goesIn = true;
       const fits = press(3) > 0.5;
-      if (fits && !padFits && !walk.home) fit.press();
+      if (fits && !padFits && !walk.home) pressFit();
       padFits = fits;
-      // 📻 Its cross: ◂ and ▸ change the channel, ▾ mutes.
+      // 🪢 Its cross: ▴ is H. 📻 ◂ and ▸ change the channel, ▾ mutes.
+      const hose = press(12) > 0.5;
+      if (hose && !padHose && !walk.home) hoses.press();
+      padHose = hose;
       const cross = [14, 15, 13].find((i) => press(i) > 0.5) ?? null;
       if (cross !== null && cross !== crossWas) {
         if (cross === 13) pressRadioKey({ code: 'KeyM', repeat: false });
@@ -447,15 +493,16 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
       crossWas = cross;
     }
     // (What they carry has to be pushed along, too.)
-    for (const way of ['ahead', 'right', 'up'] as const) asks[way] *= fit.push;
+    for (const way of ['ahead', 'right', 'up'] as const) asks[way] *= fit.push * hoses.push;
     // They hold on to what they are fitting, get near it, and look at it until they look elsewhere themselves.
     const spot = fit.worksAt;
     if (!spot) {
       looksAway = false;
       // Where it goes, if they were too far from there: they turn to that, unless they look around themselves.
-      if (fit.sought) {
-        const to = turnsTo(walk, fit.sought, 1.8 * dt);
-        if (Math.abs(asks.turn) + Math.abs(asks.tilt) > 0.004 || Math.abs(to.turn) + Math.abs(to.tilt) < 0.004) fit.sought = null;
+      const sought = fit.sought ?? hoses.sought;
+      if (sought) {
+        const to = turnsTo(walk, sought, 1.8 * dt);
+        if (Math.abs(asks.turn) + Math.abs(asks.tilt) > 0.004 || Math.abs(to.turn) + Math.abs(to.tilt) < 0.004) fit.sought = hoses.sought = null;
         else Object.assign(asks, to);
       }
     } else {
@@ -479,8 +526,25 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
     sound?.warn();
     say(text, 8000);
   };
+  const tellOfHose = (): boolean => {
+    const [is, button] = holdsOn || walk.home ? [null, null] : [hoses.words(), hoses.button];
+    hoseButton.hidden = button === null;
+    if (button) show(hoseButton, button);
+    hoseBox.hidden = is === null;
+    if (!is) return false;
+    const rows = [[is.name, is.state], ...is.rows];
+    const key = JSON.stringify(rows);
+    if (hoseBox.dataset.shows === key) return true;
+    hoseBox.dataset.shows = key;
+    hoseBox.replaceChildren(...rows.map((row) => {
+      const line = document.createElement('div');
+      line.append(...row.map((text) => Object.assign(document.createElement('span'), { textContent: text })));
+      return line;
+    }));
+    return true;
+  };
   const tellOfSite = (): void => {
-    const is = holdsOn || walk.home ? null : fit.words();
+    const is = tellOfHose() || holdsOn || walk.home ? null : fit.words();
     fitBox.hidden = is === null;
     takeButton.hidden = !is?.mayTake;
     if (!is) return;
@@ -546,7 +610,12 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
       if (suitOn() !== stand) return true;
       if (holdsOn) walk.v = { x: 0, y: 0, z: 0 };
       const there = stepWalk(walk, asked(dt), dt, around);
-      if (walk.home) letGoOfIt();
+      if (walk.home) {
+        letGoOfIt();
+        // (The suit flies them, and no hose is to hold them back.)
+        hoses.drop();
+      }
+      hoses.hold(walk);
       if (holdsOn) at.update(dt);
       if (walk.bump > 0.4) sound?.bump(walk.bump);
       sound?.tick(walk.burn ? Math.hypot(walk.burn.x, walk.burn.y, walk.burn.z) : 0, fit.isWelding);
@@ -560,6 +629,7 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
         if (target?.what === 'spot') welds.spot = target.i;
       }
       fit.tick(dt, { works: held.has(FIT) || padFits, spot: welds?.spot ?? null }, view.camera);
+      hoses.tick(dt);
       tell();
       if (shut !== !isHatchOpen()) {
         shut = !shut;
@@ -572,6 +642,7 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
       note();
       setOwnWalk(null);
       letGoOfIt();
+      hoses.dispose();
       fit.dispose();
       if (cutterShot() === view) setCutterShot(null);
       view.dispose();

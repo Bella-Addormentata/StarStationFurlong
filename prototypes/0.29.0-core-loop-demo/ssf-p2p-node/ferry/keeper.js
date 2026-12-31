@@ -8540,6 +8540,40 @@ ${err.toString()}`);
     });
   }
 
+  // src/peerName.ts
+  function peerName(value, most, fallback) {
+    if (typeof value !== "string") return fallback;
+    const line = value.slice(0, 4 * most).replace(/[\p{C}\s]+/gu, " ").trim();
+    return [...line].slice(0, most).join("").trim() || fallback;
+  }
+
+  // src/hoseLine.ts
+  var CARRIES = [
+    { kind: "fuel", icon: "\u26FD", name: "fuel", color: 16751164 },
+    { kind: "water", icon: "\u{1F4A7}", name: "water", color: 4169215 },
+    { kind: "carbondioxide", icon: "\u{1F32B}\uFE0F", name: "CO\u2082", color: 13021951 }
+  ];
+  var PORTS = 4;
+  var MOST = 32;
+  var FORGET_MS = 30 * 24 * 36e5;
+  var isId = (v) => typeof v === "string" && /^[\w-]{1,64}$/.test(v);
+  var isRoom = (v) => typeof v === "string" && v.length > 0 && v.length <= 128;
+  var isTime = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  function asEnd(v) {
+    const { room: room2, port } = typeof v === "object" && v !== null ? v : {};
+    return isRoom(room2) && Number.isInteger(port) && port >= 0 && port < PORTS ? { room: room2, port } : null;
+  }
+  function asHoseWord(v) {
+    if (typeof v !== "object" || v === null) return null;
+    const { id: id2, at: at2, off, ends, carries, to } = v;
+    if (!isId(id2) || !isTime(at2)) return null;
+    if (off === true) return { id: id2, at: at2, off };
+    if (!Array.isArray(ends) || ends.length !== 2 || !CARRIES.some(({ kind }) => kind === carries)) return null;
+    const [a, b] = ends.map(asEnd);
+    return a && b && a.room !== b.room ? { id: id2, at: at2, ends: [a, b], carries, to: to === 0 || to === 1 ? to : null } : null;
+  }
+  var cleanHoses = (v) => Array.isArray(v) ? v.slice(0, MOST).flatMap((one) => asHoseWord(one) ?? []) : [];
+
   // src/stationMachines.ts
   var JOBS = ["oxygen", "scrubs", "power"];
   var SIZES = ["small", "medium", "full"];
@@ -9266,7 +9300,7 @@ ${err.toString()}`);
   function isSharedAtlasEntry(value) {
     if (typeof value !== "object" || value === null) return false;
     const e = value;
-    return typeof e.roomId === "string" && e.roomId.length > 0 && typeof e.name === "string" && typeof e.doors === "object" && e.doors !== null && !ownKeysExceed(e.doors, MAX_RAW_DOORS_PER_ENTRY) && typeof e.updatedAt === "number" && Number.isFinite(e.updatedAt) && e.updatedAt <= Date.now() + MAX_GOSSIP_SKEW_MS && (e.seed === void 0 || typeof e.seed === "string") && (e.dims === void 0 || isRoomDims(e.dims)) && (e.cupola === void 0 || isPlainCupola(e.cupola)) && [e.tanks, e.panels].every((on) => on === void 0 || Array.isArray(on) && on.length <= SURFACES.length) && (e.builds === void 0 || Array.isArray(e.builds) && e.builds.length <= MAX_DOORS_PER_ENTRY) && (e.gates === void 0 || isPlainGates(e.gates)) && (e.gateAccess === void 0 || isPlainGates(e.gateAccess)) && (e.owner === void 0 || ownerOf(e.owner) !== void 0) && (e.dismantledAt === void 0 || isGossipTime(e.dismantledAt)) && (e.revives === void 0 || isGossipTime(e.revives));
+    return typeof e.roomId === "string" && e.roomId.length > 0 && typeof e.name === "string" && typeof e.doors === "object" && e.doors !== null && !ownKeysExceed(e.doors, MAX_RAW_DOORS_PER_ENTRY) && typeof e.updatedAt === "number" && Number.isFinite(e.updatedAt) && e.updatedAt <= Date.now() + MAX_GOSSIP_SKEW_MS && (e.seed === void 0 || typeof e.seed === "string") && (e.dims === void 0 || isRoomDims(e.dims)) && (e.cupola === void 0 || isPlainCupola(e.cupola)) && [e.tanks, e.panels].every((on) => on === void 0 || Array.isArray(on) && on.length <= SURFACES.length) && (e.builds === void 0 || Array.isArray(e.builds) && e.builds.length <= MAX_DOORS_PER_ENTRY) && (e.hoses === void 0 || Array.isArray(e.hoses) && e.hoses.length <= MAX_DOORS_PER_ENTRY) && (e.gates === void 0 || isPlainGates(e.gates)) && (e.gateAccess === void 0 || isPlainGates(e.gateAccess)) && (e.owner === void 0 || ownerOf(e.owner) !== void 0) && (e.dismantledAt === void 0 || isGossipTime(e.dismantledAt)) && (e.revives === void 0 || isGossipTime(e.revives));
   }
   function isGossipTime(t) {
     return typeof t === "number" && Number.isFinite(t) && t >= 0 && t <= Date.now() + MAX_GOSSIP_SKEW_MS;
@@ -9299,6 +9333,9 @@ ${err.toString()}`);
   var lacksOutside = (copy3, other) => copy3.dismantledAt === void 0 && (copy3.tanks === void 0 && other.tanks !== void 0 || copy3.panels === void 0 && other.panels !== void 0);
   function buildsSpread(builds) {
     return builds !== void 0 ? { builds: cleanNews(builds) } : {};
+  }
+  function hosesSpread(hoses) {
+    return hoses !== void 0 ? { hoses: cleanHoses(hoses) } : {};
   }
   function heardPower(news) {
     const power = cleanPower(news);
@@ -9450,6 +9487,7 @@ ${err.toString()}`);
         ...value.dismantledAt === void 0 ? {
           ...outsideSpread({ tanks: later2(value.tanks, prior?.tanks), panels: later2(value.panels, prior?.panels) }),
           ...buildsSpread(later2(value.builds, prior?.builds)),
+          ...hosesSpread(later2(value.hoses, prior?.hoses)),
           ...laterWords(prior, value)
         } : {},
         doors,
@@ -9570,6 +9608,7 @@ ${err.toString()}`);
           // them where that is as new as ours.
           ...outsideSpread(!isOwn && knownAsNew ? { ...outsideSpread(entry), ...outsideSpread(known4) } : entry),
           ...buildsSpread(!isOwn && knownAsNew ? known4.builds ?? entry.builds : entry.builds),
+          ...hosesSpread(!isOwn && knownAsNew ? known4.hoses ?? entry.hoses : entry.hoses),
           ...laterWords(entry, known4 ?? void 0),
           // ⚓🚦 Gates travel with the layout, so a board or an arriving ship in
           // any room of the station knows every gate.
@@ -11368,24 +11407,24 @@ ${err.toString()}`);
   function laborMsFor(hours) {
     return realMsFor(hours * 3600);
   }
-  var isId = (v, max2 = MAX_ID) => typeof v === "string" && v.length > 0 && v.length <= max2;
-  var isTime = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  var isId2 = (v, max2 = MAX_ID) => typeof v === "string" && v.length > 0 && v.length <= max2;
+  var isTime2 = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
   function isLabor(v) {
     if (typeof v !== "object" || v === null) return false;
     const w = v;
-    return isId(w.roomId, 2 * MAX_ID) && isId(w.dockId) && isTime(w.startedAt) && isTime(w.ms) && isTime(w.asOf) && w.ms <= w.asOf - w.startedAt && typeof w.working === "boolean";
+    return isId2(w.roomId, 2 * MAX_ID) && isId2(w.dockId) && isTime2(w.startedAt) && isTime2(w.ms) && isTime2(w.asOf) && w.ms <= w.asOf - w.startedAt && typeof w.working === "boolean";
   }
 
   // src/buildUnits.ts
   var KINDS3 = ["insulation", "beam", "plate", "copper"];
   var turnOf = ({ kind, nth, of }) => (nth + (kind === "insulation" ? -0.5 : 0.5)) / of;
-  var MOST = 4096;
+  var MOST2 = 4096;
   var known = /* @__PURE__ */ new WeakMap();
   function unitsOfSteps(steps) {
     const had = known.get(steps);
     if (had) return had;
     const units = [];
-    if (steps.reduce((sum, { needs }) => KINDS3.reduce((n, kind) => n + needs[kind], sum), 0) <= MOST) {
+    if (steps.reduce((sum, { needs }) => KINDS3.reduce((n, kind) => n + needs[kind], sum), 0) <= MOST2) {
       steps.forEach(({ hours, needs }, step) => {
         const mine = KINDS3.flatMap((kind) => Array.from({ length: needs[kind] }, (_, nth) => ({ kind, nth, of: needs[kind] }))).sort((a, b) => turnOf(a) - turnOf(b) || KINDS3.indexOf(a.kind) - KINDS3.indexOf(b.kind));
         const by = (i) => Math.round(i * laborMsFor(hours) / mine.length);
@@ -11396,7 +11435,7 @@ ${err.toString()}`);
     return units;
   }
   function asFitted(v, steps) {
-    if (!Array.isArray(v) || v.length > MOST) return [];
+    if (!Array.isArray(v) || v.length > MOST2) return [];
     const { length: length2 } = unitsOfSteps(steps);
     return [...new Set(v.filter((no) => Number.isInteger(no) && no >= 0 && no < length2))].sort((a, b) => a - b);
   }
@@ -11712,7 +11751,8 @@ ${err.toString()}`);
     { kind: "ring", gadget: true, icon: "\u2B55", one: "neck ring", many: "neck rings", css: "#d6c7ff" },
     { kind: "panel", gadget: true, icon: "\u{1F4DC}", one: "flat panel", many: "flat panels", css: "#dfe8f2" },
     { kind: "squaretube", gadget: true, icon: "\u{1F532}", one: "square tube", many: "square tubes", css: "#b7c9dc" },
-    { kind: "roundtube", gadget: true, icon: "\u21AA\uFE0F", one: "round tube", many: "round tubes", css: "#eca988" }
+    { kind: "roundtube", gadget: true, icon: "\u21AA\uFE0F", one: "round tube", many: "round tubes", css: "#eca988" },
+    { kind: "hose", gadget: true, icon: "\u{1FAA2}", one: "hose", many: "hoses", css: "#8fb8c8" }
   ];
   var isGadget = (kind) => GADGETS.some((one) => one.kind === kind);
   var CARGO = [
@@ -11772,13 +11812,6 @@ ${err.toString()}`);
   var SIDE = Array.from({ length: 181 }, (_, i) => sideAt(1 - i / 180));
   var ARM = { thick: [0.135, 0.112], long: 0.42, bow: 0.038, shoulder: { r: 0.135, y: -0.02 } };
 
-  // src/peerName.ts
-  function peerName(value, most, fallback) {
-    if (typeof value !== "string") return fallback;
-    const line = value.slice(0, 4 * most).replace(/[\p{C}\s]+/gu, " ").trim();
-    return [...line].slice(0, most).join("").trim() || fallback;
-  }
-
   // src/knit.ts
   var KNIT_W = 64;
   var KNIT_H = 48;
@@ -11830,8 +11863,8 @@ ${err.toString()}`);
 
   // src/garment.ts
   var EASE = 0.024;
-  var MOST2 = { length: 10, hem: 6, sleeve: 6, cuff: 4, neck: 4, vee: 1, wide: 2, collar: 2 };
-  var TRAITS = Object.keys(MOST2);
+  var MOST3 = { length: 10, hem: 6, sleeve: 6, cuff: 4, neck: 4, vee: 1, wide: 2, collar: 2 };
+  var TRAITS = Object.keys(MOST3);
   var piecesOf = ({ sleeve, collar, suit }) => suit ? [...SUIT_PIECES] : ["front", "back", ...sleeve > 0 ? ["left", "right"] : [], ...collar > 0 ? ["collar"] : []];
   var TURN = 5;
   var TURNS = 360 / TURN;
@@ -11839,7 +11872,7 @@ ${err.toString()}`);
   function asShape(value) {
     const of = value ?? {};
     if (of.suit !== void 0 && !isSuitLayer(of.suit)) return null;
-    return TRAITS.every((trait) => Number.isInteger(of[trait]) && of[trait] >= 0 && of[trait] <= MOST2[trait]) ? { ...Object.fromEntries(TRAITS.map((trait) => [trait, of[trait]])), ...of.suit && { suit: of.suit } } : null;
+    return TRAITS.every((trait) => Number.isInteger(of[trait]) && of[trait] >= 0 && of[trait] <= MOST3[trait]) ? { ...Object.fromEntries(TRAITS.map((trait) => [trait, of[trait]])), ...of.suit && { suit: of.suit } } : null;
   }
   function asLay(value) {
     const { x, y, turn } = value ?? {};
@@ -11923,8 +11956,8 @@ ${err.toString()}`);
   var isBerth = (value) => typeof value === "string" && /^[^]{1,128}:[0-5]$/.test(value);
   var isTurn = (value) => Number.isSafeInteger(value) && value > 0;
   var asOpens = (value) => value === "all" ? value : Array.isArray(value) ? value.slice(0, MAX_NAMED).map(asNamed).filter((one) => one !== null) : [];
-  var isId2 = (value) => typeof value === "string" && value.length > 0 && value.length <= 128;
-  var isTime2 = (value) => Number.isFinite(value);
+  var isId3 = (value) => typeof value === "string" && value.length > 0 && value.length <= 128;
+  var isTime3 = (value) => Number.isFinite(value);
   function asHolds(value) {
     const { kind, parts, broken, counted: counted2, goods, knit, garment } = value ?? {};
     if (typeof kind !== "string" || !/^[\w-]{1,64}$/.test(kind) || !isMaterials(parts)) return null;
@@ -11935,9 +11968,9 @@ ${err.toString()}`);
   }
   function asSent(value) {
     const { station, room: room2, name, at: at2, again, list } = value ?? {};
-    return isId2(station) && isId2(room2) && isTime2(at2) ? { station, room: room2, name: peerName(name, MAX_PLACE, "a station"), at: at2, ...isTurn(again) && { again }, ...isChoice(list) && { list: { on: list.on, at: list.at } } } : null;
+    return isId3(station) && isId3(room2) && isTime3(at2) ? { station, room: room2, name: peerName(name, MAX_PLACE, "a station"), at: at2, ...isTurn(again) && { again }, ...isChoice(list) && { list: { on: list.on, at: list.at } } } : null;
   }
-  var isChoice = (value) => typeof value?.on === "boolean" && isTime2(value.at);
+  var isChoice = (value) => typeof value?.on === "boolean" && isTime3(value.at);
   function asPaid(value) {
     const { who, ore } = value ?? {};
     const [named, got] = [asNamed(who), asOreCount(ore, CRATE_LIMIT)];
@@ -11946,12 +11979,12 @@ ${err.toString()}`);
   function asFare(value) {
     const { who, lift, at: at2, rode, there } = value ?? {};
     const driver = asNamed(who);
-    return driver && isId2(lift) && isId2(at2) ? { who: driver, lift, at: at2, ...rode === true && { rode }, ...there === true && { there } } : null;
+    return driver && isId3(lift) && isId3(at2) ? { who: driver, lift, at: at2, ...rode === true && { rode }, ...there === true && { there } } : null;
   }
   function asCrateLabel(value) {
     const { by, at: at2, opens, berth, turn, to, pays, came, paid, left, co, holds, pile, fare } = value ?? {};
     const [owner, sent] = [calledUpTo(co === true ? MAX_COMPANY : MAX_NAME, by), asSent(to)];
-    if (!owner || !isTime2(at2)) return null;
+    if (!owner || !isTime3(at2)) return null;
     const [pay, brought, got, boxed, rides] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid), asHolds(holds), asFare(fare)];
     return {
       by: owner,
@@ -13584,7 +13617,7 @@ ${err.toString()}`);
   function askKey(doorId, ship) {
     return `${doorId}|${ship}`;
   }
-  function isId3(v) {
+  function isId4(v) {
     return typeof v === "string" && v.length > 0 && v.length <= MAX_ID2;
   }
   function isMoment(v, now) {
@@ -13596,12 +13629,12 @@ ${err.toString()}`);
   function readRecord(key, v, now) {
     if (typeof v !== "object" || v === null) return null;
     const r = v;
-    if (!isId3(r.doorId) || !isId3(r.ship) || key !== askKey(r.doorId, r.ship) || !isMoment(r.at, now)) return null;
+    if (!isId4(r.doorId) || !isId4(r.ship) || key !== askKey(r.doorId, r.ship) || !isMoment(r.at, now)) return null;
     const out = {
       doorId: r.doorId,
       ship: r.ship,
       shipName: peerName(r.shipName, MAX_NAME2, "Unnamed ship"),
-      pub: isId3(r.pub) ? r.pub : "",
+      pub: isId4(r.pub) ? r.pub : "",
       captain: peerName(r.captain, MAX_NAME2, "Unknown captain"),
       at: r.at
     };
@@ -14512,13 +14545,13 @@ ${err.toString()}`);
   var MAX_FAR_LATERAL = 32;
   var MAX_TIME_MS = 864e13;
   var MAX_FUEL = 1e9;
-  function isId4(v) {
+  function isId5(v) {
     return typeof v === "string" && v.length > 0 && v.length <= MAX_ID_LEN;
   }
   function isPlainObject(v) {
     return typeof v === "object" && v !== null && !Array.isArray(v);
   }
-  function isTime3(v) {
+  function isTime4(v) {
     return typeof v === "number" && Number.isFinite(v) && v > 0 && v <= MAX_TIME_MS;
   }
   function isRunId(v) {
@@ -14530,7 +14563,7 @@ ${err.toString()}`);
   function routeBerthFromWire(v) {
     if (!isPlainObject(v)) return null;
     if (v.address !== void 0) return null;
-    if (!isId4(v.roomId)) return null;
+    if (!isId5(v.roomId)) return null;
     if (!(typeof v.farDoor === "string" && isAcceptableDoorKey(v.farDoor))) return null;
     if (v.farWall !== void 0 && !DOOR_WALLS.includes(v.farWall)) return null;
     if (v.farLateral !== void 0 && !(typeof v.farLateral === "number" && Number.isFinite(v.farLateral) && Math.abs(v.farLateral) <= MAX_FAR_LATERAL)) return null;
@@ -14544,7 +14577,7 @@ ${err.toString()}`);
   }
   function routeStopFromWire(v) {
     if (!isPlainObject(v)) return null;
-    if (!isId4(v.stationId) || !isId4(v.planetId)) return null;
+    if (!isId5(v.stationId) || !isId5(v.planetId)) return null;
     if (!(typeof v.name === "string" && v.name.length > 0 && v.name.length <= MAX_NAME_LEN)) return null;
     const site = v.site === "ring" || v.site === "moon" ? v.site : void 0;
     if (v.site !== void 0 && !site) return null;
@@ -14584,7 +14617,7 @@ ${err.toString()}`);
     }
     if (v.shape !== "loop" && v.shape !== "backAndForth") return null;
     if (!(typeof v.shipPort === "string" && isAcceptableDoorKey(v.shipPort))) return null;
-    if (v.robotDockId !== void 0 && !isId4(v.robotDockId)) return null;
+    if (v.robotDockId !== void 0 && !isId5(v.robotDockId)) return null;
     if (v.homeRefuel !== void 0 && typeof v.homeRefuel !== "boolean") return null;
     if (!routeLegsPlannable(stops, v.shape)) return null;
     const out = { stops, shape: v.shape, shipPort: v.shipPort };
@@ -14597,7 +14630,7 @@ ${err.toString()}`);
       if (!(typeof startStop === "number" && Number.isInteger(startStop) && startStop >= 0 && startStop < stops.length)) return null;
       out.startStop = startStop;
       if (v.stoppedAt !== void 0) {
-        if (!(isTime3(v.stoppedAt) && v.stoppedAt >= v.startedAt)) return null;
+        if (!(isTime4(v.stoppedAt) && v.stoppedAt >= v.startedAt)) return null;
         out.stoppedAt = v.stoppedAt;
       }
     }
@@ -14671,24 +14704,24 @@ ${err.toString()}`);
   function checkpointFromWire(kind, legSeq, v) {
     if (!isPlainObject(v)) return null;
     if (!(Number.isInteger(legSeq) && legSeq >= 0 && legSeq <= MAX_LEG_SEQ)) return null;
-    if (!isTime3(v.at) || !isId4(v.stationId)) return null;
+    if (!isTime4(v.at) || !isId5(v.stationId)) return null;
     const common2 = { legSeq, at: v.at, stationId: v.stationId };
-    const times = () => isTime3(v.departAt) && isTime3(v.arriveAt) && v.arriveAt > v.departAt;
+    const times = () => isTime4(v.departAt) && isTime4(v.arriveAt) && v.arriveAt > v.departAt;
     const read2 = v.top === true ? asMeters(v.meters) : null;
     const meters = read2 ? { meters: read2 } : {};
     switch (kind) {
       case "start": {
-        if (!isTime3(v.stayStart) || !times() || !isPilot(v.pilot)) return null;
+        if (!isTime4(v.stayStart) || !times() || !isPilot(v.pilot)) return null;
         if (!(typeof v.fuel === "number" && Number.isFinite(v.fuel) && v.fuel >= 0 && v.fuel <= MAX_FUEL)) return null;
         if (legSeq !== 0) return null;
         return { kind, ...common2, stayStart: v.stayStart, departAt: v.departAt, arriveAt: v.arriveAt, pilot: v.pilot, fuel: v.fuel, ...meters };
       }
       case "hold": {
-        if (!isTime3(v.since) || !isTime3(v.seenAt)) return null;
+        if (!isTime4(v.since) || !isTime4(v.seenAt)) return null;
         return { kind, ...common2, since: v.since, seenAt: v.seenAt };
       }
       case "dock": {
-        if (!isTime3(v.stayStart) || !times()) return null;
+        if (!isTime4(v.stayStart) || !times()) return null;
         if (v.pilot !== void 0 && !isPilot(v.pilot)) return null;
         if (v.resume !== void 0 && v.resume !== true) return null;
         return {
@@ -14699,11 +14732,11 @@ ${err.toString()}`);
           arriveAt: v.arriveAt,
           ...v.pilot !== void 0 ? { pilot: v.pilot } : {},
           ...v.resume === true ? { resume: true } : {},
-          ...isTime3(v.loads) && v.loads <= v.at ? { loads: v.loads } : {}
+          ...isTime4(v.loads) && v.loads <= v.at ? { loads: v.loads } : {}
         };
       }
       case "dig": {
-        if (!isTime3(v.stayStart) || !isTime3(v.until) || !times()) return null;
+        if (!isTime4(v.stayStart) || !isTime4(v.until) || !times()) return null;
         if (v.pilot !== void 0 && !isPilot(v.pilot)) return null;
         return {
           kind,
@@ -14729,14 +14762,14 @@ ${err.toString()}`);
         };
       }
       case "go": {
-        if (!isTime3(v.stayStart) || !times()) return null;
+        if (!isTime4(v.stayStart) || !times()) return null;
         return { kind, ...common2, stayStart: v.stayStart, departAt: v.departAt, arriveAt: v.arriveAt };
       }
       case "helm": {
         if (!isPilot(v.pilot)) return null;
         const some2 = v.stayStart !== void 0 || v.departAt !== void 0 || v.arriveAt !== void 0;
         if (!some2) return { kind, ...common2, pilot: v.pilot };
-        if (!isTime3(v.stayStart) || !times()) return null;
+        if (!isTime4(v.stayStart) || !times()) return null;
         return { kind, ...common2, pilot: v.pilot, stayStart: v.stayStart, departAt: v.departAt, arriveAt: v.arriveAt };
       }
       case "pause":
@@ -14977,7 +15010,7 @@ ${err.toString()}`);
   var MAX_NAME_LEN2 = 64;
   var MAX_CAPACITY = 1e6;
   var MAX_PUBLISH_SKEW_MS = 6 * 3600 * 1e3;
-  var isId5 = (v) => typeof v === "string" && v.length > 0 && v.length <= MAX_ID_LEN2;
+  var isId6 = (v) => typeof v === "string" && v.length > 0 && v.length <= MAX_ID_LEN2;
   var isRunId2 = (v) => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
   var inSkew = (t, now) => t <= now + MAX_PUBLISH_SKEW_MS;
   function routeInSkew(route, now) {
@@ -14992,7 +15025,7 @@ ${err.toString()}`);
   }
   var ROUTE_TAG = ":route:";
   function isDepartureShipId(v) {
-    return isId5(v) && !v.includes(":ckpt:") && !v.includes(ROUTE_TAG);
+    return isId6(v) && !v.includes(":ckpt:") && !v.includes(ROUTE_TAG);
   }
   function departureRouteKey(f) {
     const stamp = Math.max(0, Math.floor(f.at));
@@ -15884,15 +15917,15 @@ ${err.toString()}`);
   // src/stationMove.ts
   var MAX_ID_LENGTH2 = 128;
   var MAX_AT_MS2 = ORBIT_EPOCH_MS + 100 * 365.25 * 24 * 3600 * 1e3;
-  var isTime4 = (v) => typeof v === "number" && Number.isFinite(v) && v >= ORBIT_EPOCH_MS && v <= MAX_AT_MS2;
+  var isTime5 = (v) => typeof v === "number" && Number.isFinite(v) && v >= ORBIT_EPOCH_MS && v <= MAX_AT_MS2;
   var isSlot = (v) => Number.isInteger(v) && v >= 0 && v < MAX_ORBIT_SLOTS;
-  var isId6 = (v) => typeof v === "string" && v.length > 0 && v.length <= MAX_ID_LENGTH2;
+  var isId7 = (v) => typeof v === "string" && v.length > 0 && v.length <= MAX_ID_LENGTH2;
   var isRadius = (v) => typeof v === "number" && Number.isFinite(v) && v > 0 && v < 1e7;
   var isPhase = (v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 2 * Math.PI;
   function isStationOrbit(v) {
     if (typeof v !== "object" || v === null) return false;
     const o = v;
-    return isRadius(o.radiusKm) && isPhase(o.phase0) && (o.since === void 0 || isTime4(o.since));
+    return isRadius(o.radiusKm) && isPhase(o.phase0) && (o.since === void 0 || isTime5(o.since));
   }
   function inAltitudeBand(radiusKm, planetId, slackKm) {
     const planet = planetById(planetId);
@@ -15915,7 +15948,7 @@ ${err.toString()}`);
   function isOrbitChangeRecord(v) {
     if (typeof v !== "object" || v === null) return false;
     const o = v;
-    return isRadius(o.fromRadiusKm) && isPhase(o.fromPhase0) && isRadius(o.toRadiusKm) && isPhase(o.toPhase0) && (o.fromSince === void 0 || isTime4(o.fromSince)) && (o.fromBase === void 0 || isStationOrbit(o.fromBase));
+    return isRadius(o.fromRadiusKm) && isPhase(o.fromPhase0) && isRadius(o.toRadiusKm) && isPhase(o.toPhase0) && (o.fromSince === void 0 || isTime5(o.fromSince)) && (o.fromBase === void 0 || isStationOrbit(o.fromBase));
   }
   function clearOfOtherSlots(radiusKm, planetId, slot) {
     const planet = planetById(planetId);
@@ -15930,7 +15963,7 @@ ${err.toString()}`);
   function isStationMove(v) {
     if (typeof v !== "object" || v === null) return false;
     const r = v;
-    return isId6(r.stationId) && typeof r.welcomeRoomId === "string" && r.welcomeRoomId.length <= MAX_ID_LENGTH2 && isId6(r.fromPlanetId) && isSlot(r.fromSlot) && isId6(r.toPlanetId) && isSlot(r.toSlot) && (planetById(r.fromPlanetId).id !== planetById(r.toPlanetId).id || r.fromPlanetId === r.toPlanetId && r.fromSlot === r.toSlot) && isTime4(r.departAt) && isTime4(r.arriveAt) && r.arriveAt > r.departAt && (r.mode === "thrusters" || r.mode === "tug" && isId6(r.tugRoomId) || r.mode === "orbit" && r.tugRoomId === void 0 && isOrbitChangeRecord(r.orbit) && r.fromPlanetId === r.toPlanetId && r.fromSlot === r.toSlot && orbitChangeFits(r.orbit, r.toPlanetId, r.toSlot, r.departAt, r.arriveAt)) && (r.tugRoomId === void 0 || isId6(r.tugRoomId)) && (r.orbit === void 0 || r.mode === "orbit") && (r.fromOrbit === void 0 || r.mode !== "orbit" && isStationOrbit(r.fromOrbit) && inAltitudeBand(r.fromOrbit.radiusKm, r.fromPlanetId, MAX_TRIM_KM) && (r.fromOrbit.since !== void 0 || Math.abs(r.fromOrbit.radiusKm - orbitForSlot(r.fromPlanetId, r.fromSlot).radiusKm) <= MAX_TRIM_KM + 1e-6) && clearOfOtherSlots(r.fromOrbit.radiusKm, r.fromPlanetId, r.fromSlot)) && (r.bookedAt === void 0 || isTime4(r.bookedAt) && (r.bookedAt <= r.departAt || r.fromPlanetId === r.toPlanetId && r.fromSlot === r.toSlot)) && claimedByBooking(
+    return isId7(r.stationId) && typeof r.welcomeRoomId === "string" && r.welcomeRoomId.length <= MAX_ID_LENGTH2 && isId7(r.fromPlanetId) && isSlot(r.fromSlot) && isId7(r.toPlanetId) && isSlot(r.toSlot) && (planetById(r.fromPlanetId).id !== planetById(r.toPlanetId).id || r.fromPlanetId === r.toPlanetId && r.fromSlot === r.toSlot) && isTime5(r.departAt) && isTime5(r.arriveAt) && r.arriveAt > r.departAt && (r.mode === "thrusters" || r.mode === "tug" && isId7(r.tugRoomId) || r.mode === "orbit" && r.tugRoomId === void 0 && isOrbitChangeRecord(r.orbit) && r.fromPlanetId === r.toPlanetId && r.fromSlot === r.toSlot && orbitChangeFits(r.orbit, r.toPlanetId, r.toSlot, r.departAt, r.arriveAt)) && (r.tugRoomId === void 0 || isId7(r.tugRoomId)) && (r.orbit === void 0 || r.mode === "orbit") && (r.fromOrbit === void 0 || r.mode !== "orbit" && isStationOrbit(r.fromOrbit) && inAltitudeBand(r.fromOrbit.radiusKm, r.fromPlanetId, MAX_TRIM_KM) && (r.fromOrbit.since !== void 0 || Math.abs(r.fromOrbit.radiusKm - orbitForSlot(r.fromPlanetId, r.fromSlot).radiusKm) <= MAX_TRIM_KM + 1e-6) && clearOfOtherSlots(r.fromOrbit.radiusKm, r.fromPlanetId, r.fromSlot)) && (r.bookedAt === void 0 || isTime5(r.bookedAt) && (r.bookedAt <= r.departAt || r.fromPlanetId === r.toPlanetId && r.fromSlot === r.toSlot)) && claimedByBooking(
       r.mode === "orbit" ? r.orbit?.fromSince : r.fromOrbit?.since,
       r.bookedAt ?? r.departAt
     ) && (r.settles === void 0 || typeof r.settles === "object" && r.settles !== null && r.settles.settles === void 0 && r.settles.mode !== "orbit" && isStationMove(r.settles) && r.settles.welcomeRoomId === r.welcomeRoomId && isPinOf(r, r.settles)) && typeof r.fuel === "number" && Number.isInteger(r.fuel) && r.fuel >= 0 && r.fuel <= FUEL_METER_MAX && typeof r.fuelDrawn === "number" && r.fuelDrawn >= 0 && r.fuelDrawn <= FUEL_METER_MAX;
@@ -16812,10 +16845,10 @@ ${err.toString()}`);
   var ROUTE_SUMMARY_REFRESH_MS = 15 * 6e4;
   var FLIGHT_STATUSES2 = ["docked", "undocking", "in-flight", "redocking", "free-flight"];
   var KNOWN_FIELDS = /* @__PURE__ */ new Set(["id", "name", "planetId", "orbitSlot", "welcomeRoomId", "berthDoor", "berths", "derived", "move", "orbit"]);
-  var isId7 = (v) => typeof v === "string" && v.length > 0 && v.length <= MAX_ID_LEN4;
+  var isId8 = (v) => typeof v === "string" && v.length > 0 && v.length <= MAX_ID_LEN4;
   var isName = (v) => typeof v === "string" && v.length > 0 && v.length <= MAX_NAME_LEN3;
   var isStamp = (v, now) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= now + MAX_SKEW_MS2;
-  var isTime5 = (v) => typeof v === "number" && Number.isFinite(v);
+  var isTime6 = (v) => typeof v === "number" && Number.isFinite(v);
   var isRouteStamp = (v, now) => Number.isSafeInteger(v) && v > 0 && isStamp(v, now);
   var isSlot2 = (v) => Number.isInteger(v) && v >= 0 && v < MAX_ORBIT_SLOTS;
   function isPlainObject3(v) {
@@ -16919,7 +16952,7 @@ ${err.toString()}`);
   function cleanTrim2(v, now = Date.now()) {
     if (!isOrbitTrim(v) || v.at > now + MAX_SKEW_MS2) return void 0;
     const src = v;
-    const read2 = isId7(src.from) && isStamp(src.readAt, now);
+    const read2 = isId8(src.from) && isStamp(src.readAt, now);
     return {
       planetId: v.planetId,
       slot: v.slot,
@@ -16936,7 +16969,7 @@ ${err.toString()}`);
     };
   }
   function cleanOneGone(v, now) {
-    if (!isPlainObject3(v) || !isId7(v.from) || !isStamp(v.readAt, now)) return void 0;
+    if (!isPlainObject3(v) || !isId8(v.from) || !isStamp(v.readAt, now)) return void 0;
     return { from: v.from, readAt: v.readAt };
   }
   function cleanTrimGone(v, now) {
@@ -16961,11 +16994,11 @@ ${err.toString()}`);
       orbitSlot: v.orbitSlot,
       updatedAt: v.updatedAt
     };
-    if (isId7(v.berthDoor) && isAcceptableDoorKey(v.berthDoor)) out.berthDoor = v.berthDoor;
+    if (isId8(v.berthDoor) && isAcceptableDoorKey(v.berthDoor)) out.berthDoor = v.berthDoor;
     if (v.ownerId !== void 0) out.ownerId = v.ownerId;
-    if (out.ownerId !== void 0 && isId7(v.ownerInstall)) out.ownerInstall = v.ownerInstall;
+    if (out.ownerId !== void 0 && isId8(v.ownerInstall)) out.ownerInstall = v.ownerInstall;
     if (Array.isArray(v.ownerAliases) && v.ownerAliases.length <= MAX_OWNER_ALIASES * 4) {
-      const aliases = mergeAliases(v.ownerAliases.filter(isId7), [], out.ownerId);
+      const aliases = mergeAliases(v.ownerAliases.filter(isId8), [], out.ownerId);
       if (aliases) out.ownerAliases = aliases;
     }
     const gates = summaryGates(v, now);
@@ -16975,7 +17008,7 @@ ${err.toString()}`);
       if (isPlainObject3(v.berthRoomsAt)) {
         const rooms = {};
         for (const [room2, at2] of Object.entries(v.berthRoomsAt)) {
-          if (isId7(room2) && room2 !== "__proto__" && isStamp(at2, now)) rooms[room2] = at2;
+          if (isId8(room2) && room2 !== "__proto__" && isStamp(at2, now)) rooms[room2] = at2;
         }
         const canon = canonRoomStamps(out.berths, out.berthsAt, rooms);
         if (canon) out.berthRoomsAt = canon;
@@ -16995,13 +17028,13 @@ ${err.toString()}`);
   }
   function cleanShipSummary(v, now = Date.now()) {
     if (!isPlainObject3(v)) return null;
-    if (!isId7(v.roomId) || !isName(v.name) || !isId7(v.planetId)) return null;
+    if (!isId8(v.roomId) || !isName(v.name) || !isId8(v.planetId)) return null;
     if (typeof v.status !== "string" || !FLIGHT_STATUSES2.includes(v.status)) return null;
     if (!isStamp(v.updatedAt, now)) return null;
-    if (v.fromRoom !== void 0 && !isId7(v.fromRoom)) return null;
-    if (v.toRoom !== void 0 && !isId7(v.toRoom)) return null;
-    if (v.departedAt !== void 0 && !isTime5(v.departedAt)) return null;
-    if (v.etaAt !== void 0 && !isTime5(v.etaAt)) return null;
+    if (v.fromRoom !== void 0 && !isId8(v.fromRoom)) return null;
+    if (v.toRoom !== void 0 && !isId8(v.toRoom)) return null;
+    if (v.departedAt !== void 0 && !isTime6(v.departedAt)) return null;
+    if (v.etaAt !== void 0 && !isTime6(v.etaAt)) return null;
     if (v.retired !== void 0 && v.retired !== true) return null;
     const out = {
       roomId: v.roomId,
@@ -17014,7 +17047,7 @@ ${err.toString()}`);
     if (v.toRoom !== void 0) out.toRoom = v.toRoom;
     if (v.departedAt !== void 0) out.departedAt = v.departedAt;
     if (v.etaAt !== void 0) out.etaAt = v.etaAt;
-    if (isId7(v.fromPlanetId) && isSlot2(v.fromSlot) && isId7(v.toPlanetId) && isSlot2(v.toSlot) && planetById(v.fromPlanetId).id === planetById(v.toPlanetId).id) {
+    if (isId8(v.fromPlanetId) && isSlot2(v.fromSlot) && isId8(v.toPlanetId) && isSlot2(v.toSlot) && planetById(v.fromPlanetId).id === planetById(v.toPlanetId).id) {
       out.fromPlanetId = v.fromPlanetId;
       out.fromSlot = v.fromSlot;
       out.toPlanetId = v.toPlanetId;
@@ -17026,8 +17059,8 @@ ${err.toString()}`);
       if (toOrbit) out.toOrbit = toOrbit;
     }
     if (Number.isInteger(v.gate) && v.gate >= 1 && v.gate <= 99) out.gate = v.gate;
-    if (isId7(v.nextStopRoom)) out.nextStopRoom = v.nextStopRoom;
-    if (isTime5(v.departAt)) out.departAt = v.departAt;
+    if (isId8(v.nextStopRoom)) out.nextStopRoom = v.nextStopRoom;
+    if (isTime6(v.departAt)) out.departAt = v.departAt;
     if (typeof v.routeStatus === "string" && SHIP_ROUTE_STATUSES.includes(v.routeStatus)) {
       out.routeStatus = v.routeStatus;
     }
@@ -17367,7 +17400,7 @@ ${err.toString()}`);
   }
   function thisInstall() {
     const id2 = ctx?.installId?.();
-    return isId7(id2) ? id2 : void 0;
+    return isId8(id2) ? id2 : void 0;
   }
   function ownerRank(s) {
     return s.ownerInstall !== void 0 ? `0${s.ownerInstall}` : `1${s.ownerId ?? ""}`;
@@ -17392,7 +17425,7 @@ ${err.toString()}`);
       const rooms = station.welcomeRoomId ? canonRoomStamps(out.berths, updatedAt, { [station.welcomeRoomId]: updatedAt }) : void 0;
       if (rooms) out.berthRoomsAt = rooms;
     }
-    if (isOwned(station) && isId7(station.id)) out.ownerId = station.id;
+    if (isOwned(station) && isId8(station.id)) out.ownerId = station.id;
     const install = thisInstall();
     if (out.ownerId !== void 0 && install !== void 0) out.ownerInstall = install;
     const ext = cleanExt(station);
@@ -18783,7 +18816,7 @@ ${err.toString()}`);
   var NAME = /^\w{1,16}$/;
   var SEAM = /^\d{1,2}:\d{1,2}$/;
   var isUnits2 = (v, most = 1e3) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= most;
-  var isTime6 = (v) => typeof v === "number" && v >= 0 && v < Infinity;
+  var isTime7 = (v) => typeof v === "number" && v >= 0 && v < Infinity;
   function asDigger(value) {
     const r = value;
     const got = asOreCount(r?.got);
@@ -18804,7 +18837,7 @@ ${err.toString()}`);
     if (!b || typeof b !== "object" || b.v !== 1 || !Array.isArray(b.ships)) return null;
     const ships = b.ships.filter((name) => typeof name === "string" && NAME.test(name));
     if (ships.length === 0) return null;
-    if (!isTime6(b.at) || b.left !== null && !isTime6(b.left)) return null;
+    if (!isTime7(b.at) || b.left !== null && !isTime7(b.left)) return null;
     if (!b.robots || typeof b.robots !== "object") return null;
     let working = 0;
     const robots = Object.entries(b.robots).flatMap(([dock, r]) => {

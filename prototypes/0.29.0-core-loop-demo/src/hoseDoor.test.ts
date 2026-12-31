@@ -105,7 +105,7 @@ describe('the page', () => {
   const of = (name: string): string => main.slice(main.indexOf(`function ${name}(`)).split('\n}\n')[0];
 
   it('has each module say what its tanks have, once all that was poured is counted, and keeps the hose going', () => {
-    expect(of('tellNextDoor')).toMatch(/\n  settleCo2\(\);\n  const door = \[\.\.\.readAllDoors\(\)\.values\(\)\]\.some\(\(\{ paired \}\) => paired\);\n/);
+    expect(of('tellNextDoor')).toMatch(/\n  settleCo2\(\);\n  const door = \[\.\.\.readAllDoors\(\)\.values\(\)\]\.some\(\(\{ paired \}\) => paired\) \|\| hosesHere\(\)\.length > 0;\n/);
     // ⛽ (A ship may come to a gate of the station's as nobody is there: it goes by that, too.)
     expect(of('tellNextDoor')).toMatch(/\n  tellTanks\(door \|\| \(!flightCapable\(isShipReady\(\)\) && !!yjsSync && dockPortsIn\(yjsSync\.doc\)\.length > 0\), leaves\);$/);
     expect(of('tendBuilds')).toMatch(/\n    tellNextDoor\(\);\n    hose\.tend\(\);\n    world\?\.dockingSystem\?\.tendHose\(\);\n/);

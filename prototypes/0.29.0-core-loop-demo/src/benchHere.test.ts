@@ -891,6 +891,14 @@ describe('🔌 motors and control boards', () => {
     expect(all(await made('board', 'fine'))).toEqual({ board: 2 });
   });
 
+  it('🪢 come out alone: the tubes and valves a hose is made of are in it, and not beside it in its crate', async () => {
+    addMaterials(plenty);
+    const { id } = newCrate(beside, clock) as { id: string };
+    noteCrateCount(id, 'thinair', { in: { ...noOre(), roundtube: 3, valve: 2 }, out: noOre() });
+    const box = await made('hose');
+    expect([all(box), all(id), stock().insulation]).toEqual([{ hose: 1 }, { roundtube: 1 }, 58]);
+  });
+
   it('go out of crates of one’s own into the box of a machine, whoever’s building materials the rest is', async () => {
     addMaterials(plenty);
     const [motors, boards] = [await made('motor', 'fine'), await made('board', 'fine')];

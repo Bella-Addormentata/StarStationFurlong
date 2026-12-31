@@ -43,11 +43,11 @@ describe('a game that is there', () => {
     noteMelted('Zoe', 30);
     writeFurnitureItem(piece('p', 'hot-tub'));
     tellTanks(true, false, 0, () => 0);
-    expect(wordIn('garden')).toEqual({ hydrogen: [120, 300, 179, 0], oxygen: [120, 300, 179, 0], water: [26, 80, 54, 0], carbondioxide: [30, 47, 17, 0] });
+    expect(wordIn('garden')).toEqual({ hydrogen: [120, 300, 179, 0], oxygen: [120, 300, 179, 0], water: [26, 80, 54, 0], carbondioxide: [30, 47, 17, 0], waterOut: 26 });
     noteParts('Zoe', { in: { ...noOre(), hydrogen: 20, water: 6, carbondioxide: 3 }, out: { ...noOre(), oxygen: 9 } });
     settleCo2();
     tellTanks(true, false, 20_000, () => 0);
-    expect(wordIn('garden')).toEqual({ hydrogen: [100, 300, 199, -20], oxygen: [129, 300, 170, 9], water: [20, 80, 60, -6], carbondioxide: [27, 47, 20, -3] });
+    expect(wordIn('garden')).toEqual({ hydrogen: [100, 300, 199, -20], oxygen: [129, 300, 170, 9], water: [20, 80, 60, -6], carbondioxide: [27, 47, 20, -3], waterOut: 20 });
   });
 
   it('says nothing of what it has no tanks for', () => {

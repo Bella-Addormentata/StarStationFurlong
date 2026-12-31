@@ -71,4 +71,8 @@ it('📡 reads what the others say of it, and nothing else', () => {
   expect(asFitSaid({ kinds: [], at: said.at })).toEqual({ kinds: [], at: said.at });
   expect(asFitSaid({ kinds: ['panel', 'gold', 7], at: { job: 'x', no: -1 } })).toEqual({ kinds: ['panel'] });
   for (const bad of [null, 'x', {}, { kinds: [] }, { kinds: 'panel' }, { kinds: Array(5).fill('panel') }]) expect(asFitSaid(bad)).toBeNull();
+  // 🪢 A hose, with its other end on a port, or not.
+  const hose = { from: { room: 'module-a', port: 2 } };
+  expect([asFitSaid({ kinds: [], hose }), asFitSaid({ kinds: [], hose: {} }), asFitSaid({ kinds: [], hose: { from: { room: 'module-a', port: 9 } } }), asFitSaid({ kinds: [], hose: 1 })])
+    .toEqual([{ kinds: [], hose }, { kinds: [], hose: {} }, { kinds: [], hose: {} }, null]);
 });

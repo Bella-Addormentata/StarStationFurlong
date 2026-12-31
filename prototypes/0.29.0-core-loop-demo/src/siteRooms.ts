@@ -1,7 +1,7 @@
 /**
  * 📡 The rooms of the station that build a module, for whoever is outside in a space suit (fitOutside.ts): the one that they went out from, and
  * others not far from there, each over a line of its own to it (gateLink.ts), as whoever builds a module is seldom in the airlock. So they see it
- * grow, and what they fit is written down there (handFitHere.ts).
+ * grow, and what they fit is written down there (handFitHere.ts). 🪢 And so are the hoses that they fit between two of them (hoseOutside.ts).
  *
  * Pinned by siteRooms.test.ts.
  */
@@ -13,6 +13,7 @@ import { physicalDoorPoseOrNull } from './doorLayout';
 import { roomHalfExtents } from './floorPlanDoc';
 import { MAX_GATE_ROOMS, type GateLink, type GateRoom } from './gateLink';
 import { settleFits, type BuildSite } from './handFitHere';
+import { settleHoses } from './hosesHere';
 import { buildDoc } from './moduleBuildDoc';
 import { atlasLayout, ownValue, readAtlas, type AtlasPose } from './stationAtlas';
 import type { SiteDoor } from './siteOutside';
@@ -53,6 +54,8 @@ export function roomsToCall(poses: readonly AtlasPose[], hatch: { x: number; z: 
 export interface SiteRooms {
   /** Those that can be read. */
   now(): RoomOutside[];
+  /** These are wanted before all others, wherever they are. */
+  call(rooms: readonly string[]): void;
   /** Hang up. (What is still on its way to one of them gets there.) */
   close(): void;
 }
@@ -62,7 +65,9 @@ export function siteRooms(roomId: string, hatch: { x: number; z: number }): Site
   const settled = new WeakSet<Y.Doc>();
   const link = line?.link;
   link?.wake();
-  link?.want(roomsToCall(poses, hatch, isBuilding, (pose) => line?.pass(pose.roomId) ?? pose.seed));
+  const passFor = (pose: AtlasPose): string | undefined => line?.pass(pose.roomId) ?? pose.seed;
+  let first: readonly string[] = [];
+  link?.want(roomsToCall(poses, hatch, isBuilding, passFor));
   return {
     now() {
       const own = buildDoc();
@@ -79,7 +84,7 @@ export function siteRooms(roomId: string, hatch: { x: number; z: number }): Site
         // (What the player ever fitted there, and that room wasn't told.)
         if (!settled.has(doc)) {
           settled.add(doc);
-          void link.write(pose.roomId, (its) => { settleFits(pose.roomId, its); return true; });
+          void link.write(pose.roomId, (its) => { settleFits(pose.roomId, its); settleHoses(pose.roomId, its); return true; });
         }
         return [{
           room: pose.roomId, name: pose.name, doc, at: pose,
@@ -87,6 +92,14 @@ export function siteRooms(roomId: string, hatch: { x: number; z: number }): Site
           tell: (change) => void link.write(pose.roomId, (its) => { change(its); return true; }),
         }];
       })];
+    },
+    call(rooms) {
+      if (!link || rooms.every((room) => first.includes(room))) return;
+      first = [...rooms, ...first.filter((room) => !rooms.includes(room))];
+      const [own, others] = [true, false].map((is) => poses.filter((pose) => first.includes(pose.roomId) === is));
+      own.sort((a, b) => first.indexOf(a.roomId) - first.indexOf(b.roomId));
+      const calls = own.flatMap((pose) => { const address = passFor(pose); return address ? [{ roomId: pose.roomId, address }] : []; });
+      link.want([...calls, ...roomsToCall(others, hatch, isBuilding, passFor)].slice(0, MAX_GATE_ROOMS));
     },
     close: () => link?.want([]),
   };

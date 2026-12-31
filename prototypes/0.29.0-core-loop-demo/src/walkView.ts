@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import type { Line } from './airlock';
 import type { OwnShot } from './cutterView';
-import { buildLoad } from './fitLoad';
+import { PAWS, buildLoad } from './fitLoad';
 import { loadSavedLook, lookParts } from './foxLook';
 import { renderSky } from './farOrbitView';
 import type { FitSaid } from './handFitting';
@@ -18,7 +18,7 @@ import { farFrom, type Body } from './hullFitting';
 import { buildPlanetInSky } from './moonGround';
 import { SUN } from './moonLight';
 import { disposeAll } from './platedHull';
-import { RopeLine } from './ropeLine';
+import { RopeLook } from './ropeLook';
 import { axesOf, type V3, type Walk } from './spacewalk';
 import type { StationOutside } from './stationOutside';
 import { deskView } from './hatchParts';
@@ -54,61 +54,13 @@ export interface Other {
   fits?: FitSaid;
 }
 
-/** A tube through the points of a line, drawn anew in each frame. */
-class RopeLook {
-  readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
-  readonly rope: RopeLine;
-  private static readonly SIDES = 6;
-  constructor(from: V3, to: V3, readonly line: Exclude<Line, 'free'>) {
-    const { r, color } = LINES[line];
-    this.rope = new RopeLine(from, to);
-    const many = this.rope.at.length / 3;
-    const geometry = new THREE.BufferGeometry();
-    for (const name of ['position', 'normal']) geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(many * RopeLook.SIDES * 3), 3));
-    const faces: number[] = [];
-    for (let i = 0; i < many - 1; i++) {
-      for (let s = 0; s < RopeLook.SIDES; s++) {
-        const [a, b] = [i * RopeLook.SIDES + s, i * RopeLook.SIDES + ((s + 1) % RopeLook.SIDES)];
-        faces.push(a, b, a + RopeLook.SIDES, b, b + RopeLook.SIDES, a + RopeLook.SIDES);
-      }
-    }
-    geometry.setIndex(faces);
-    this.mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color, roughness: 0.8, side: THREE.DoubleSide }));
-    this.mesh.frustumCulled = false;
-    this.mesh.userData.r = r;
-  }
-  show(): void {
-    const { at } = this.rope;
-    const many = at.length / 3;
-    const [position, normal] = [this.mesh.geometry.attributes.position, this.mesh.geometry.attributes.normal] as THREE.BufferAttribute[];
-    const [way, a, b] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
-    for (let i = 0; i < many; i++) {
-      const [p, q] = [Math.max(0, i - 1) * 3, Math.min(many - 1, i + 1) * 3];
-      way.set(at[q] - at[p], at[q + 1] - at[p + 1], at[q + 2] - at[p + 2]).normalize();
-      a.set(0.31, 0.9, 0.17).cross(way).normalize();
-      b.crossVectors(way, a);
-      for (let s = 0; s < RopeLook.SIDES; s++) {
-        const angle = (s / RopeLook.SIDES) * 2 * Math.PI;
-        const [c, d] = [Math.cos(angle), Math.sin(angle)];
-        const [nx, ny, nz] = [a.x * c + b.x * d, a.y * c + b.y * d, a.z * c + b.z * d];
-        const r = this.mesh.userData.r as number;
-        position.setXYZ(i * RopeLook.SIDES + s, at[i * 3] + nx * r, at[i * 3 + 1] + ny * r, at[i * 3 + 2] + nz * r);
-        normal.setXYZ(i * RopeLook.SIDES + s, nx, ny, nz);
-      }
-    }
-    position.needsUpdate = normal.needsUpdate = true;
-  }
-  dispose(): void {
-    this.mesh.removeFromParent();
-    this.mesh.geometry.dispose();
-    this.mesh.material.dispose();
-  }
-}
-
 /** How somebody is turned out there. */
 export const turnOf = ({ yaw, pitch }: { yaw: number; pitch: number }): THREE.Quaternion => new THREE.Quaternion().setFromEuler(new THREE.Euler(-pitch, yaw, 0, 'YXZ'));
 /** Where the rope is hooked to them. */
 const hookOf = (at: V3, turned: { yaw: number; pitch: number }): V3 => HOOK.clone().applyQuaternion(turnOf(turned)).add(vec(at));
+
+/** Where they have what they carry. */
+export const pawsOf = (at: V3, turned: { yaw: number; pitch: number }): V3 => new THREE.Vector3(0, PAWS.y - MIDDLE, PAWS.z).applyQuaternion(turnOf(turned)).add(vec(at));
 
 export class WalkView implements OwnShot {
   readonly camera = new THREE.PerspectiveCamera(FOV, 1, 0.06, 1500);
@@ -119,7 +71,7 @@ export class WalkView implements OwnShot {
   /** The player: turned around the middle of their torso. */
   private readonly body = new THREE.Group();
   private readonly fox: VoxelCharacter;
-  private readonly ropes = new Map<string, RopeLook>();
+  private readonly ropes = new Map<string, { look: RopeLook; line: Line }>();
   private others: readonly Other[] = [];
   /** Through their own visor, and not from behind. */
   inside = false;
@@ -181,7 +133,7 @@ export class WalkView implements OwnShot {
     for (const { id, line, at, yaw, pitch } of this.others) this.tie(id, line, at, { yaw, pitch }, dt);
     for (const [id, rope] of [...this.ropes]) {
       if (id === '' ? walk.line === rope.line : this.others.some((other) => other.id === id && other.line === rope.line)) continue;
-      rope.dispose();
+      rope.look.dispose();
       this.ropes.delete(id);
     }
   }
@@ -189,13 +141,11 @@ export class WalkView implements OwnShot {
   private tie(id: string, line: Line, at: V3, turned: { yaw: number; pitch: number }, dt: number): void {
     if (line === 'free') return;
     const [reel, hook] = [this.reels(line), hookOf(at, turned)];
-    let look = this.ropes.get(id);
-    if (look && look.line !== line) {
-      look.dispose();
-      look = undefined;
-    }
-    if (!look) {
-      this.ropes.set(id, (look = new RopeLook(reel, hook, line)));
+    const has = this.ropes.get(id);
+    let look = has?.look;
+    if (!look || has!.line !== line) {
+      look?.dispose();
+      this.ropes.set(id, { look: (look = new RopeLook(reel, hook, LINES[line])), line });
       this.scene.add(look.mesh);
     }
     look.rope.step(reel, hook, dt, (p) => this.far(p));
@@ -275,7 +225,7 @@ export class WalkView implements OwnShot {
   }
 
   dispose(): void {
-    for (const rope of this.ropes.values()) rope.dispose();
+    for (const { look } of this.ropes.values()) look.dispose();
     this.ropes.clear();
     this.fox.hold(null);
     this.fox.wearSuit(null);

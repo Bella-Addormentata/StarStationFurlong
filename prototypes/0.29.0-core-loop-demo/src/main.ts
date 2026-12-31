@@ -80,6 +80,10 @@ import { sideFor } from "./swaps";
 import { findSpawnSpot, spotAtHand, spotFacingPlayer, spotForRug, spotOnWall, type SpawnSpot } from "./spawnSpot";
 import { bindIceFuelDoc } from "./iceFuelDoc";
 import { bindTapsDoc } from "./tapsDoc";
+import { hoseNews } from "./hoseLine";
+import { bindHosesDoc, hoseRecordsIn, subscribeHoses } from "./hosesDoc";
+import { createHoseFlow } from "./hoseFlow";
+import { hosesHere } from "./hosesHere";
 import { settleIceFuel } from "./iceFuelHere";
 import { setWaterBeside, settleWater, waterBeside } from "./waterHere";
 import type { World } from "./world";
@@ -3392,6 +3396,17 @@ const autoRefuel = createAutoRefuel({
   tell: (says) => tellNews([{ says }]),
 });
 
+/** 🪢 And so have the hoses that players in space suits fitted to this module (hoseFlow.ts), to those at their other ends. */
+const flowLink = createGateLink({
+  open: (address) => (roomSessionDeps ? openRoomSession(roomSessionDeps, address) : Promise.resolve(null)),
+  ship: () => "",
+});
+const hoseFlow = createHoseFlow({
+  isIn: () => yjsSync !== null && activeBootstrap !== null && !document.body.classList.contains("pre-entry"),
+  passFor: (roomId) => localSeedForRoom?.(roomId) ?? readAtlas()[roomId]?.seed ?? undefined,
+  link: flowLink,
+});
+
 /** 🛂 The asks for a gate of this room its owner was told of. */
 let asksTold: ReadonlySet<string> = new Set();
 /** 🛂 A ship asks to dock at a gate here: its owner is told once, wherever in
@@ -3420,7 +3435,7 @@ function tellOwnerOfAsks(): void {
  *  here and fills up by itself, when nobody may be here any more. `leaves`: this one goes now. */
 function tellNextDoor(leaves = false): void {
   settleCo2();
-  const door = [...readAllDoors().values()].some(({ paired }) => paired);
+  const door = [...readAllDoors().values()].some(({ paired }) => paired) || hosesHere().length > 0;
   // (Aboard a ship the fuel changes all the time as it flies, and nobody docks at it then.)
   tellTanks(door || (!flightCapable(isShipReady()) && !!yjsSync && dockPortsIn(yjsSync.doc).length > 0), leaves);
 }
@@ -3461,6 +3476,7 @@ function tendBuilds(): void {
     hose.tend();
     world?.dockingSystem?.tendHose();
     autoRefuel.tend();
+    hoseFlow.tend();
     tendTripOver();
     tellWhatIsNew();
     void tendMats();
@@ -4283,6 +4299,7 @@ async function joinRoomAtEpoch(
   bindStationMoveDoc(sync.doc);
   bindIceFuelDoc(sync.doc); // 🧊⛽ and what its tanks got out of ice
   bindTapsDoc(sync.doc); // 🛢️ …and what went out of them into gas cans, or came in out of cans
+  bindHosesDoc(sync.doc); // 🪢 the hoses on its hull, to other modules
 
   // Bind the shared door-pairing map (issue #64): keyed by door id, drives
   // world.reconcileDoors so a module another user docks to a door becomes visible
@@ -4668,6 +4685,7 @@ async function joinRoomAtEpoch(
     // panel in hand is World's to draw, and until then or after that the hull's.
     let builtAt = "";
     let newsTold = "";
+    let hosesTold = "";
     subscribeModuleBuilds(() => {
       world?.refreshBuilds();
       const news = JSON.stringify(buildNewsHere());
@@ -4759,6 +4777,14 @@ async function joinRoomAtEpoch(
     // 🚀 #30 SH1: furniture changes re-dress the hull (engine bells / saddle
     // tanks appear in the exterior as fittings land inside).
     subscribeFurniture(() => refreshExteriorView());
+    // 🪢 A hose was fitted to this module, opened or taken off: the rest of the station hears of it.
+    subscribeHoses(() => {
+      const news = JSON.stringify(hoseNews(hoseRecordsIn()));
+      if (news === hosesTold) return;
+      hosesTold = news;
+      harvestStationAtlas();
+      refreshExteriorView();
+    });
     // ⚖️ Two + ADD presses that raced each other settle to one (every peer
     // reaches the same verdict from the doc alone).
     subscribeFurniture(() => { reconcileConcurrentAdds(); });
@@ -4984,6 +5010,7 @@ async function joinRoomAtEpoch(
   gateLink.wake(); // 📡 …and the flight computer of this one may look at gates
   hoseLink.wake();
   refuelLink.wake();
+  flowLink.wake();
   rideLink.wake();
   lastRouteShipStatus = "";
   planetSummaryBeat = 0;
@@ -5850,6 +5877,7 @@ async function leaveRoomNow(closed: () => void): Promise<void> {
   gateLink.close(); // 📡 …and the flight computer's to the gates it looks at
   hoseLink.close(); // 🛢️ …and the hose's to the tanks next door
   refuelLink.close(); // ⛽ …and the one that fills up the ship
+  flowLink.close(); // 🪢 …and the one of the hoses outside
   rideLink.close(); // 🚕 …and the one to the gates of a ride
   lastRouteShipStatus = "";
   boardWalkCaches.clear();
@@ -8614,7 +8642,7 @@ function harvestStationAtlas(): void {
   const overwritten = deedOwner !== undefined && deedOwner !== ownerKey;
   harvestIntoAtlas({
     roomId, name, seed, dims: readRoomDims(), cupola: endCupolaWalls(), tanks: readHullTanks(), panels: readHullPanels(),
-    builds: buildNewsHere(), power: powerNewsHere(playersSaidHere(roomId)), rocks: parkedAmongRocks(sync.doc), doors,
+    builds: buildNewsHere(), power: powerNewsHere(playersSaidHere(roomId)), rocks: parkedAmongRocks(sync.doc), doors, hoses: hoseNews(hoseRecordsIn(sync.doc)),
     ...(gates ?? { gates: null }),
     // null: this synced room has no verifiable owner (clears a stale one),
     // and neither has one whose id the atlas can't carry (cleanAtlasOwner

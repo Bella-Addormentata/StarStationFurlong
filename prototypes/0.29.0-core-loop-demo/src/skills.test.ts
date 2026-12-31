@@ -84,7 +84,7 @@ describe('ASSEMBLY', () => {
     expect([...BENCH_RECIPES, ROBOT].map(({ makes, level }) => [makes, level])).toEqual([
       ['cargo-rack', 0], ['machine-rack', 0], ['storage-trunk', 0], ['bookshelf', 0], ['workbench', 0], ['spinning-machine', 10], ['knitting-machine', 20], ['sewing-bench', 0], ['fabric-cutter', 30], ['electronics-bench', 30], ['lathe', 30], ['mill', 40], ['sheet-roller', 20], ['pipe-bender', 20], ['plant-rack', 20], ['charging-dock', 0], ['ore-cutter', 40], ['workshop', 50],
       ['thruster', 30], ['main-engine', 50], ['fuel-tank', 20],
-      ['suit-stand', 10], ['airlock-hatch', 60], ['helmet', 60], ['life-pack', 70], ['thruster-pack', 80],
+      ['suit-stand', 10], ['airlock-hatch', 60], ['hose', 0], ['helmet', 60], ['life-pack', 70], ['thruster-pack', 80],
       ['driver', 30], ['gauge', 20], ['shears', 10], ['welder', 20],
       ...['electrolysis-small', 'electrolysis-machine', 'electrolysis-full', 'scrubber-small', 'air-scrubber', 'scrubber-full', 'fuel-cell-small', 'fuel-cell', 'fuel-cell-full'].map((makes, i) => [makes, [30, 40, 50][i % 3]]),
       ['motor', 0], ['board', 0], ['block', 0], ['a robot', 30],
