@@ -5678,6 +5678,7 @@ export class World {
         this.floatOutside(avatar, avatar.walk, 1 - Math.pow(1 - 0.14, deltaTime * 60));
         continue;
       }
+      avatar.holding.tend(); // (📖 Whoever reads mostly sits.)
       const pos = avatar.rig.masterGroup.position;
       avatar.lastX = pos.x;
       avatar.lastZ = pos.z;
@@ -5757,7 +5758,6 @@ export class World {
         avatar.heading,
       );
       avatar.rig.update(); // exactly once per frame per rig (per-instance clock)
-      avatar.holding.tend();
       // 🛒 A pallet jack rolls along with it.
       avatar.holding.jack?.step(pos, avatar.rig.getFacing(), avatar.rig.masterGroup.rotation.y, avatar.rig.getDrawnSize(), deltaTime);
     }

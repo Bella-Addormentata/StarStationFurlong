@@ -21,7 +21,7 @@ vi.mock('./identity', async (original) => ({ ...(await original<typeof import('.
 import type { BookKind } from './bookKinds';
 import { hasRead, levelsRead, msRead, noteMsRead, noteRead, onBookRead, readHere, twiceAt } from './booksRead';
 import { getIdentityPub, importRecoveryKey } from './keypair';
-import { sayThing } from './myThings';
+import { hearOfThings, myThings, sayThing, type Thing } from './myThings';
 import { listThingsHere } from './myThingsHere';
 import { piecesFor } from './skills';
 import { learn, piecesOf, skillLevel } from './skillsHere';
@@ -99,6 +99,15 @@ it('goes along to their other computers', () => {
   here().set(...things[0]);
   expect([hasRead(two(40)), hasRead(two(41)), readHere()]).toEqual([true, false, []]);
   learn('metalwork', 1, 100);
+  // A computer that has not heard of it yet says later that they have read a copy that went less far: that takes nothing away, whichever way round
+  // the two are heard.
+  for (const [first, second] of [[40, 30], [30, 40]]) {
+    here().clear();
+    const said = (to: number): Thing => ({ thing: 'book:metalwork:2', at: to === 40 ? NOW : NOW + 5, to });
+    hearOfThings(getIdentityPub(), [said(first)], NOW + 9);
+    hearOfThings(getIdentityPub(), [said(second)], NOW + 9);
+    expect(myThings(getIdentityPub(), NOW + 9)).toEqual([{ thing: 'book:metalwork:2', at: NOW + 5, to: 40 }]);
+  }
   // …and a word that makes none is none.
   sayThing(getIdentityPub(), { thing: 'book:assembly:3', to: 500 }, NOW + 1);
   expect(levelsRead('assembly')).toEqual([]);

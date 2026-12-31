@@ -3,7 +3,7 @@
  * are with it, a line out of it, and buttons to read it, shut it and put it away. The reading itself is in readingHere.ts, and goes on
  * by itself: nobody has to look on.
  *
- * What it says is pinned by readingBar.test.ts.
+ * What it says is pinned by readingHere.test.ts.
  */
 
 import { BAR_CSS, barButton, barTop } from './armsBar';
@@ -66,6 +66,8 @@ export interface ReadingDeps {
 /** So long a fox stands before it reads, ms, and what it moves at the most then, m a frame. */
 const STANDS_MS = 400;
 const STILL = 0.004;
+/** So often it goes on while the page is behind another one, ms. (Browsers make that a minute after a while.) */
+const HIDDEN_MS = 1_000;
 /** It has more to say than the other bars, and is wider where there is room for that, px. */
 const WIDEST = 720;
 
@@ -91,17 +93,25 @@ export class ReadingBar {
         else if (what === 'away') takeInPaws(null);
       },
     });
+    // (A page behind another one has no frames, and nobody has to look on.)
+    window.setInterval(() => { if (document.hidden) this.tend(performance.now()); }, HIDDEN_MS);
   }
 
   private shownAt = -Infinity;
 
-  /** Once a frame. */
-  update(now = performance.now()): void {
+  /** They read on for as long as their fox is still. Was that the end of the book just now? */
+  private tend(now: number): boolean {
     const at = this.deps.at();
     if (!(Math.hypot(at.x - this.was.x, at.z - this.was.z) <= STILL)) this.movedAt = now;
     this.was = { x: at.x, z: at.z };
     const done = tendReading(now - this.movedAt >= STANDS_MS && this.deps.pawsFree());
     if (done) this.deps.done(done.book);
+    return done !== null;
+  }
+
+  /** Once a frame. */
+  update(now = performance.now()): void {
+    const done = this.tend(now);
     // (Twice a second is often enough for what it says.)
     if (now - this.shownAt < 500 && !done) return;
     this.shownAt = now;

@@ -12,7 +12,7 @@ import { kindOfBook, msToRead, type Book } from './books';
 import { hasRead, msRead } from './booksRead';
 import { noOre, type OreCount } from './ore';
 import { bookInPaws, bookOf, isReading, readBook, shutBook, subscribeReading, tendReading } from './readingHere';
-import { forThem, readingHtml, type ReadingState } from './readingBar';
+import { ReadingBar, forThem, readingHtml, type ReadingState } from './readingBar';
 import { takeInPaws } from './spoolHere';
 
 const book: Book = { what: 'skill', skill: 'metalwork', vol: 1, to: 25, title: 'Hot <metal>', by: { key: 'ann-key', name: 'Ann & Co' }, cover: 'card' };
@@ -121,5 +121,32 @@ describe('the bar', () => {
       'What you make counts twice for METALWORK, from level 50 to 60. You are at level 10 now.', 'What you make counts twice for METALWORK, from level 50 to 60.', 'What you make counts twice for METALWORK, from level 50 to 60.',
       'You are at level 60 yourself. It has nothing new for you.', 'You are at level 90 yourself. It has nothing new for you.',
     ]);
+  });
+  it('reads on while the page is behind another one, where nothing is drawn', () => {
+    vi.useFakeTimers({ now: 5_000_000 });
+    const page = { hidden: false, activeElement: null, body: { appendChild: () => undefined }, createElement: () => ({ style: {}, addEventListener: () => undefined, contains: () => false }) };
+    vi.stubGlobal('document', page);
+    vi.stubGlobal('window', globalThis);
+    vi.stubGlobal('innerWidth', 1200);
+    try {
+      const done = vi.fn();
+      const at = { x: 1, z: 2 };
+      const bar = new ReadingBar({ free: () => false, at: () => at, pawsFree: () => true, done });
+      readBook(kind);
+      for (let i = 0; i < 40; i++) { bar.update(); vi.advanceTimersByTime(25); }
+      const part = bookInPaws()!.part;
+      expect(part).toBeGreaterThan(0);
+      // The page is there, but its frames are not: that is not for this clock to mend.
+      vi.advanceTimersByTime(10_000);
+      expect(bookInPaws()!.part).toBe(part);
+      page.hidden = true;
+      vi.advanceTimersByTime(ALL - 20_000);
+      expect([bookInPaws()!.reads, done.mock.calls.length]).toEqual([true, 0]);
+      vi.advanceTimersByTime(20_000);
+      expect([bookInPaws()!.reads, hasRead(book), done.mock.calls]).toEqual([false, true, [[book]]]);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 });
