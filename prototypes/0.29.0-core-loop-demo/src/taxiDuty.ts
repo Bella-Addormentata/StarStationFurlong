@@ -10,7 +10,7 @@
  */
 
 import { listingKey } from './market';
-import { onBoardChange, wantBoard } from './marketBoard';
+import { boardState, onBoardChange, wantBoard } from './marketBoard';
 import { asFare, type Fare, type Ride } from './marketRides';
 import { storageOf } from './playersHere';
 import { comingFor, myOffers, requestsHere, takeBackLift } from './ridesHere';
@@ -19,13 +19,14 @@ const FARE_KEY = 'ssf-taxi-fare';
 const FIRST_FARE: Fare = { kind: 'iron', units: 10 };
 const storage = storageOf();
 
-/** Around which planet they are on duty, or '', and since when. */
+/** Around which planet they are on duty, or '', since when, and since when the board has been open for that. */
 let around = '';
 let since = 0;
+let openSince = 0;
 export const dutyAround = (): string => around;
 
 export function goOnDuty(region: string): void {
-  [around, since] = [region, Date.now()];
+  [around, since, openSince] = [region, Date.now(), Date.now()];
   wantBoard();
 }
 
@@ -60,6 +61,9 @@ export function setFare(next: Fare | null): void {
 
 // ── Who asks for a ride ──────────────────────────────────────────────────────
 
+/** What was there before they went on duty they have before their eyes. It is on the board within this time of its being
+ *  open; whatever comes later is new, also from a player whose clock is slow. */
+const OPENING_MS = 15_000;
 /** Nobody is told twice of the same player in this time, however often they ask. */
 const QUIET_MS = 5 * 60_000;
 /** The requests that they have seen, and when they were last told of each player. */
@@ -78,21 +82,22 @@ const AGAIN_MS = 15_000;
 export function tendDuty(region: string | null, now = Date.now()): Ride[] {
   if (!around) return [];
   wantBoard(now);
-  if (region !== null && region !== around) goOnDuty(region);
+  if (region !== null) around = region;
+  if (boardState() !== 'live') openSince = now;
   if (!hasChanged && Math.abs(now - lookedAt) < AGAIN_MS) return [];
   // (Who comes for somebody hears of the others after that.)
   if (comingFor(now)) return [];
   [hasChanged, lookedAt] = [false, now];
   const heard = requestsHere(around, now).filter((ride) => !told.has(keyOf(ride)));
   heard.forEach((ride) => told.add(keyOf(ride)));
-  // (What was there before they went on duty they have before their eyes.)
-  const news = heard.filter(({ who, entry }) => entry.from >= since && Math.abs(now - (heardOf.get(who) ?? -Infinity)) >= QUIET_MS);
+  const isOpening = now < openSince + OPENING_MS;
+  const news = heard.filter(({ who, entry }) => (!isOpening || entry.from >= since) && Math.abs(now - (heardOf.get(who) ?? -Infinity)) >= QUIET_MS);
   news.forEach(({ who }) => heardOf.set(who, now));
   return news;
 }
 
 export function forgetDutyForTest(): void {
-  [around, since, hasChanged, lookedAt, fare] = ['', 0, true, -Infinity, undefined];
+  [around, since, openSince, hasChanged, lookedAt, fare] = ['', 0, 0, true, -Infinity, undefined];
   told.clear();
   heardOf.clear();
 }

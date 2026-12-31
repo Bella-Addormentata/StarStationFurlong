@@ -131,8 +131,11 @@ export function rideWords(news: RideNews): string {
       return `🚕 You don't come for ${news.name} any more, as another computer of yours has it.`;
   }
 }
-/** …and somebody who asks for a ride, to whoever is on duty (taxiDuty.ts). */
-export const askedWords = ({ name, from, to }: Ride): string => `🚕 ${name} asks for a ride from ${from.name} to ${to.name}. Look at RIDES in PLANS on your phone.`;
+/** …and whoever asks for a ride, to somebody on duty (taxiDuty.ts): in one line, if they are many. */
+export function askedWords(rides: readonly Ride[]): string[] {
+  const all = rides.length > 2 ? [`${rides.length} players ask for rides around here`] : rides.map(({ name, from, to }) => `${name} asks for a ride from ${from.name} to ${to.name}`);
+  return all.map((words) => `🚕 ${words}. Look at RIDES in PLANS on your phone.`);
+}
 
 /** When whoever comes is there, by what they said as they were picked. */
 const thereWords = ({ entry, mins }: Lift): string => (mins === 0 ? 'and is at your station' : `there at about ${speakClock(entry.from + mins * MINUTE)}`);
@@ -142,7 +145,7 @@ const thereWords = ({ entry, mins }: Lift): string => (mins === 0 ? 'and is at y
 const card = (parts: readonly string[]): string => `<div class="ride-card">${parts.join('')}</div>`;
 const says = (text: string): string => (text ? panelLine(text, PANEL_BAD) : '');
 
-function askPart({ from, hasGate, stops, to, friends }: Wants, { now, region }: RidesPage): string[] {
+function askPart({ from, hasGate, stops, to, friends }: Wants, { now, region, board }: RidesPage): string[] {
   if (!from) return [panelLine('You can ask for a ride once you are at a station.')];
   if (!hasGate) return [panelLine(`No ship can come for you here: ${esc(from.name)} has no gate for one that you have a pass to.`)];
   if (stops.length === 0) return [panelLine(`You have a pass to no other station around ${planetName(region)} that has a gate for a ship.`)];
@@ -153,7 +156,8 @@ function askPart({ from, hasGate, stops, to, friends }: Wants, { now, region }: 
     hop ? panelLine(`${upper(roughly(hop.arriveAt - hop.departAt))} in flight.${hop.windowEveryMs ? ` A ship can leave every ${roughly(hop.windowEveryMs)}.` : ''}`) : '',
     panelChips([panelChip('FRIENDS ONLY', 'friends', friends)]),
     panelLine(friends ? 'Only your friends see that they can come.' : 'Everybody who is on duty around here can offer to come. You pick one of them.'),
-    to ? panelButton(`🚕 ASK FOR A RIDE TO ${esc(to.name.toUpperCase())}`, 'ask') : '',
+    // (Until the board is read, they may have a ride already, from another computer of theirs.)
+    to && !board ? panelButton(`🚕 ASK FOR A RIDE TO ${esc(to.name.toUpperCase())}`, 'ask') : '',
   ];
 }
 

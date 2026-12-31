@@ -16,12 +16,13 @@ import { boardState, boardWords, wantBoard } from './marketBoard';
 import type { Lift, Ride } from './marketRides';
 import { pressOnce } from './phoneKeys';
 import {
-  askForRide, comingFor, endTogether, myOffers, myRide, offerLift, offersHere, pickLift, pickedOffer, requestOf, requestsHere, takeBackLift, takeBackRide, tendRides,
+  askForRide, comingFor, endTogether, myOffers, myRide, offerLift, offersHere, pickLift, pickedOffer, requestOf, requestsHere, takeBackLift, takeBackRide, tendRides, whoComes,
 } from './ridesHere';
 import {
   OFF_LIFT, OFF_RIDE, OVER_LIFT, OVER_RIDE, askedWords, liftKey, nextFare, requestsShown, rideKey, rideWords, ridesPageHtml, type Asked, type RidesPage,
 } from './ridesPage';
 import { hasGate, minsThere, stopOf, stopsFrom, wayFor, type Cab } from './rideWays';
+import { withStationSnapshot } from './stationDirectory';
 import type { StationRecord } from './stations';
 import { dutyAround, fareNow, goOffDuty, goOnDuty, setFare, tendDuty } from './taxiDuty';
 
@@ -49,8 +50,7 @@ let setsFare = false;
 const isFriend = (key: string): boolean => getContact(key)?.friend === true;
 
 /** Their ship as it is now, if they are aboard and it is at a station. */
-function cabNow(now: number): (Cab & { room: string }) | null {
-  const { station, region, ship } = here();
+function cabNow({ station, region, ship }: RidesHere, now: number): (Cab & { room: string }) | null {
   const at = ship && station && stopOf(station, now);
   return at && { room: ship.room, region, at, tank: ship.tank, fuel: ship.fuel };
 }
@@ -68,12 +68,14 @@ function whatBoard(): string {
 }
 let isRead = false;
 
-function pageNow(now: number): RidesPage {
-  const { station, region, ship } = here();
+const pageNow = (now: number): RidesPage => withStationSnapshot(() => pageOf(here(), now));
+
+function pageOf(at: RidesHere, now: number): RidesPage {
+  const { station, region, ship } = at;
   const from = station && stopOf(station, now);
   const stops = station && from ? stopsFrom(station, now) : [];
   const duty = dutyAround();
-  const [offers, cab] = [myOffers(now), cabNow(now)];
+  const [offers, cab] = [myOffers(now), cabNow(at, now)];
   const mine = ship && { name: ship.name, tank: ship.tank, fuel: ship.fuel, at: cab && cab.at };
   const asked = duty ? requestsHere(duty, now).map((ride) => askedOf(ride, offers, cab, now)) : [];
   return {
@@ -109,7 +111,8 @@ function pick(key: string, now: number): string | null {
 }
 
 function offer(key: string, now: number): string | null {
-  const [ride, cab, ship] = [requestsHere(dutyAround(), now).find((one) => rideKey(one) === key), cabNow(now), here().ship];
+  const [ride, at] = [requestsHere(dutyAround(), now).find((one) => rideKey(one) === key), here()];
+  const [cab, { ship }] = [cabNow(at, now), at];
   if (!ride) return 'THAT REQUEST IS OVER.';
   const way = cab && wayFor(cab, ride, now);
   const mins = way && minsThere(way, cab, now);
@@ -124,7 +127,11 @@ function does(what: string, about: string, now: number): string | null | void {
     case 'to': to = about; return;
     case 'friends': friends = !friends; return;
     case 'ask': return ask(now);
-    case 'back': return takeBackRide();
+    case 'back':
+      // (Whoever they picked may have said in this moment that they come.)
+      if (whoComes(now)) sure = OFF_RIDE;
+      else takeBackRide();
+      return;
     case 'pick': return pick(about, now);
     case OFF_RIDE: case OFF_LIFT: case OVER_RIDE: case OVER_LIFT: sure = what; return;
     case 'no': sure = ''; return;
@@ -219,9 +226,10 @@ function minsNow({ ship }: Lift, ride: Ride, now: number): number | null | undef
 
 /** Once a second (main.ts tellWhatIsNew): what is new for them, in words. */
 export function ridesNews(now = Date.now()): string[] {
-  const { ship, region } = here();
-  if (ship) parked = cabNow(now);
-  return [...tendRides(now, (lift, ride) => minsNow(lift, ride, now)).map(rideWords), ...tendDuty(ship ? region : null, now).map(askedWords)];
+  // (Where they are matters only while they drive others.)
+  const at = dutyAround() || myOffers(now).length > 0 ? here() : null;
+  if (at?.ship) parked = cabNow(at, now);
+  return [...tendRides(now, (lift, ride) => minsNow(lift, ride, now)).map(rideWords), ...askedWords(tendDuty(at?.ship ? at.region : null, now))];
 }
 
 export function forgetRidesPageForTest(): void {

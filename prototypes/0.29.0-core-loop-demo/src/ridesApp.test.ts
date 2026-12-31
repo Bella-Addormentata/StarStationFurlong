@@ -159,6 +159,22 @@ describe('🚕 RIDES', () => {
     expect(await ann.press('back')).toContain('Where to?');
   });
 
+  it('is not called off with TAKE IT BACK in the moment in which somebody says that they come', async () => {
+    await ben.press('duty');
+    await asks();
+    await live();
+    await ben.press('offer:');
+    await live();
+    await ann.press('pick:');
+    await ann.press('yes:');
+    expect(ann.buttons()).toEqual(['back']);
+    await live(6); // (Her page doesn't show that yet.)
+    ann.as(({ app }) => app.press('back'));
+    expect(ann.page()).toContain('YES, CALL IT OFF WITH BEN');
+    expect(await live(6)).toEqual([]);
+    expect([ann.player.driver(), ben.player.rider()]).toEqual(['Ben', ann.player.key]);
+  });
+
   it('goes with a friend at one press, and is for friends only if they want it so', async () => {
     await ben.press('duty');
     await ann.press('friends');
@@ -455,10 +471,14 @@ describe('🚖 on duty', () => {
     ben.ship = true;
     expect((await live(6)).filter((what) => what.startsWith('Ann'))).toEqual(['Ann: 🚕 Ben can\'t come for you after all. Others can offer again.']);
     await ann.press('back');
+    await ben.press('duty');
     // Nor does it fly to another planet, or without fuel.
     for (const change of [() => { ben.region = 'planet-aris'; }, () => { ben.tank = 1; }]) {
       [ben.region, ben.tank] = [PLANET, 100];
+      await ben.press('duty');
       await offered();
+      // (Also if their game was started again meanwhile.)
+      ben.as(({ duty }) => duty.forgetDutyForTest());
       change();
       await live(20);
       expect(ann.page()).toContain('Nobody has offered');
@@ -490,6 +510,16 @@ describe('🚖 on duty', () => {
     expect(ben.as(({ duty }) => [duty.tendDuty(null), duty.dutyAround()])).toEqual([[], PLANET]);
     expect(ben.as(({ duty }) => [duty.tendDuty('planet-aris'), duty.dutyAround()])).toEqual([[], 'planet-aris']);
     expect(ben.page()).toContain('Nobody asks for a ride now.');
+    // As they come back they hear of whoever has asked for one there meanwhile.
+    const cyd = await Rider.make('Cyd', all);
+    all.push(cyd);
+    await cyd.as(() => cyd.player.game.market.openBoard());
+    await cyd.press('to:Mill');
+    await cyd.press('ask');
+    ben.ship = true;
+    expect(await live(20)).toEqual([]);
+    ben.region = PLANET;
+    expect(await live(20)).toEqual([expect.stringContaining('Ben: 🚕 Cyd asks for a ride from Hub to Mill')]);
   });
 
   it('has all of that before them, too, if the board is only opened then', async () => {
@@ -501,6 +531,24 @@ describe('🚖 on duty', () => {
     expect(cyd.news()).toEqual([]);
     expect(await live(5)).toEqual([]);
     expect(cyd.page()).toContain('Ann Hub → Mill');
+    // However long that takes.
+    await cyd.press('duty');
+    cyd.player.game.drop!();
+    await ann.press('back');
+    await asks();
+    await cyd.press('duty');
+    expect(await live(40)).toEqual([]);
+    expect(cyd.as(() => cyd.player.game.market.boardState())).toBe('offline');
+    expect(await live(40)).toEqual([]);
+    expect(cyd.page()).toContain('Ann Hub → Mill');
+  });
+
+  it('hears of whoever asks for one from then on, if their clock is slow, too', async () => {
+    ann.player.game.ahead = -10 * MINUTE;
+    await ben.press('duty');
+    expect(await live(20)).toEqual([]);
+    await asks();
+    expect(await live()).toEqual([expect.stringContaining('Ben: 🚕 Ann asks for a ride')]);
   });
 
   it('hears of a request again once it is open again', async () => {

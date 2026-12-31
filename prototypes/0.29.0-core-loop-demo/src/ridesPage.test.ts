@@ -31,6 +31,7 @@ describe('for whoever wants a ride', () => {
     expect(buttons()).toEqual(['to:mill', 'to:docks', 'friends']);
     expect(half('GET A RIDE', wants({ to: mill, friends: true }))).toMatch(/Where to\? Mill Docks 1 min in flight\. A ship can leave every 5 min\. FRIENDS ONLY Only your friends see that they can come\. 🚕 ASK FOR A RIDE TO MILL$/);
     expect(buttons(wants({ to: mill }))).toEqual(['to:mill', 'to:docks', 'friends', 'ask']);
+    expect(buttons({ ...wants({ to: mill }), board: 'LOOKING FOR THE BOARD...' })).toEqual(['to:mill', 'to:docks', 'friends']);
   });
 
   it('says why there is none to be had', () => {
@@ -175,5 +176,6 @@ it('has words for all that is new', () => {
     '🚕 Your ship can\'t be with Ann in the time that you said any more, so your offer is taken back. You can make another one.',
     '🚕 You don\'t come for Ann any more, as another computer of yours has it.',
   ]);
-  expect(askedWords(ride())).toBe('🚕 Ann <3 asks for a ride from Hub <1> to Mill. Look at RIDES in PLANS on your phone.');
+  const asked = '🚕 Ann <3 asks for a ride from Hub <1> to Mill. Look at RIDES in PLANS on your phone.';
+  expect([0, 1, 2, 3].map((n) => askedWords(Array<Ride>(n).fill(ride())))).toEqual([[], [asked], [asked, asked], ['🚕 3 players ask for rides around here. Look at RIDES in PLANS on your phone.']]);
 });
