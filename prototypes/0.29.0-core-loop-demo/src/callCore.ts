@@ -585,11 +585,12 @@ function voiceIv(counter: number): Uint8Array {
 }
 
 /** One encoded sound frame sealed for the media lane: magic, kind, a u32
- *  counter (the frame's place in time), then the sealed bytes. */
-export async function sealVoice(frame: Uint8Array, counter: number, key: CryptoKey): Promise<Uint8Array> {
+ *  counter (the frame's place in time), then the sealed bytes. (`kind`: a call's,
+ *  or that of a radio channel, radio.ts.) */
+export async function sealVoice(frame: Uint8Array, counter: number, key: CryptoKey, kind = MEDIA_OPUS): Promise<Uint8Array> {
   const head = new Uint8Array(MEDIA_HEAD);
   head[0] = MEDIA_MAGIC;
-  head[1] = MEDIA_OPUS;
+  head[1] = kind;
   new DataView(head.buffer).setUint32(2, counter >>> 0, true);
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: bs(voiceIv(counter)), additionalData: bs(head), tagLength: 64 }, key, bs(frame)));
   const out = new Uint8Array(MEDIA_HEAD + ct.length);
@@ -600,8 +601,8 @@ export async function sealVoice(frame: Uint8Array, counter: number, key: CryptoK
 }
 
 /** A sealed sound frame opened, or null if this key does not open it. */
-export async function openVoice(bytes: Uint8Array, key: CryptoKey): Promise<{ counter: number; frame: Uint8Array } | null> {
-  if (bytes.length < MEDIA_HEAD + 8 || bytes[0] !== MEDIA_MAGIC || bytes[1] !== MEDIA_OPUS) return null;
+export async function openVoice(bytes: Uint8Array, key: CryptoKey, kind = MEDIA_OPUS): Promise<{ counter: number; frame: Uint8Array } | null> {
+  if (bytes.length < MEDIA_HEAD + 8 || bytes[0] !== MEDIA_MAGIC || bytes[1] !== kind) return null;
   const counter = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(2, true);
   try {
     const pt = await crypto.subtle.decrypt(

@@ -4,6 +4,11 @@
   * localized text and voice chat like hobbo hotel and workadventure
   * SpacePhone Calls like spaceballs the movie
     * convert the user's webcam input into pixilized avatar image
+  * A radio with nine channels ([#631](https://github.com/Bella-Addormentata/StarStationFurlong/pull/631); the owner, 2026-12-31: "Perhaps space walkers could join a walkie talkie channel with voice communication so they don't have to push to talk"). Every station has one, for whoever is on it or on a ship docked there.
+    * One rule for it: with the phone in their hand, players hold a button to talk. With the phone in a dock their hands are free, and they only speak. There is a dock on the chest of a space suit and one at the helm, so that the flight deck can talk with whoever is outside.
+    * Everybody starts on channel 1. The RADIO app on the phone shows who is on which channel, so that it can be picked before getting into a suit. In a suit the keys 1 to 9 change it.
+    * A small digital readout shows the channel. Its light is green once somebody else is on the channel and the two computers reach each other, and amber for whoever is alone on it.
+    * It is an open radio: anybody who can come aboard can listen. What is private belongs in a call.
 
 * Trade
   * Chia coins and 

@@ -8,6 +8,8 @@
  * R and F up and down, dragging or the arrow keys turn, X or Space brakes, Q pulls in on the rope or the hose, E goes in at the hatch, V
  * looks through the visor, and Esc flies home. A gamepad does the same, and on a touch screen there are buttons.
  *
+ * 📻 With the gauges is the readout of their radio (radioReadout.ts): 1 to 9 pick a channel, 0 turns it off, and M mutes them.
+ *
  * What the thrusters burn is out of the cylinders of the suit, and written down as they go (suitDoc.ts). The way home always works.
  */
 
@@ -24,6 +26,9 @@ import { hatchNow } from './hatchState';
 import { farFrom } from './hullFitting';
 import { INK } from './machineScreen';
 import { partWords, partsUI } from './partsUI';
+import { chestOf } from './radioPanel';
+import { mountReadout, pressRadioKey } from './radioReadout';
+import { getRadio } from './radioSet';
 import { NOTHING, REACH, apart, atHatch, changeLine, setOut, stepWalk, type Asks, type Outside, type V3, type Walk } from './spacewalk';
 import { stationOutside } from './stationOutside';
 import { minutesWords } from './suit';
@@ -98,7 +103,7 @@ const STYLE = `
 #walk-ui.points { cursor:pointer; }
 #walk-ui .box { position:absolute; box-sizing:border-box; padding:11px 14px; border-radius:12px; background:rgba(6,9,14,.72); border:1px solid rgba(255,180,84,.28); font-size:12px; letter-spacing:1px; }
 #walk-ui .gauges { left:20px; bottom:20px; width:min(270px,calc(100vw - 40px)); display:flex; flex-direction:column; gap:9px; }
-#walk-ui .gauges div { display:flex; justify-content:space-between; gap:10px; }
+#walk-ui .gauges > div { display:flex; justify-content:space-between; gap:10px; }
 #walk-ui .bar { height:10px; background:#18202c; border:1px solid #465062; border-radius:4px; overflow:hidden; display:block !important; }
 #walk-ui .bar i { display:block; height:100%; }
 #walk-ui .low { color:#ff8a50; }
@@ -106,6 +111,9 @@ const STYLE = `
 #walk-ui .does { top:16px; left:50%; transform:translateX(-50%); display:flex; flex-wrap:wrap; justify-content:center; gap:8px; padding:8px; width:max-content; max-width:calc(100vw - 24px); }
 #walk-ui button { font:700 12px 'SF Mono','Monaco','Consolas',monospace; letter-spacing:1px; color:${INK.bright}; cursor:pointer; background:rgba(255,180,84,.12); border:1px solid rgba(255,180,84,.45); border-radius:8px; padding:9px 12px; }
 #walk-ui button:hover, #walk-ui button:focus-visible { background:rgba(255,180,84,.3); outline:none; }
+#walk-ui .radio > * { flex:1; }
+@media (pointer:fine) { #walk-ui .radio :is([data-radio=down], [data-radio=up]) { display:none; } }
+#walk-ui .radio button { padding:0 7px; }
 #walk-ui button.go { border-color:rgba(47,230,160,.8); background:rgba(47,230,160,.2); }
 #walk-ui button[hidden] { display:none; }
 #walk-ui .pad { display:none; right:16px; bottom:112px; grid-template-columns:repeat(3,52px); gap:6px; padding:8px; }
@@ -119,7 +127,8 @@ const PAD: ReadonlyArray<readonly [code: string, sign: string, name: string]> = 
   ['KeyR', '⤒', 'Up'], ['KeyW', '▲', 'Ahead'], ['KeyX', '■', 'Brake'], ['KeyA', '◀', 'Left'], ['KeyS', '▼', 'Back'], ['KeyD', '▶', 'Right'], ['KeyF', '⤓', 'Down'],
 ];
 const PUSHES = 'W A S D R F push you, drag to turn. X brakes';
-const START: Readonly<Record<Line, string>> = { rope: `${PUSHES}, Q pulls you in.`, hose: `${PUSHES}, Q pulls you in.`, free: `${PUSHES}: nothing else does.` };
+const RADIO = '1 to 9 pick a channel of the radio, M mutes you.';
+const START: Readonly<Record<Line, string>> = { rope: `${PUSHES}, Q pulls you in. ${RADIO}`, hose: `${PUSHES}, Q pulls you in. ${RADIO}`, free: `${PUSHES}: nothing else does. ${RADIO}` };
 
 export interface WalkSession {
   /** Every frame. True once they are in again. */
@@ -142,12 +151,13 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
   let [turned, tilted] = [0, 0];
   let [sayUntil, notedAt, goesIn, warned] = [0, performance.now(), false, ''];
   let shut = !isHatchOpen();
+  let crossWas: number | null = null;
 
   const root = document.createElement('div');
   root.id = 'walk-ui';
   root.tabIndex = 0;
   root.setAttribute('role', 'application');
-  root.setAttribute('aria-label', 'Out in space. W, A, S, D, R and F push, the arrow keys turn, X brakes, Q pulls in on the rope, E goes in at the hatch, C holds on at its lever, its valve and the ends of the lines, V changes the view, Escape flies home.');
+  root.setAttribute('aria-label', 'Out in space. W, A, S, D, R and F push, the arrow keys turn, X brakes, Q pulls in on the rope, E goes in at the hatch, C holds on at its lever, its valve and the ends of the lines, V changes the view, 1 to 9 pick a channel of the radio, 0 turns it off, M mutes you, Escape flies home.');
   root.innerHTML = `<style>${STYLE}</style>
     <div class="visor"></div>
     <div class="box does"><button type="button" class="go" data-act="in" hidden>GO IN (E)</button><button type="button" data-act="hold" class="desk" hidden>HOLD ON (C)</button><button type="button" data-act="pull" class="pull">PULL IN (Q)</button><button type="button" data-act="home">FLY HOME (ESC)</button><button type="button" data-act="view">VISOR (V)</button></div>
@@ -156,6 +166,7 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
       <div><span>🌬️ AIR</span><span class="air"></span></div><div class="bar"><i class="airBar"></i></div>
       <div><span>🔥 FUEL</span><span class="gas"></span></div><div class="bar"><i class="gasBar"></i></div>
       <div><span class="speed"></span><span class="off"></span></div>
+      <div class="radio"></div>
     </div>
     <div class="box pad">${PAD.map(([code, sign, name]) => `<button type="button" data-hold="${code}" aria-label="${name}">${sign}</button>`).join('')}</div>
     <div class="hush" role="status" aria-live="polite"></div>
@@ -272,7 +283,9 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
     // (On the way home already, Esc steps back as it does at every machine.)
     if (e.key === 'Escape' && walk.home) return;
     sound ??= createWalkSound();
-    if (holdsOn) {
+    if (pressRadioKey(e)) {
+      // (It is at hand while they hold on at the hatch, too.)
+    } else if (holdsOn) {
       // (The arrow keys go between the parts. Whoever flies on lets go of it.)
       const goesOn = HELD[e.code] && !e.code.startsWith('Arrow');
       if (!goesOn && !['Escape', 'KeyC', 'KeyE'].includes(e.code)) return;
@@ -355,6 +368,13 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
       asks.brake ||= press(0) > 0.5;
       asks.pull ||= press(2) > 0.5;
       if (press(1) > 0.5 && atHatch(walk, around)) goesIn = true;
+      // 📻 Its cross: ◂ and ▸ change the channel, ▾ mutes.
+      const cross = [14, 15, 13].find((i) => press(i) > 0.5) ?? null;
+      if (cross !== null && cross !== crossWas) {
+        if (cross === 13) pressRadioKey({ code: 'KeyM', repeat: false });
+        else getRadio()?.step(cross === 15 ? 1 : -1);
+      }
+      crossWas = cross;
     }
     return asks;
   };
@@ -406,6 +426,10 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
   window.addEventListener('keyup', onKeyUp, true);
   window.addEventListener('blur', letGo);
   host.append(root);
+  const radio = getRadio();
+  const showRadio = (): void => { if (radio) view.showRadio(chestOf(radio.view())); };
+  const noRadio = [mountReadout(part('radio'), ['down', 'up', 'mute']), radio?.onChange(showRadio)];
+  showRadio();
   root.focus({ preventScroll: true });
   requestAnimationFrame(() => { dark.style.opacity = '0'; });
   say(START[first], 14000);
@@ -438,6 +462,7 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
       if (cutterShot() === view) setCutterShot(null);
       view.dispose();
       sound?.dispose();
+      for (const off of noRadio) off?.();
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp, true);
       window.removeEventListener('blur', letGo);
