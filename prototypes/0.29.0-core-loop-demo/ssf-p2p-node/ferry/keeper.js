@@ -11615,8 +11615,13 @@ ${err.toString()}`);
     copper: { kind: "pipe", css: "#e79a72" }
   };
   var GADGETS = [
-    { kind: "motor", gadget: true, one: "motor", many: "motors", css: "#9fb7ff" },
-    { kind: "board", gadget: true, one: "control board", many: "control boards", css: "#7fe0a0" }
+    { kind: "motor", gadget: true, icon: "\u2699\uFE0F", one: "motor", many: "motors", css: "#9fb7ff" },
+    { kind: "board", gadget: true, icon: "\u{1F4DF}", one: "control board", many: "control boards", css: "#7fe0a0" },
+    { kind: "block", gadget: true, icon: "\u{1F9F1}", one: "metal block", many: "metal blocks", css: "#cfd6de" },
+    { kind: "nozzle", gadget: true, icon: "\u{1F525}", one: "thruster nozzle", many: "thruster nozzles", css: "#ffb27a" },
+    { kind: "bell", gadget: true, icon: "\u{1F680}", one: "engine bell", many: "engine bells", css: "#ff9a5c" },
+    { kind: "cylinder", gadget: true, icon: "\u{1F6E2}\uFE0F", one: "gas cylinder", many: "gas cylinders", css: "#8fd3ff" },
+    { kind: "valve", gadget: true, icon: "\u{1F527}", one: "valve", many: "valves", css: "#ffd86b" }
   ];
   var isGadget = (kind) => GADGETS.some((one) => one.kind === kind);
   var CARGO = [
@@ -11629,8 +11634,13 @@ ${err.toString()}`);
   function asCargo(parts) {
     return { ...noOre(), ...Object.fromEntries(MATERIALS.map(({ kind }) => [PARTS[kind].kind, parts[kind]])) };
   }
+  var NO_GADGETS = { motor: 0, board: 0 };
+  var asGadgets = (some2) => ({ ...NO_GADGETS, ...Object.fromEntries(GADGETS.flatMap(({ kind }) => some2[kind] ? [[kind, some2[kind]]] : [])) });
   var isSome = (v) => Number.isInteger(v) && v >= 0 && v <= 1e3;
-  var isGadgets = (v) => GADGETS.every(({ kind }) => isSome(v?.[kind]));
+  function readGadgets(v) {
+    const some2 = typeof v === "object" ? v : null;
+    return some2 && isSome(some2.motor) && isSome(some2.board) && GADGETS.every(({ kind }) => some2[kind] === void 0 || isSome(some2[kind])) ? asGadgets(some2) : null;
+  }
 
   // src/hash53.ts
   function hash53(str) {
@@ -14010,8 +14020,9 @@ ${err.toString()}`);
       const { bench, box, makes, parts, also, gives, broken, by } = b;
       const maker = asNamed(by);
       if (!isStr(bench, MAX_ID4) || !isStr(box, MAX_SITE) || !isCrate(box) || !isStr(makes, MAX_SITE) || !isMaterials(parts) || !maker) return null;
-      if (also !== void 0 && !isGadgets(also) || gives !== void 0 && !(isGadget(makes) && Number.isInteger(gives) && gives > 0 && gives <= CRATE_LIMIT)) return null;
-      record = { ...job, kind: b.kind, bench, box, makes, parts, ...also && { also: { motor: also.motor, board: also.board } }, ...gives && { gives }, ...broken === true && { broken }, by: maker };
+      const asked2 = readGadgets(also);
+      if (also !== void 0 && !asked2 || gives !== void 0 && !(isGadget(makes) && Number.isInteger(gives) && gives > 0 && gives <= CRATE_LIMIT)) return null;
+      record = { ...job, kind: b.kind, bench, box, makes, parts, ...asked2 && { also: asked2 }, ...gives && { gives }, ...broken === true && { broken }, by: maker };
     } else return null;
     return buildKey(jobIdOf(record)) === key ? record : null;
   }

@@ -2,7 +2,7 @@
  * 📈 What a player gets better at by doing it, after EverQuest's crafts (Dorkmo, 2026-12-29: "some are
  * assisted with skills gained from carrying out the crafting task over time").
  *
- * METALWORK is what they make of ore at a workshop, and saves some of the ore. ASSEMBLY is what they make of
+ * METALWORK is what they make of ore at a workshop, or cut on a lathe or a mill, and saves some of the ore, and goes less far wrong. ASSEMBLY is what they make of
  * building materials, at a bench or at a charging dock, and takes less time. TAILORING is what they sew, and
  * makes for a steadier hand (sewing.ts). ELECTRONICS is motors and control boards, which take less time then, and now and
  * then one more comes out. Each goes from 0 to 100, and
@@ -24,7 +24,7 @@ import { MATERIALS, eachKind, noMaterials, type Materials } from './moduleBuild'
 export type Skill = 'metalwork' | 'assembly' | 'tailoring' | 'electronics';
 
 export const SKILLS: ReadonlyArray<{ skill: Skill; name: string; icon: string; grows: string }> = [
-  { skill: 'metalwork', name: 'METALWORK', icon: '⚒️', grows: 'with what you make of ore at a workshop' },
+  { skill: 'metalwork', name: 'METALWORK', icon: '⚒️', grows: 'with what you make of ore at a workshop, or cut on a LATHE or a MILL' },
   { skill: 'assembly', name: 'ASSEMBLY', icon: '🔩', grows: 'with machines and robots that you make, and with repairs' },
   { skill: 'tailoring', name: 'TAILORING', icon: '🧵', grows: 'with clothes that you cut and sew at a SEWING BENCH' },
   { skill: 'electronics', name: 'ELECTRONICS', icon: '🔌', grows: 'with motors and control boards that you make at an ELECTRONICS BENCH' },

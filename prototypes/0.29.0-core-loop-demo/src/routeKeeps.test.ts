@@ -30,7 +30,7 @@ describe('what a ship’s route keeps aboard', () => {
     expect(routeKeeps('tank')).toContain('keeps this fuel tank aboard. Remove another');
     expect([routeKeeps('tank-2'), routeKeeps('sofa')]).toEqual([null, null]);
     // One that goes with the engine that it is mounted on.
-    expect(routeKeeps('sofa', new Set(['sofa', 'engine']))).toContain('engine block');
+    expect(routeKeeps('sofa', new Set(['sofa', 'engine']))).toContain('engine');
     ship.tanks = [{ kind: 'fuel' }];
     FURNITURE.splice(3, 1);
     expect(routeKeeps('tank')).toContain('Remove another fuel tank');

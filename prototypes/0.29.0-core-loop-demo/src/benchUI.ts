@@ -8,7 +8,7 @@
 
 import { benchKindOf, callOffMake, materialsAt, mayCallOff, ownMake, startMaking, workOn } from './benchHere';
 import { benchPanelHtml, makeRefusal, withHands, type BenchState } from './benchPanel';
-import { GROUPS, boxedName, skillAt, type BenchKind, type Group } from './benchRecipes';
+import { GROUPS, boxedName, hangsOutside, skillAt, type BenchKind, type Group } from './benchRecipes';
 import { isGadget, unitsWords } from './cargo';
 import { boxOf } from './crates';
 import { crateOf } from './cratesDoc';
@@ -76,8 +76,8 @@ export function workingAt({ itemId, kind, editsRoom, find, blocked }: BenchUIDep
       const crate = crateOf(box.id);
       const holds = crate?.stands ? boxOf(crate) : null;
       const loose = crate?.stands && isGadget(box.makes) ? crate.ore[box.makes] ?? 0 : 0;
-      if (loose > 0) made = { name: `${unitsWords(box.makes, loose)} ${loose === 1 ? 'is' : 'are'}`, broken: false, loose: true };
-      else if (holds) made = { name: boxedName(holds.kind), broken: holds.broken === true, tool: isMadeTool(holds.kind) };
+      if (loose > 0) made = { name: `${unitsWords(box.makes, loose)} ${loose === 1 ? 'is' : 'are'}`, broken: false, loose: true, block: box.makes === 'block' };
+      else if (holds) made = { name: boxedName(holds.kind), broken: holds.broken === true, tool: isMadeTool(holds.kind), outside: hangsOutside(holds.kind) };
       box = null;
     }
   };

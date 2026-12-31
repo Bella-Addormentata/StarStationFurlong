@@ -134,6 +134,9 @@ import { buildKnitRug, buildKnittingMachine } from "./knitBuild";
 import { RUG_SIZE } from "./knitting";
 import { buildSewingBench } from "./sewingBuild";
 import { buildSpinningMachine } from "./spinnerBuild";
+import { buildMainEngine, buildThruster } from "./enginesBuild";
+import { buildLathe } from "./latheBuild";
+import { buildMill } from "./millBuild";
 import { buildFabricCutter } from "./cutterBuild";
 import { buildWorkshop } from "./workshopBuild";
 import { buildFuelCell } from "./fuelCellBuild";
@@ -232,6 +235,8 @@ export type FurnitureKind =
   | "game-table"
   | "fuel-tank"
   | "engine-block"
+  | "thruster"
+  | "main-engine"
   | "helm-console"
   | "cashier-atm"
   | "ore-cutter"
@@ -244,6 +249,9 @@ export type FurnitureKind =
   | "knitting-machine"
   | "sewing-bench"
   | "fabric-cutter"
+  // ⚙️ And metal blocks are cut by hand at these (machiningHere.ts).
+  | "lathe"
+  | "mill"
   | "knit-rug"
   // 🫧 Air for more players than the module has it for (air.ts).
   | "electrolysis-machine"
@@ -5526,6 +5534,25 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
     mount: "exterior-wall",
     attach: { accepts: ["wall", "tankFace"] },
   },
+  // 🔥🚀 What players build of the parts that they cut on a LATHE and a MILL
+  // (enginesBuild.ts): a small thruster steers a station, and only a main
+  // engine flies a ship. Both hang outside, as that one does.
+  "thruster": {
+    kind: "thruster",
+    build: buildThruster,
+    footprint: { w: 1, d: 1 },
+    functions: ["thruster"],
+    mount: "exterior-wall",
+    attach: { accepts: ["wall", "tankFace"] },
+  },
+  "main-engine": {
+    kind: "main-engine",
+    build: buildMainEngine,
+    footprint: { w: 2, d: 1 },
+    functions: ["engine"],
+    mount: "exterior-wall",
+    attach: { accepts: ["wall", "tankFace"] },
+  },
   // 🔦 The ore cutter: a ship's console for digging ore (cutterSession.ts).
   // Useful aboard a ship; it says so anywhere else.
   "ore-cutter": {
@@ -5643,6 +5670,35 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       // (Its panel is at the left.)
       eye: { x: 0.45, y: 2.05, z: -1.45 },
       anchor: { x: 0.34, y: 0.86, z: 0.02 },
+    },
+  },
+  // 🌀 The lathe: metal blocks into nozzles, engine bells and gas cylinders, by hand (machiningHere.ts)…
+  lathe: {
+    kind: "lathe",
+    build: buildLathe,
+    footprint: { w: 2, d: 1 },
+    functions: ["lathe"],
+    device: {
+      kind: "lathe",
+      front: { x: 0, z: -1.05 },
+      faceAngle: 0,
+      // (Its panel is at the left. While the player is at work, they look down on it: machiningUI.ts.)
+      eye: { x: 0.44, y: 1.85, z: -1.75 },
+      anchor: { x: 0.34, y: 1.02, z: 0 },
+    },
+  },
+  // 🧊 …and the mill, for valves.
+  mill: {
+    kind: "mill",
+    build: buildMill,
+    footprint: { w: 1, d: 1 },
+    functions: ["mill"],
+    device: {
+      kind: "mill",
+      front: { x: 0, z: -1.05 },
+      faceAngle: 0,
+      eye: { x: 0.44, y: 1.75, z: -1.7 },
+      anchor: { x: 0.34, y: 1.12, z: 0 },
     },
   },
   // …and a roll of that, laid out. Not in the DEV menu: it comes out of its box.

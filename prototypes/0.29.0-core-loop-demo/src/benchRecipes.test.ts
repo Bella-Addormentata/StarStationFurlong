@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { ARMS_UNITS, isLiftable } from './arms';
-import { BENCH_RECIPES, GROUPS, allOf, asksFor, benchSteps, boxedName, gadgetPiles, isBench, lackingFor, pieceMade, recipeFor, recipesAt, skillAt, skillFor, sourceFor, sumOf, unitsOfParts } from './benchRecipes';
+import { BENCH_RECIPES, GROUPS, allOf, asksFor, benchSteps, boxedName, gadgetPiles, hangsOutside, isBench, lackingFor, pieceMade, recipeFor, recipesAt, skillAt, skillFor, sourceFor, sumOf, unitsOfParts } from './benchRecipes';
 import { NO_GADGETS, isGadget } from './cargo';
 import { CRATE_LIMIT } from './crates';
 import { FURNITURE_DEFS } from './furniture';
@@ -28,7 +28,7 @@ describe('what is made at a bench', () => {
   });
 
   it('starts at the workshop, which makes the workbench that makes all of it, a workshop too', () => {
-    expect(recipesAt('workshop').map(({ makes }) => makes)).toEqual(['workbench']);
+    expect(recipesAt('workshop').map(({ makes }) => makes)).toEqual(['workbench', 'block']);
     expect(recipesAt('workbench')).toEqual(BENCH_RECIPES.filter(({ makes }) => !isGadget(makes)));
     expect(recipesAt('workbench').map(({ makes }) => makes)).toContain('workshop');
     expect([isBench('workbench'), isBench('workshop'), isBench('electronics-bench'), isBench('ore-cutter'), isBench(undefined)]).toEqual([true, true, true, false, false]);
@@ -58,7 +58,7 @@ describe('what is made at a bench', () => {
   it('🔌 has motors and control boards out of a bench of their own, two at a time, for the machines that a station runs on', () => {
     expect(recipesAt('electronics-bench').map(({ makes, gives }) => [makes, gives])).toEqual([['motor', 2], ['board', 2]]);
     const takeThem = BENCH_RECIPES.filter(({ also }) => also);
-    expect(takeThem.map(({ makes }) => makes).sort()).toEqual([...JOBS.flatMap((job) => SIZES.map((size) => machineFor(job, size).kind)), 'plant-rack'].sort());
+    expect(takeThem.map(({ makes }) => makes).sort()).toEqual([...JOBS.flatMap((job) => SIZES.map((size) => machineFor(job, size).kind)), 'plant-rack', 'lathe', 'mill', 'thruster', 'main-engine', 'fuel-tank'].sort());
     // Nothing that could be made before there were any takes one, or a player might not get to the first of them.
     for (const makes of ['workbench', 'workshop', 'storage-trunk', 'charging-dock', 'electronics-bench']) expect([makes, recipeFor(makes)!.also]).toEqual([makes, undefined]);
     const [small, full] = ['scrubber-small', 'scrubber-full'].map((kind) => recipeFor(kind)!);
@@ -70,6 +70,15 @@ describe('what is made at a bench', () => {
     const room = mats({ beam: 50, plate: 50, insulation: 50, copper: 50 });
     const at = (motor: number, board: number) => sourceFor(small, { room, crates: noMaterials(), gadgets: { motor, board } });
     expect([at(1, 1), at(0, 9), at(9, 0), at(5, 5), sourceFor(small, { room: null, crates: room, gadgets: { motor: 1, board: 1 } })]).toEqual(['room', null, null, 'room', 'crates']);
+  });
+
+  it('🚀 has engines that hang outside, and nothing else does', () => {
+    const made = BENCH_RECIPES.flatMap(({ makes }) => pieceMade(makes) ?? []);
+    expect(made.filter((kind) => FURNITURE_DEFS[kind].mount === 'exterior-wall')).toEqual(['thruster', 'main-engine']);
+    expect(made.filter(hangsOutside)).toEqual(['thruster', 'main-engine']);
+    expect([hangsOutside('fuel-tank'), hangsOutside('driver'), hangsOutside('toString')]).toEqual([false, false, false]);
+    // A thruster is no engine: it steers a station, and flies nothing.
+    expect(['thruster', 'main-engine', 'fuel-tank'].map((kind) => FURNITURE_DEFS[pieceMade(kind)!].functions)).toEqual([['thruster'], ['engine'], ['fuelTank']]);
   });
 
   it('🔧 takes a tool, 📈 and teaches a skill, by which bench it is', () => {

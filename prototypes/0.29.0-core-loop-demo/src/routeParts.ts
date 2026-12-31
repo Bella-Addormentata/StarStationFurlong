@@ -1,5 +1,5 @@
 /**
- * 🚏 A running ferry route's flight parts. Edit mode keeps a helm, engine block
+ * 🚏 A running ferry route's flight parts. Edit mode keeps a helm, engine
  * and fuel tank aboard while the ship's route runs (a paused one included),
  * the same one of each in every game (routeKeptParts): without a helm nobody
  * could STOP, SKIP or RESUME it (the route keeper would fly on regardless),
@@ -18,15 +18,15 @@ import { isForLife, tankKind, type HullTank } from './hullTank';
 
 const ROUTE_PARTS: ReadonlyArray<{ fn: string; name: string }> = [
   { fn: 'helm', name: 'helm' },
-  { fn: 'engine', name: 'engine block' },
+  { fn: 'engine', name: 'engine' },
   { fn: 'fuelTank', name: 'fuel tank' },
 ];
 
 const isPart = (i: FurnitureItem, fn: string): boolean => FURNITURE_DEFS[i.kind]?.functions?.includes(fn) === true;
 
 /**
- * The flight parts a running route keeps aboard: of each kind (helm, engine
- * block, fuel tank), the one with the smallest item id. Every game reads the
+ * The flight parts a running route keeps aboard: of each kind (helm, engine,
+ * fuel tank), the one with the smallest item id. Every game reads the
  * same ids, so every game keeps the same one, and removals made at once in
  * two games (each seeing the other's part still aboard) never take the last
  * of a kind: a kept part is only removed by a game that sees a smaller id

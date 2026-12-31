@@ -55,6 +55,8 @@ import { tendSpinning } from "./spinningHere";
 import { bindSewingDoc } from "./sewingDoc";
 import { tendPiles } from "./pilesHere";
 import { tendSewing } from "./sewingHere";
+import { bindMachiningDoc } from "./machiningDoc";
+import { tendMachining } from "./machiningHere";
 import { spotForMat } from "./swapMatFloor";
 import { sideFor } from "./swaps";
 import { findSpawnSpot, spotAtHand, spotFacingPlayer, spotForRug, type SpawnSpot } from "./spawnSpot";
@@ -3445,6 +3447,7 @@ function tellWhatIsNew(): void {
   const [left, taken, drawer, trunk, share, pay, own, came, paid] = [leftForMe(), tendSacks(), tendDrawer(), tendTrunks(), tendShare(edits), tendPay(), tendLeft(), tendTanks(edits), tendPaid()];
   const beside = (machine: string): FindSpot => world?.dockingSystem?.boxSpot?.(machine) ?? (() => null);
   tendSewing(beside);
+  tendMachining(beside);
   tendPiles();
   tendLoads(beside);
   const news = [
@@ -4205,6 +4208,7 @@ async function joinRoomAtEpoch(
   bindKnittingDoc(sync.doc); // 🧶 …and what its knitting machines knit
   bindSewingDoc(sync.doc); // ✂️ …and what lies on its sewing benches
   bindMovesDoc(sync.doc); // ✋ …and what of it players picked up and set down
+  bindMachiningDoc(sync.doc); // ⚙️ …and what is cut on its lathes and mills
   bindSpinningDoc(sync.doc); // 🧵 …and what its spinning machines spin
   bindLoadsDoc(sync.doc); // 🧺 …and what players put into both
   bindWarehouseDoc(sync.doc); // 🏬 …and what holds for its racks
@@ -7949,6 +7953,8 @@ interface PlayerEntry {
   arms?: Held;
   /** 🧵 The spool of yarn or roll of fabric in its paws, if it has nothing in its arms (spoolHere.ts). */
   yarn?: MadeKind;
+  /** 🧱 Or so many metal blocks (blocksHere.ts). */
+  blocks?: number;
   /** 🎒 What there is to see of its backpack (backpack.ts). */
   pack?: PackLook;
   /** 🧵 What it wears (garment.ts). */
@@ -8051,7 +8057,7 @@ function updateLocalPlayerEntry(): void {
     ...(savedLook ? { look: savedLook } : {}),
     ...(onPhoneCall ? { phone: true } : {}),
     ...(eating ? { snack: eating.snack } : {}),
-    ...(held ? { arms: held } : arms?.yarn ? { yarn: arms.yarn } : {}),
+    ...(held ? { arms: held } : arms?.yarn ? { yarn: arms.yarn } : arms?.blocks ? { blocks: arms.blocks } : {}),
     ...(pack ? { pack } : {}),
     ...(clothesSeen ? { wears: clothesSeen } : {}),
   };
@@ -15908,7 +15914,7 @@ async function init() {
     if (!found) return null;
     const outfit = getOutfitById(found.outfitId) ?? null;
     const look = found.look ? lookParts(found.look) : null;
-    const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}), ...(found.arms ? { arms: found.arms } : {}), ...(found.yarn ? { yarn: found.yarn } : {}), ...(found.pack ? { pack: found.pack } : {}), ...(found.wears ? { wears: found.wears } : {}) };
+    const does = { ...(found.phone ? { phone: true } : {}), ...(found.snack ? { snack: found.snack } : {}), ...(found.arms ? { arms: found.arms } : {}), ...(found.yarn ? { yarn: found.yarn } : {}), ...(found.blocks ? { blocks: found.blocks } : {}), ...(found.pack ? { pack: found.pack } : {}), ...(found.wears ? { wears: found.wears } : {}) };
     return outfit || look || Object.keys(does).length > 0 ? { outfit, look, ...does } : null;
   });
   world.onEat = tellOfEating;

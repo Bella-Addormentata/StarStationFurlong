@@ -125,14 +125,14 @@ export const learnMetal = (makes: Materials, saved: number): number | null =>
 /** 🔩 How long something takes that this player begins now, and whether it will come out broken, 🔧 with
  *  the tools that are there for it. That is written down with the job from the start, or two games could think differently
  *  of it. `asks`: the tool that it takes. (Whoever begins it has seen to it that there is one.) 🔌 And of motors and
- *  control boards, which `gives` so many, how many will come out. */
+ *  control boards, which `gives` so many, how many will come out. (`skill`: what it goes by, where that is no matter of what it gives.) */
 export function begun(
-  { hours, level, gives }: Pick<Recipe, 'hours' | 'level'> & { gives?: number }, tools: Tools = NO_TOOLS, asks: string | null = null, luck = Math.random(),
+  { hours, level, gives, skill: by = gives ? 'electronics' : 'assembly' }: Pick<Recipe, 'hours' | 'level'> & { gives?: number; skill?: Skill }, tools: Tools = NO_TOOLS, asks: string | null = null, luck = Math.random(),
 ): { hours: number; broken?: true; gives?: number } {
-  const skill = skillLevel(gives ? 'electronics' : 'assembly');
+  const skill = skillLevel(by);
   return {
     hours: quickly(hours, skill) * (timesWith(tools, asks) ?? 1),
-    ...(gives ? { gives: gives + (luck * 100 < oneMoreIn100(gives, skill) ? 1 : 0) } : luck * 100 < brokenWith(tools, brokenIn100(level, skill)) && { broken: true as const }),
+    ...(gives ? { gives: gives + (by === 'electronics' && luck * 100 < oneMoreIn100(gives, skill) ? 1 : 0) } : luck * 100 < brokenWith(tools, brokenIn100(level, skill)) && { broken: true as const }),
   };
 }
 

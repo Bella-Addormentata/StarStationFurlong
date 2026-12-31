@@ -381,7 +381,7 @@ import { startVat } from "./vatJob";
 import { showVatSite } from "./vatSiteBuild";
 import { createVatSiteUI } from "./vatSiteUI";
 import { createBenchUI, type BenchUIDeps } from "./benchUI";
-import { boxedName, type BenchKind } from "./benchRecipes";
+import { boxedName, hangsOutside, type BenchKind } from "./benchRecipes";
 import { isMadeTool } from "./tools";
 import { showBenches } from "./workbenchBuild";
 import { showRug } from "./knitBuild";
@@ -391,6 +391,8 @@ import { createSpinningUI } from "./spinningSession";
 import { spinnerOf } from "./spinnerBuild";
 import { knitPlacesOf } from "./knitBuild";
 import { createSewingUI } from "./sewingUI";
+import { createMachiningUI } from "./machiningUI";
+import { metalTopOf } from "./metalLook";
 import { createCutterUI } from "./cutterUI";
 import { sewingTopOf } from "./sewingBuild";
 import { vatStock } from "./vatStock";
@@ -442,6 +444,8 @@ export interface PeerDressParts {
   arms?: Held;
   /** 🧵 The spool of yarn or roll of fabric in its paws (spoolHere.ts). */
   yarn?: MadeKind;
+  /** 🧱 Or so many metal blocks (blocksHere.ts). */
+  blocks?: number;
   /** 🎒 What there is to see of its backpack (backpack.ts). */
   pack?: PackLook;
   /** 🧵 What it wears (garment.ts). */
@@ -449,7 +453,7 @@ export interface PeerDressParts {
 }
 import { buildOctagonHull } from "./octagonHull";
 import { atlasHulls, buildUnderside, fittingAlone, mountedGroup, ownModule } from "./platedHull";
-import { ROT_WALL, exteriorItems, isExteriorItem } from "./hull";
+import { ROT_WALL, exteriorItems, findFreeExteriorSpot, isExteriorItem } from "./hull";
 import type { OctagonHull, HullWallpapers, HullDoorOpening } from "./octagonHull";
 import {
   readAllWindowLayout,
@@ -5260,9 +5264,9 @@ export class World {
       avatar.rig.eat(snack?.kind ?? null, gone);
       avatar.ateAt = snack?.at;
     }
-    const arms = dress?.arms ? JSON.stringify(dress.arms) : dress?.yarn ?? "";
+    const arms = dress?.arms ? JSON.stringify(dress.arms) : dress?.yarn ?? `${dress?.blocks ?? ""}`;
     if (arms !== (avatar.arms ?? "")) {
-      avatar.holding.show(dress?.arms ?? null, dress?.yarn);
+      avatar.holding.show(dress?.arms ?? null, dress?.yarn, dress?.blocks);
       avatar.arms = arms;
     }
     // (The same object for as long as the entry says nothing new: it is a good 2 KB as text.)
@@ -8726,7 +8730,10 @@ export class World {
         left: cargoLeft,
         people: () => this.peopleToName(),
         stops: stopsHere,
-        find: (item) => (item.kind === RUG ? spotForRug(this, item) : spotFacingPlayer(this, item, at)),
+        find: (item) => (item.kind === RUG ? spotForRug(this, item)
+          // 🚀 (Outside, it is the hull itself that it goes on: a tank there may be let go of.)
+          : FURNITURE_DEFS[item.kind].mount === "exterior-wall" ? findFreeExteriorSpot(item.kind, item, this.player.getPosition(), true)
+          : spotFacingPlayer(this, item, at)),
         editsRoom: () => canEditRoom().ok,
         stays: () => whyStays(deviceId, this.around),
         pickUp: () => deviceFocus.releaseThen(() => this.onPickUp?.(deviceId)),
@@ -8734,6 +8741,8 @@ export class World {
         unpacked: (kind) => deviceFocus.releaseThen(() => showHint(kind === RUG
           ? "🧶 It lies here as a rug now. Move it in EDIT ROOM; removed there, it is a roll again, on the PACK page of your phone."
           : isMadeTool(kind) ? `🔧 The ${boxedName(kind).replace(/^an? /, "")} is in the trunk now, for everybody who works in this room.`
+          : hangsOutside(kind) ? `🚀 ${boxedName(kind).replace(/^a/, "A")} hangs on the outside of this module now, on the wall near you. The room computer's EDIT HULL shows it, and moves it.`
+          : kind === "fuel-tank" ? "🛢️ A fuel tank stands here now. The room computer's EDIT HULL can hang it outside, too."
           : `🛠️ ${boxedName(kind).replace(/^a/, "A")} stands here now.`)),
         putOn: async (still) => {
           const why = await putOn(deviceId, this.around, still);
@@ -8799,6 +8808,15 @@ export class World {
       deviceFocus.beginFocus(this.player, device, createSewingUI({
         itemId: deviceId, top: sewingTopOf(this.propAnims.get(deviceId)), editsRoom: () => canEditRoom().ok,
         find: (item) => spotNear(this, item, findDevice(deviceId)?.front), putOn: (id) => putOn(id, this.around),
+      }));
+      return;
+    }
+
+    if (device.kind === "lathe" || device.kind === "mill") {
+      // ⚙️ Worked by hand: the player holds the tool to the metal.
+      deviceFocus.beginFocus(this.player, device, createMachiningUI({
+        itemId: deviceId, top: metalTopOf(this.propAnims.get(deviceId)), editsRoom: () => canEditRoom().ok,
+        find: (item) => spotNear(this, item, findDevice(deviceId)?.front),
       }));
       return;
     }
