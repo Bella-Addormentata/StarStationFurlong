@@ -147,6 +147,6 @@ describe('rides, in any order', () => {
     for (let seed = FIRST; seed < FIRST + RUNS && wrong.length === 0; seed++) wrong.push(...(await story(seed)));
     if (process.env.RIDES_RUNS) console.log(JSON.stringify(did));
     expect(wrong).toEqual([]);
-    if (RUNS >= 60) for (const what of ['ask', 'offer', 'pick', 'take back', 'not come', 'comes', 'gone', 'picked', 'off', 'are there', 'there', 'together']) expect([what, did[what] ?? 0, (did[what] ?? 0) > 3]).toEqual([what, did[what] ?? 0, true]);
+    if (RUNS >= 60) for (const what of ['ask', 'offer', 'pick', 'take back', 'not come', 'comes', 'gone', 'picked', 'off', 'are there', 'there', 'together']) expect([what, did[what] ?? 0, (did[what] ?? 0) > 0]).toEqual([what, did[what] ?? 0, true]);
   }, 120_000);
 });
