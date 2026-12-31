@@ -385,6 +385,14 @@ jobs:
       # 4. Install dependencies and build the SELECTED frontend (env.RELEASE_FRONTEND)
       - name: 📦 Install & Build Frontend (${{ env.RELEASE_FRONTEND }})
         shell: bash
+        # 🧠 `npm run build` starts with `tsc`, which needs about 2.8 GB of
+        # heap for this frontend (`tsc --extendedDiagnostics`, 2026-12-31).
+        # Node's default heap is sized from the runner's memory: about 4 GB on
+        # the 16 GB Linux and Windows runners but about 2 GB on the 7 GB macOS
+        # runner, where v0.64.0's first run died with "JavaScript heap out of
+        # memory". 4 GB fits every runner and leaves room to grow.
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: |
           cd "$RELEASE_FRONTEND"
           npm ci

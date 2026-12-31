@@ -9,6 +9,8 @@ frozen under their original version prefix (e.g. the pre-0.5.0 game is preserved
 
 ## Unreleased
 
+- **🧠 Release builds give the frontend's type check 4 GB on every runner ([#PRNUM](https://github.com/Bella-Addormentata/StarStationFurlong/pull/PRNUM)).** `npm run build` starts with `tsc`, which now needs about 2.8 GB; the macOS runner's default Node heap is about 2 GB, so v0.64.0's first release run lost its macOS app to "JavaScript heap out of memory" while Linux and Windows built. The release workflow's frontend step now sets `NODE_OPTIONS=--max-old-space-size=4096`.
+
 ## v0.64.0 — 2026-12-31
 
 - **📰 A newspaper and a calendar out of your printer ([#635](https://github.com/Bella-Addormentata/StarStationFurlong/pull/635); the owner on 2026‑12‑31: "Any other printer or word processor ideas?").** **The newspaper:** pick NEWSPAPER in TYPE, and its front page fills itself with the best prices on the MARKET and the delivery jobs that nobody has yet, as they are right then. Add a name for your paper, a headline, a story and a picture from the CAMERA of your phone. If you write nothing, it is called after your station and tells of the next rare rock. **The calendar:** a poster can have a month on it now, this one or one of the next eleven, with the days of the rare rocks marked. Until now only the helm and the KNITTING MACHINE told you of those. **PRINT 5** makes a stack at once. Give newspapers to your friends: with LOOK AT IT on the PACK page of the phone everybody reads theirs, and posters and calendars can be looked at there as well. All of them hang on walls. **Under the hood:** `almanac.ts` and `news.ts` are what is on them, `newsHere.ts` takes the prices and the jobs from the board, and `crtNews.ts` is the page in TYPE.
