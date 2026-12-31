@@ -17,7 +17,7 @@ import type { FurnitureItem, FurnitureKind } from './furniture';
 import { OBSTACLES, rebuildObstacles } from './obstacles';
 import { rebakeWalkableGrid } from './pathfinding';
 import { rebuildSeats } from './seats';
-import { findSpawnSpot, spotAtHand, spotFacingPlayer, spotForRug, type SpotWanted } from './spawnSpot';
+import { findSpawnSpot, spotAtHand, spotFacingPlayer, spotForRug, spotOnWall, type SpotWanted } from './spawnSpot';
 import type { World } from './world';
 
 const piece = (id: string, kind: FurnitureKind, x = 0, z = 0): FurnitureItem => ({ id, kind, pos: { x, z }, rot: 0, movable: true });
@@ -126,6 +126,23 @@ it('🧶 a rug lies beside the others, and on top of one only where there is no 
   furnish(...[-4, -2, 0, 2, 4].flatMap((x) => [-4, -2, 0, 2, 4].map((z) => piece(`rug${x}${z}`, 'knit-rug', x, z))));
   const at = spotForRug(world, rug)!;
   for (const other of FURNITURE) expect(apart(at, other)).toBeGreaterThan(0.4);
+});
+
+it('🖼️ for a poster is on a wall that the player sees, the next one beside it, and on another once that is full', () => {
+  const all: FurnitureItem[] = [];
+  const hang = (look?: { x: number; z: number }): string => {
+    const { x, z, rot } = spotOnWall(world, piece('new', 'poster'), look)!;
+    all.push({ ...piece(`poster-${all.length}`, 'poster', x, z), rot: rot! });
+    furnish(...all);
+    return Math.abs(x) > Math.abs(z) ? (x > 0 ? 'east' : 'west') : z > 0 ? 'south' : 'north';
+  };
+  // (They look down on the room from the south-east, say: at its walls in the north and west.)
+  const seen = Array.from({ length: 12 }, () => hang({ x: -1, z: -1 }));
+  expect([...new Set(seen)].sort()).toEqual(['north', 'west']);
+  for (const [i, a] of all.entries()) for (const b of all.slice(i + 1)) expect(Math.hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z)).toBeGreaterThan(0.87);
+  expect(new Set(Array.from({ length: 10 }, () => hang({ x: 1, z: 1 })))).toEqual(new Set(['south', 'east']));
+  while (all.length < 80 && spotOnWall(world, piece('new', 'poster'), { x: -1, z: -1 })) hang({ x: -1, z: -1 });
+  expect([all.length < 80, spotOnWall(world, piece('new', 'poster'))]).toEqual([true, null]);
 });
 
 it('is not in the sea, nor in a pool or a river, for what nobody bumps into', () => {

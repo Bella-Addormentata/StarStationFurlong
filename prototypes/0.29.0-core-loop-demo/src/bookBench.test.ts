@@ -8,7 +8,7 @@ vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key', hasStoredIdentity
 
 import { A_ROLL, bindingOf, bookBenchHtml, copiesFor, pressBookBench } from './bookBench';
 import { PAPER, isBook, type PageKind } from './bookKinds';
-import { bookIn, kindOfBook, type Book } from './books';
+import { bookIn, kindOfPrint, type Book } from './books';
 import { KNITS } from './knitTestKit';
 import { goodsOf } from './knitting';
 import { noOre, oreOf, oreTotal, printsIn, spoolsIn, type OreCount, type SomeOre } from './ore';
@@ -16,8 +16,8 @@ import { PACK_LIMIT, readPack } from './orePack';
 import { rollOf } from './rolls';
 
 const text: Book = { what: 'skill', skill: 'tailoring', vol: 1, to: 25, title: 'Seams <3', by: { key: 'ann-key', name: 'Ann' } };
-const pages = kindOfBook(text) as PageKind;
-const card = kindOfBook({ ...text, cover: 'card' });
+const pages = kindOfPrint(text) as PageKind;
+const card = kindOfPrint({ ...text, cover: 'card' });
 const [PLAIN, , ISLE] = KNITS;
 const [plain, isle] = [rollOf(PLAIN), rollOf(ISLE)];
 let store = new Map<string, string>();

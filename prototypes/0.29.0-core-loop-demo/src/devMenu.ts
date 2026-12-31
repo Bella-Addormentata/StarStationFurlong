@@ -123,12 +123,12 @@ const DEV_BG = 'rgba(12, 9, 2, 0.94)';
 /** Below the phone (#spacephone-container z-index 5000). */
 const DEV_Z = 4500;
 
-/** Fixed room structure, 📦 crates, 🎁 sacks and 🤝 mats, each of which has somebody's name
+/** Fixed room structure, 📦 crates, 🎁 sacks, 🤝 mats and 🖼️ posters, each of which has somebody's name
  *  on it (cratesHere.ts, sacksHere.ts, swapsHere.ts), and 🧬 the place where robots build a
  *  clone vat (vatJob.ts) — everything else in FURNITURE_DEFS is spawnable, but for the vat
  *  itself from the day on that clones take anything. */
 const NON_SPAWNABLE: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
-  'fireplace-wall', 'bar-corner', 'wall-computer', 'cargo-crate', 'gas-can', 'gift-sack', 'swap-mat', 'knit-rug', 'vat-site',
+  'fireplace-wall', 'bar-corner', 'wall-computer', 'cargo-crate', 'gas-can', 'gift-sack', 'swap-mat', 'knit-rug', 'poster', 'vat-site',
 ]);
 const vatIsBuilt = (kind: FurnitureKind): boolean => isVat(kind) && clonesCost();
 

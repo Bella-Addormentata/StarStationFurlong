@@ -3277,6 +3277,8 @@ opened no unit on it, so everything it does is credited to this one's gate`);
       // bunk bed, and partsOn what hangs on a SUIT STAND; isMine compares a key.
       './cratesDoc': ['crateOf', 'fullDrawersOf', 'partsOn'],
       './cratesHere': ['isMine'],
+      // (Only what a poster is called. Who hangs one up or takes it down does so on the PACK page or at the poster.)
+      './postersHere': ['POSTER'],
       // goesAway notes how a crate got out of a rack, in the rack's log.
       './warehouseHere': ['goesAway'],
       './warehouseDoc': ['forgetLogs'],

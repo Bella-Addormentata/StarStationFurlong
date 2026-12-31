@@ -10,7 +10,7 @@ vi.mock('./identity', () => ({ getPlayerId: () => player.me.name, getPlayerName:
 vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key, hasStoredIdentity: () => true }));
 
 import type { BookKind } from './bookKinds';
-import { kindOfBook, msToRead, type Book } from './books';
+import { kindOfPrint, msToRead, type Book } from './books';
 import { hasRead, msRead } from './booksRead';
 import { SHELF_LIMIT, isShared, isShelf, isTrunk, limitOf, shelfIdOf, trunkIdOf } from './crates';
 import { bindCratesDoc, crateOf, crates } from './cratesDoc';
@@ -27,7 +27,7 @@ import { emptyTrunk, tendTrunks, trunksAway } from './trunksHere';
 
 const [ann, bo, cy] = ['Ann', 'Bo', 'Cy'].map((name) => ({ key: `${name.toLowerCase()}-key`, name }));
 const book: Book = { what: 'skill', skill: 'metalwork', vol: 1, to: 25, title: 'Hot metal', by: ann, cover: 'card' };
-const [hot, zinc, tin] = [book, { ...book, title: 'Zinc' }, { ...book, title: 'Tin' }].map(kindOfBook) as BookKind[];
+const [hot, zinc, tin] = [book, { ...book, title: 'Zinc' }, { ...book, title: 'Tin' }].map(kindOfPrint) as BookKind[];
 const stores = new Map<string, Map<string, string>>();
 let room: Y.Doc;
 

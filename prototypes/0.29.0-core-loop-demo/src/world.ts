@@ -336,6 +336,8 @@ import { drawersUnder, showDrawers } from "./drawerBuild";
 import { createDrawerUI, drawerView, isOpenToMe } from "./drawerUI";
 import { showTrunk } from "./trunkBuild";
 import { showShelf } from "./bookshelfBuild";
+import { showPoster } from "./posterBuild";
+import { createPosterUI } from "./posterUI";
 import { shelfAt } from "./shelfHere";
 import { createShelfUI } from "./shelfUI";
 import { PART_NAMES, isSuitPart, missingOf } from "./suit";
@@ -626,6 +628,7 @@ const SHOWS: { [kind in FurnitureKind]?: (piece: THREE.Group, id: string) => voi
   "bunk-bed": (piece, id) => showDrawers(piece, drawersOf(id)),
   "storage-trunk": (piece, id) => showTrunk(piece, trunkAt(id)?.ore, madeToolsIn(id).map(({ kind }) => kind)),
   "bookshelf": (piece, id) => showShelf(piece, shelfAt(id)?.ore),
+  "poster": (piece, id) => showPoster(piece, crateOf(id)?.ore),
   "cargo-rack": (piece, id) => showRack(piece, freeBays(id), isMarkedOut(id)),
   "machine-rack": (piece, id) => showSlots(piece, emptySlots(id)),
   "suit-stand": (piece, id) => showSuitStand(piece, suitAt(id), wearerOf(id) !== null, suitAt(id).has("life-pack") ? gasIn(id) : null),
@@ -8632,6 +8635,13 @@ export class World {
         done: (text) => deviceFocus.releaseThen(() => showHint(text)),
       });
       deviceFocus.beginFocus(this.player, device, ui);
+      return;
+    }
+
+    if (device.kind === "poster") {
+      deviceFocus.beginFocus(this.player, device, createPosterUI({
+        itemId: deviceId, editsRoom: () => canEditRoom().ok, done: (text) => deviceFocus.releaseThen(() => showHint(text)),
+      }));
       return;
     }
 

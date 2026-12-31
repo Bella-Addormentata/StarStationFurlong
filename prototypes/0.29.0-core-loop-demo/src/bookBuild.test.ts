@@ -16,7 +16,7 @@ vi.mock('./pixelFont', async (original) => {
 });
 const { BOOK, buildBook, lyingBook } = await import('./bookBuild');
 const { PAPER } = await import('./bookKinds');
-const { kindOfBook } = await import('./books');
+const { kindOfPrint } = await import('./books');
 const { coverImage, inLines, paintCover } = await import('./coverPaint');
 const { buildPrint, buildSpool } = await import('./heldView');
 const { Holding } = await import('./holding');
@@ -25,7 +25,7 @@ const { plain } = await import('./yarn');
 const { VoxelCharacter } = await import('./voxelCharacter');
 
 const text = { what: 'skill', skill: 'electronics', vol: 3, to: 70, title: 'Boards & motors for everybody', by: { key: 'ann-key', name: 'Ann' } } as const;
-const [pages, card, wool] = [text, { ...text, cover: 'card' as const }, { ...text, cover: KNITS[2] }].map(kindOfBook);
+const [pages, card, wool] = [text, { ...text, cover: 'card' as const }, { ...text, cover: KNITS[2] }].map(kindOfPrint);
 beforeEach(() => { words = []; });
 
 describe('its cover', () => {
@@ -84,15 +84,15 @@ describe('in the paws', () => {
   it('looks like itself as soon as the game knows what is in it', async () => {
     // Another game wrote it, and this one hears of it a little later.
     const theirs = { ...text, title: 'Theirs', cover: 'card' as const };
-    const { learnBook } = await import('./books');
+    const { learnPrint } = await import('./books');
     vi.resetModules();
-    const kind = (await import('./books')).kindOfBook(theirs);
+    const kind = (await import('./books')).kindOfPrint(theirs);
     const held: unknown[] = [];
     const holding = new Holding({ hold: (one) => { held.push(one); } });
     holding.show(null, kind, null, true);
     holding.tend();
     expect(held).toHaveLength(1);
-    expect(learnBook(kind, theirs)).toBe(true);
+    expect(learnPrint(kind, theirs)).toBe(true);
     holding.tend();
     holding.tend();
     expect(held).toHaveLength(2);

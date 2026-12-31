@@ -8,7 +8,7 @@ vi.mock('./identity', () => ({ getPlayerId: () => player.me.name, getPlayerName:
 vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key, hasStoredIdentity: () => true }));
 
 import type { BookKind } from './bookKinds';
-import { kindOfBook, msToRead, type RecipeBook } from './books';
+import { kindOfPrint, msToRead, type RecipeBook } from './books';
 import { hasRead, msRead } from './booksRead';
 import { MOST_CUTS, keepCut, keptCuts, saveCut } from './cutsHere';
 import { piecesOf, type Cut, type Shape } from './garment';
@@ -113,7 +113,7 @@ describe('📒 reading one', () => {
 
   it('puts all that is in it on the reader’s own lists, as its author’s', () => {
     play(bo);
-    const kind = kindOfBook(book) as BookKind;
+    const kind = kindOfPrint(book) as BookKind;
     stores.get('bo-key')!.set('ssf-ore-pack', JSON.stringify({ ...noOre(), [kind]: 1, id: 'Bo' }));
     expect([hasRead(book), hasThing(YARN), hasThing(STARS), hasThing(DRESS)]).toEqual([false, false, false, false]);
     readBook(kind);

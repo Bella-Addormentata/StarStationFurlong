@@ -9,14 +9,14 @@
 
 import type * as Y from 'yjs';
 import { PAPER, isBook, isPages, type BookKind, type PageKind } from './bookKinds';
-import { bookIn, learnBook } from './books';
+import { learnPrint, printIn } from './books';
 import type { Cargo } from './cargo';
 import { printsIn } from './ore';
 import { toldHere, toldInRoom } from './toldGoods';
 
-const them = { isOne: (kind: unknown): kind is BookKind | PageKind => isBook(kind) || isPages(kind), known: bookIn, learn: learnBook };
+const them = { isOne: (kind: unknown): kind is BookKind | PageKind => isBook(kind) || isPages(kind), known: printIn, learn: learnPrint };
 
-/** So many a room keeps in any case. (Each is a line, or some 2 KB if it is bound in fabric.) */
+/** So many a room keeps in any case. (Each is a line, or some 2 KB if it is bound in fabric, or 🖼️ is a poster with a picture on it.) */
 export const BOOKS_KEPT = 300;
 export const { hear: hearBooksOf, tell: tellBooksTo, forget: forgetBooks } = toldInRoom({ under: 'books', most: BOOKS_KEPT, ...them });
 

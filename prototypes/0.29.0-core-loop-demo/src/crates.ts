@@ -114,6 +114,8 @@ export interface CrateLabel {
 
 /** 🧶 As many rolls lie in a pile. */
 export const PILE_LIMIT = 10;
+/** 🖼️ As many posters hang in a room. */
+export const MOST_POSTERS = 40;
 /** 📚 And as many books stand on a shelf. */
 export const SHELF_LIMIT = 40;
 
@@ -148,6 +150,8 @@ export const isDrawer = (id: string): boolean => id.startsWith('drawer-');
 export const isTrunk = (id: string): boolean => id.startsWith('trunk-');
 /** 📚 …what stands on a bookshelf (shelfHere.ts)? */
 export const isShelf = (id: string): boolean => id.startsWith('shelf-');
+/** 🖼️ …or a poster on a wall (postersHere.ts), with nothing in it but that? */
+export const isPoster = (id: string): boolean => id.startsWith('poster-');
 /** Is it the room's, for everybody to put something in, and take out again what they put in themselves? */
 export const isShared = (id: string): boolean => isTrunk(id) || isShelf(id);
 export const isShare = (id: string): boolean => id.startsWith('share-');
@@ -158,7 +162,7 @@ export const isTill = (id: string): boolean => id.startsWith('sale-');
 /** 🚕 …or the fare of a ride? */
 export const isFare = (id: string): boolean => id.startsWith('fare-');
 /** What players call a piece like that. */
-export const nameOf = (id: string): string => (isCan(id) ? 'gas can' : isSack(id) ? 'sack' : 'crate');
+export const nameOf = (id: string): string => (isCan(id) ? 'gas can' : isSack(id) ? 'sack' : isPoster(id) ? 'poster' : 'crate');
 /** 🧶 Is it a pile of fabric? (Who plays an older version may have put something else in it: then it is a crate, with all that.) */
 export const isPile = ({ label, ore }: Pick<Crate, 'label' | 'ore'>): boolean => label.pile === true && !label.holds && oreTotal(ore) === rollsIn(ore).reduce((sum, kind) => sum + ore[kind], 0);
 /** How much goes into it. */
@@ -166,7 +170,7 @@ export const limitOf = (crate: Pick<Crate, 'id' | 'label' | 'ore'>): number => (
 /** 🤝 The mat itself, which nothing is ever in. */
 export const isMat = (id: string): boolean => id.startsWith('mat-');
 /** Is it a piece of furniture, and not a part of one? */
-export const isPiece = (id: string): boolean => isCrate(id) || isCan(id) || isSack(id);
+export const isPiece = (id: string): boolean => isCrate(id) || isCan(id) || isSack(id) || isPoster(id);
 
 /** 🧰 What the one in this trunk of this room is called: the same in every player's game, and
  *  another in every other room. (The trunk itself may well be called the same there, and a pack

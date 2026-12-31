@@ -14,7 +14,7 @@ const LONG = { weekday: 'long', month: 'long', day: 'numeric' } as const;
 const SHORT = { month: 'short', day: 'numeric' } as const;
 /** When a day of rocks begins by the player's own clock: "Friday, January 8, 18:00", or "Jan 8, 18:00". (That is at
  *  midnight UTC.) */
-const begins = (day: number, as: Intl.DateTimeFormatOptions): string => {
+export const begins = (day: number, as: Intl.DateTimeFormatOptions = SHORT): string => {
   const at = new Date(day * ROCK_DAY_MS);
   return `${at.toLocaleDateString('en-US', as)}, ${[at.getHours(), at.getMinutes()].map((n) => String(n).padStart(2, '0')).join(':')}`;
 };
@@ -30,5 +30,5 @@ export function rareAtSite(site: DigSite, now: number): string {
 /** …and, in few words, somebody who wants one of them: "at the Silent Ring from Jan 8, 18:00". */
 export function rareWhere(kind: RareKind, now: number): string {
   const { day, site } = nextRare(rockDay(now), kind);
-  return `${siteWords(site)} ${day === rockDay(now) ? `until ${begins(day + 1, SHORT)}` : `from ${begins(day, SHORT)}`}`;
+  return `${siteWords(site)} ${day === rockDay(now) ? `until ${begins(day + 1)}` : `from ${begins(day)}`}`;
 }

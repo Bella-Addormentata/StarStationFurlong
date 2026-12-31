@@ -13,7 +13,7 @@ import type { NotOn } from './closetHere';
 import type { Place } from './crates';
 import { createCrateUI } from './crateUI';
 import { blocksInPaws } from './blocksHere';
-import { kindOfBook } from './books';
+import { kindOfPrint } from './books';
 import { asCargo, unitsOf } from './cargo';
 import { boxOf } from './crates';
 import { bindCratesDoc, crateOf, noteCrateCount, writeCrate } from './cratesDoc';
@@ -353,7 +353,7 @@ it('🧵 has a garment put on, by who may open its box, and says why that can’
 });
 
 it('📖 has a book that they take out in the paws, and no paper', async () => {
-  const kind = kindOfBook({ what: 'skill', skill: 'metalwork', vol: 1, to: 25, title: 'Tin', by: bo, cover: 'card' });
+  const kind = kindOfPrint({ what: 'skill', skill: 'metalwork', vol: 1, to: 25, title: 'Tin', by: bo, cover: 'card' });
   play({ key: 'ann-key', name: 'Ann' }, { pageblank: 3, [kind]: 1 });
   for (const one of ['pageblank', kind] as const) await moveCargo(id, 'in', one, 9, { left: () => Infinity, editsRoom: () => false, back: noOre() });
   const { press } = atCrate();
