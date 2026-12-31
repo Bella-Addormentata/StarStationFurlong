@@ -131,9 +131,11 @@ describe('building by hand', () => {
     }
     expect([...found].sort()).toEqual([0, 1, 2, 3]);
     expect(builds.pick(new THREE.Ray(ray.origin, new THREE.Vector3(0, 0, -1)))).toBeNull();
-    // From there it is out of reach.
+    // From there it is out of reach, and they get to see where it is.
     builds.place(2);
     expect([builds.holdsOn, said.at(-1)]).toEqual([false, expect.stringMatching(/^The green ghost is \d+ m off/)]);
+    const eyes = new THREE.Vector3(at.x, at.y, at.z);
+    expect(builds.pick(new THREE.Ray(eyes, builds.sought!.clone().sub(eyes).normalize()))).toEqual({ what: 'ghost', no: 2 });
     goTo(9.5, 1.7, -5);
     builds.place(2);
     expect([builds.holdsOn, carried.at(-1)!.at!.no]).toEqual([true, 2]);

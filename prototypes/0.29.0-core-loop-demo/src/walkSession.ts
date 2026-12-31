@@ -132,10 +132,10 @@ const STYLE = `
 #walk-ui .fit div { display:flex; justify-content:space-between; gap:10px; }
 #walk-ui .fit .has { color:#39f0a8; }
 #walk-ui .hush { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
-@media (max-width:640px) { #walk-ui .does { top:120px; } #walk-ui .say { top:232px; } #walk-ui .gauges { bottom:104px; width:200px; } }
+@media (max-width:640px) { #walk-ui .does { top:120px; } #walk-ui .say { top:262px; } #walk-ui .gauges { bottom:104px; width:200px; } }
 @media (pointer:coarse), (max-width:640px) { #walk-ui .box.fit { right:auto; left:20px; bottom:150px; width:200px; gap:5px; padding:9px 12px; font-size:11px; letter-spacing:.5px; } }
 @media (max-width:640px) { #walk-ui .box.fit { bottom:234px; } }
-@media (pointer:coarse) and (max-width:640px) { #walk-ui .box.gauges { bottom:300px; } #walk-ui .box.fit { bottom:430px; } }`;
+@media (pointer:coarse) and (max-width:640px) { #walk-ui .box.gauges { left:12px; width:calc(100vw - 222px); font-size:11px; letter-spacing:0; padding:9px 10px; } #walk-ui .box.fit { left:12px; right:12px; width:auto; bottom:292px; } }`;
 
 const PAD: ReadonlyArray<readonly [code: string, sign: string, name: string]> = [
   ['KeyR', '⤒', 'Up'], ['KeyW', '▲', 'Ahead'], ['KeyX', '■', 'Brake'], ['KeyA', '◀', 'Left'], ['KeyS', '▼', 'Back'], ['KeyD', '▶', 'Right'], ['KeyF', '⤓', 'Down'],
@@ -429,8 +429,16 @@ export function startWalk({ host, roomId, hatch, stand, suit, line: first, air, 
     for (const way of ['ahead', 'right', 'up'] as const) asks[way] *= fit.push;
     // They hold on to what they are fitting, get near it, and look at it until they look elsewhere themselves.
     const spot = fit.worksAt;
-    if (!spot) looksAway = false;
-    else {
+    if (!spot) {
+      looksAway = false;
+      // Where it goes, if they were too far from there: they turn to that, unless they look around themselves.
+      if (fit.sought) {
+        const to = turnsTo(walk, fit.sought, 1.8 * dt);
+        if (Math.abs(asks.turn) + Math.abs(asks.tilt) > 0.004 || Math.abs(to.turn) + Math.abs(to.tilt) < 0.004) fit.sought = null;
+        else Object.assign(asks, to);
+      }
+    } else {
+      fit.sought = null;
       if (Math.abs(asks.ahead) + Math.abs(asks.right) + Math.abs(asks.up) < 0.05) {
         pullUpTo(walk, spot, BY_IT, dt);
         const next = { x: walk.at.x + walk.v.x * 0.2, y: walk.at.y + walk.v.y * 0.2, z: walk.at.z + walk.v.z * 0.2 };

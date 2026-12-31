@@ -94,7 +94,7 @@ const WHY: Readonly<Record<NotFitted, string>> = {
   unsaved: 'This computer can’t keep what you do just now.',
 };
 
-const tooFar = (far: number): string => `The green ghost is ${Math.ceil(far)} m off, and that is where it goes: fly closer.`;
+const tooFar = (far: number): string => `The green ghost is ${Math.ceil(far)} m off, right ahead of you: fly closer.`;
 
 /** A hand welder that one may use out there: one in the trunk of the airlock, or in its crate there. */
 export const welderHere = (): boolean =>
@@ -111,6 +111,8 @@ export class FitOutside {
   private burns: number | null = null;
   private readonly arcs = new Map<string, Arc>();
   private isDone = false;
+  /** Where what they have goes, while they are too far from there: they turn to it (walkSession.ts). */
+  sought: THREE.Vector3 | null = null;
 
   constructor(private readonly deps: FitDeps) {
     this.lookAt(0);
@@ -283,7 +285,7 @@ export class FitOutside {
     const here = vec(deps.at());
     const [first] = this.places().flatMap((unit) => (unit ? [{ no: unit.no, far: near.look.farFrom(unit.no, here) }] : [])).sort((a, b) => a.far - b.far);
     if (first && first.far <= ARM) return this.place(first.no);
-    if (first) return deps.say(tooFar(first.far));
+    if (first) return this.seek(near, first.no, first.far);
     deps.say(this.missing(near));
   }
 
@@ -299,6 +301,13 @@ export class FitOutside {
     return `Next it takes ${what}${other}: there are some in the airlock. Take them at the hatch.`;
   }
 
+  /** It is too far from here: they get to hear how far, and to see where. */
+  private seek({ look }: Site, no: number, far: number): void {
+    const spots = look.spotsOf(no, SPOTS, vec(this.deps.at()));
+    this.sought = spots.reduce((sum, spot) => sum.add(spot), new THREE.Vector3()).divideScalar(spots.length);
+    this.deps.say(tooFar(far));
+  }
+
   /** Set the part for that place in there. */
   place(no: number): void {
     const { near, deps } = this;
@@ -307,7 +316,7 @@ export class FitOutside {
     if (i < 0) return deps.say(this.hands.length > 0 ? 'Nothing that you have goes there. Yours goes where the ghost is green.' : this.missing(near));
     const here = vec(deps.at());
     const far = near.look.farFrom(no, here);
-    if (far > ARM) return deps.say(tooFar(far));
+    if (far > ARM) return this.seek(near, no, far);
     const unit = this.places()[i]!;
     const [part] = this.hands.splice(i, 1);
     const welder = welderHere();
