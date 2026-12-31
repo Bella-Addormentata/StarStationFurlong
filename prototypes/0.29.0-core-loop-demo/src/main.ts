@@ -404,6 +404,7 @@ import { askWords, tendAsks } from "./marketAsks";
 import { tendHomes } from "./homesHere";
 import { newsToTell, tendShares } from "./sharesHere";
 import { jobWords, tendJobs } from "./jobsHere";
+import { initFares, type FareDeps } from "./faresHere";
 import { initRideGates, passFromRide } from "./rideGates";
 import { initRides, ridesNews, type RidesHere } from "./ridesApp";
 import { bindStallDoc } from "./stallDoc";
@@ -4518,11 +4519,12 @@ async function joinRoomAtEpoch(
     });
     // 🚕 Rides are on it, too: who asks for one, and who offers to come.
     initRides(ridesHereNow);
-    initRideGates({
+    const toModules: FareDeps = {
       passTo: resolveOwnRoomAddress,
       visit: (room, change) => (yjsSync && room.roomId === activeBootstrap?.roomId ? Promise.resolve(change(yjsSync.doc)) : rideLink.visit(room, change)),
-      playerName: getPlayerName,
-    });
+    };
+    initRideGates({ ...toModules, playerName: getPlayerName });
+    initFares(toModules);
     // 🚀 The books of the player's companies, each a shared document of its own as well.
     initCompanyBooks({ resolve: resolveBridgeBootstrap, hints: knownHints });
     setModuleChatSource({
@@ -15349,6 +15351,7 @@ function ridesHereNow(): RidesHere {
     station: stationNow(),
     region: planetForRoom(roomId).id,
     ship: isTheirs ? { room: roomId, name: knownRoomName(roomId) || "a ship", tank: shipFuelCapacity(), fuel: readFuelLevel(shipFuelCapacity()) } : null,
+    isUnderWay: readFlightRecord().status === "in-flight",
   };
 }
 

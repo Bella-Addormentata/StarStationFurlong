@@ -108,7 +108,12 @@ export async function appCodeOf() {
   const travel = await import('./travelHere');
   const heard = await import('./planetSummary');
   const identity = await import('./identity');
-  return { app, duty, stations, directory, ways, gates, plans, travel, heard, identity };
+  const fares = await import('./faresHere');
+  const pack = await import('./orePack');
+  const crates = await import('./cratesDoc');
+  const builds = await import('./moduleBuildDoc');
+  const tables = await import('./croupier');
+  return { app, duty, stations, directory, ways, gates, plans, travel, heard, identity, fares, pack, crates, builds, tables };
 }
 
 /** A pass to the module of that name, as the game gives them: with its key, and a computer that holds it. */
@@ -134,6 +139,7 @@ export class Rider {
   docks = new Map<string, { gate?: number }[]>();
   /** They hold passes to the stations of these names. */
   readonly holds = new Set(['Hub', 'Mill', 'Docks']);
+  isUnderWay = false;
   /** Modules that answer when somebody goes there, by their rooms. */
   readonly modules = new Map<string, Y.Doc>();
   /** Where they went for that, and how often they went to the Mill. */
@@ -152,6 +158,7 @@ export class Rider {
     const player = await Player.make(name, others.map((other) => other.player), undefined, async () => { code = await appCodeOf(); });
     const one = new Rider(player, code!);
     one.as(({ app, stations, directory, gates }) => {
+      localStorage.setItem('ssf-player-name', name);
       for (const [i, station] of ['Hub', 'Mill', 'Docks'].entries()) {
         const welcomeRoomId = `${station}-hall`;
         stations.registerStation({ id: `st-${station}`, name: station, planetId: PLANET, orbitSlot: i + 1, welcomeRoomId, berths: [{ roomId: welcomeRoomId, doorId: 'north', gate: 1 }] });
@@ -160,7 +167,7 @@ export class Rider {
       stations.registerStation({ id: 'st-Far', name: 'Far', planetId: PLANET, orbitSlot: 15, welcomeRoomId: 'Far-hall', berths: [] });
       directory.setStationDirectory(directory.directoryFromStationRecords(() => stations.listStations(), (roomId) => (one.holds.has(roomId.replace('-hall', '')) ? passTo(roomId) : gates.passFromRide(roomId)), () => null));
       app.initRides(() => ({
-        roomId: one.roomId, docks: one.docks as never, station: stations.listStations().find((station) => station.name === one.at) ?? null, region: one.region, ship: one.ship ? { room: `${name}-${one.room}`, name: `The ${name}`, tank: one.tank, fuel: one.tank } : null,
+        roomId: one.roomId, docks: one.docks as never, station: stations.listStations().find((station) => station.name === one.at) ?? null, region: one.region, ship: one.ship ? { room: `${name}-${one.room}`, name: `The ${name}`, tank: one.tank, fuel: one.tank } : null, isUnderWay: one.isUnderWay,
       }));
     });
     one.starts();
@@ -168,18 +175,33 @@ export class Rider {
   }
   /** …or loads the page again. */
   starts(): void {
-    this.as(({ gates }) => {
-      gates.forgetRideGatesForTest();
-      gates.initRideGates({
-        // (Of a module of their own, the game has a newer pass than the list.)
-        passTo: (roomId) => (this.isLost ? Promise.reject(new Error('no node')) : Promise.resolve(roomId === 'Mill-hall' ? passTo(roomId, 'cd') : null)), playerName: () => this.player.name,
+    this.as(({ gates, fares }) => {
+      const to: Parameters<typeof fares.initFares>[0] = {
+        // (Of a module of their own, the game has a newer pass than the list; and of one that they were in, it has one.)
+        passTo: (roomId) => (this.isLost ? Promise.reject(new Error('no node')) : Promise.resolve(roomId === 'Mill-hall' ? passTo(roomId, 'cd') : this.been.has(roomId) ? passTo(roomId) : null)),
         visit: async (room, change) => {
           this.went.push(room.roomId);
           if (this.lag > 0) await new Promise((done) => setTimeout(done, this.lag));
           const doc = this.modules.get(room.roomId);
-          return !!doc && change(doc) && !this.isDeaf;
+          return !!doc && this.as(() => change(doc)) && !this.isDeaf;
         },
-      });
+      };
+      gates.forgetRideGatesForTest();
+      gates.initRideGates({ ...to, playerName: () => this.player.name });
+      fares.forgetFaresForTest();
+      fares.initFares(to);
+    });
+  }
+  /** The rooms whose records they had themselves. */
+  readonly been = new Set<string>();
+  /** They walk into this room, which has these records. */
+  enters(roomId: string, doc: Y.Doc): void {
+    this.roomId = roomId;
+    this.been.add(roomId);
+    this.as(({ crates, builds, tables }) => {
+      builds.bindModuleBuildDoc(doc, roomId);
+      crates.bindCratesDoc(doc);
+      tables.setRoomStateArrivedCheck(() => true);
     });
   }
   as<T>(what: (code: Awaited<ReturnType<typeof appCodeOf>>) => T): T {

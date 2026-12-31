@@ -174,10 +174,11 @@ export function endTogether(as: 'rider' | 'driver'): void {
   if (lift) endLift(lift, DONE);
 }
 
-/** Did a ride that they asked for end, with this driver: was it over as they were there, or is it off? Null while it goes
- *  on, or as long as nobody can tell. */
+/** Is the ride that they asked for on, with this driver? Null as long as nobody can tell. */
+export const isOnWith = (lift: string): boolean | null => (boardState() !== 'live' || boardUnread() > 0 ? null : whoComes()?.entry.id === lift);
+/** …or how did it end: was it over as they were there, or is it off? Null while it goes on, or as long as nobody can tell. */
 export function howEnded({ ride, lift }: { ride: string; lift: string }): 'done' | 'off' | null {
-  if (boardState() !== 'live' || boardUnread() > 0 || whoComes()?.entry.id === lift) return null;
+  if (isOnWith(lift) !== false) return null;
   // (Where the driver said so, this game has said it, too, by now.)
   return lastWord(getIdentityPub() ?? '', ride)?.state === DONE ? 'done' : 'off';
 }

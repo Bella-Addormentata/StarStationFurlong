@@ -41,7 +41,7 @@
 import * as Y from 'yjs';
 import type { Cargo } from './cargo';
 import {
-  DRAWERS, MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, asNamed, asOpens, berthOf, boxOf, bunkOf, inCrate, isCan, isCrate, isDrawer, isMat,
+  DRAWERS, MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, asNamed, asOpens, berthOf, boxOf, bunkOf, inCrate, isCan, isCrate, isDrawer, isFare, isMat,
   isPay, isPiece, isSack, isShare, isSwap, isTill, isTrunk, moreCount, mostCount, noCount,
 } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named } from './crates';
@@ -60,11 +60,11 @@ import { dealsIn } from './swapsDoc';
 import { isMadeTool } from './tools';
 
 /** (Nothing but a crate, 🛢️ a gas can, 🎁 a sack, 🗄️ a drawer, 🧰 a trunk's or 🏬 a room's share, 📮 what
- *  somebody earned, 🤝 a side of a swap or 🏷️ what others paid somebody has an id like theirs: whoever puts one out again writes
- *  over whatever has that id. Games from before gas cans take no notice of those, nor those from before
- *  🏷️ of what was paid.) */
-const LABEL = /^crate:((?:crate|can|sack|drawer|trunk|share|pay|swap|sale)-\w{1,16})$/;
-const COUNT = /^pack:((?:crate|can|sack|drawer|trunk|share|pay|swap|sale)-\w{1,16}):\w{1,16}$/;
+ *  somebody earned, 🤝 a side of a swap, 🏷️ what others paid somebody or 🚕 the fare of a ride has an id like theirs: whoever puts
+ *  one out again writes over whatever has that id. Games from before gas cans take no notice of those, nor those from before
+ *  🏷️ of what was paid, or 🚕 of fares.) */
+const LABEL = /^crate:((?:crate|can|sack|drawer|trunk|share|pay|swap|sale|fare)-\w{1,16})$/;
+const COUNT = /^pack:((?:crate|can|sack|drawer|trunk|share|pay|swap|sale|fare)-\w{1,16}):\w{1,16}$/;
 const LEFT = /^left:(drawer-\w{1,16}):/;
 const TOOK = /^took:(.+)$/;
 const claimOf = (id: string, { berth, turn }: Pick<CrateLabel, 'berth' | 'turn'>): string => `${id}:${berth}:${turn}`;
@@ -90,7 +90,8 @@ let seen: Records | null = null;
 let changing: ReadonlySet<Y.Transaction> = new Set();
 const listeners = new Set<(mine: boolean) => void>();
 
-const docAlive = (): boolean => boundDoc !== null && (boundDoc as { isDestroyed?: boolean }).isDestroyed !== true;
+const isAlive = (doc: Y.Doc | null): doc is Y.Doc => doc !== null && (doc as { isDestroyed?: boolean }).isDestroyed !== true;
+const docAlive = (): boolean => isAlive(boundDoc);
 const recordsHere = (): Records | null => (!docAlive() ? null : changing.size > 0 ? recordsIn(boundDoc!) : (seen ??= recordsIn(boundDoc!)));
 
 export function bindCratesDoc(doc: Y.Doc): void {
@@ -170,7 +171,7 @@ function recordsIn(doc: Y.Doc): Records {
     }
   };
   const stands = (id: string, { berth = '' }: CrateLabel): boolean => {
-    if (isShare(id) || isPay(id) || isSwap(id) || isTill(id)) return true;
+    if (isShare(id) || isPay(id) || isSwap(id) || isTill(id) || isFare(id)) return true;
     if (isDrawer(id)) return turnAt(berth).id === id && hasBerth(berth, doc);
     return placedFurnitureIn(doc, isPiece(id) ? id : bunkOf(berth))?.kind === crateKind(id);
   };
@@ -231,9 +232,9 @@ export const cratesIn = (doc: Y.Doc | null): readonly Crate[] => (doc === boundD
 
 /** What is in all the crates of this room together, or of the one that is given, those put
  *  away too: they are aboard a ship like the rest. (🛢️ But for what goes into gas cans, which counts
- *  otherwise.) */
+ *  otherwise, 🚕 and for fares: out of one pack aboard and into another, neither of which counts.) */
 export const allInCrates = (doc = boundDoc): Cargo =>
-  cratesIn(doc).reduce<Cargo>((sum, { id, ore }) => (isCan(id) ? sum : moreOre(sum, withoutFluids(ore))), noOre());
+  cratesIn(doc).reduce<Cargo>((sum, { id, ore }) => (isCan(id) || isFare(id) ? sum : moreOre(sum, withoutFluids(ore))), noOre());
 
 /** 🛢️ And the units that all that is in its gas cans counts as, 🏷️ with what somebody paid out of one. */
 export const loadInCans = (doc = boundDoc): number => Math.min(MOST_CRATED, cratesIn(doc).reduce((sum, { id, ore }) => sum + (isCan(id) ? loadWithFare : canLoad)(ore), 0));
@@ -246,22 +247,22 @@ export function atOnce(what: () => void): void {
   if (docAlive()) boundDoc!.transact(what);
 }
 
-/** What the room has down between one pack and a crate… */
-export function crateCountOf(id: string, pack: string): CrateCount {
-  return (docAlive() && asCrateCount(boundDoc!.getMap('crates').get(`pack:${id}:${pack}`))) || noCount();
+/** What the room has down between one pack and a crate, or the room of that doc… */
+export function crateCountOf(id: string, pack: string, doc = boundDoc): CrateCount {
+  return (isAlive(doc) && asCrateCount(doc.getMap('crates').get(`pack:${id}:${pack}`))) || noCount();
 }
 
 /** …and note all there ever was, as this player's pack has it; written where the room has
  *  less. */
-export function noteCrateCount(id: string, pack: string, all: CrateCount): void {
-  if (!docAlive()) return;
-  const was = crateCountOf(id, pack);
+export function noteCrateCount(id: string, pack: string, all: CrateCount, doc = boundDoc): void {
+  if (!isAlive(doc)) return;
+  const was = crateCountOf(id, pack, doc);
   const is = mostCount(was, all);
   const sum = ({ in: into, out, tally = 0 }: CrateCount): number => oreTotal(into) + oreTotal(out) + tally;
   if (sum(is) <= sum(was)) return;
-  boundDoc!.transact(() => {
-    boundDoc!.getMap('crates').set(`pack:${id}:${pack}`, { ...is, by: getIdentityPub() });
-    tellOfRollsIn(boundDoc!, is.in);
+  doc.transact(() => {
+    doc.getMap('crates').set(`pack:${id}:${pack}`, { ...is, by: getIdentityPub() });
+    tellOfRollsIn(doc, is.in);
   });
 }
 /** 🧶 The room is to know what is on all the rolls that are in its crates, and on this one that the player has in hand, as far as
@@ -381,6 +382,11 @@ export function writeCrate(id: string, label: CrateLabel, item?: FurnitureItem):
     boundDoc!.getMap('crates').set(`crate:${id}`, label);
     if (item) writeFurnitureItem(item);
   });
+}
+
+/** 🚕 …or only what it says on one in the room of this doc, where it stands nowhere. */
+export function writeLabel(id: string, label: CrateLabel, doc = boundDoc): void {
+  if (isAlive(doc)) doc.getMap('crates').set(`crate:${id}`, label);
 }
 
 /** 🎁 Write down once more where one stands: whoever takes it away in the same moment, as they
