@@ -1,17 +1,18 @@
-/** 🚪 At an AIRLOCK HATCH: the screen beside it, and what is on the other side of it. What it shows is hatchScreen.ts's, airlockHere.ts does
- *  it, and outside walkSession.ts does the rest. */
+/** 🚪 At an AIRLOCK HATCH: the player works its lever, its valve and the ends of its lines (hatchParts.ts), and goes out through it. What each
+ *  of them does is hatchScreen.ts's, airlockHere.ts does it, and outside walkSession.ts does the rest. */
 
 import type { Line } from './airlock';
-import { isHatchOpen, letAirIn, pumpOut, whyNotPumped } from './airlockHere';
+import { isHatchOpen, letAirIn, pumpOut, setHatch, whyNotPumped } from './airlockHere';
 import { digSite } from './digSites';
 import { deviceFocus } from './deviceFocus';
 import type { DeviceUI } from './devices';
 import { focusRay } from './focusRay';
 import { FURNITURE } from './furniture';
-import { hatchButtons, hatchWords, isFirstAct, paintHatch, type HatchAct, type HatchDesk, type HatchView } from './hatchScreen';
+import type { HatchPart } from './hatchParts';
+import { hatchDoes, hatchWords, isFirstPart, paintHatch, type HatchDesk, type HatchView } from './hatchScreen';
 import { hatchNow } from './hatchState';
 import { inArms } from './orePack';
-import { screenUI } from './screenUI';
+import { partsUI } from './partsUI';
 import { gasIn } from './suitDoc';
 import { airAt, suitAt, suitOn } from './suitsHere';
 import { readFlightRecord } from './shipDoc';
@@ -21,7 +22,7 @@ import type { Other } from './walkView';
 export interface HatchUIDeps {
   itemId: string;
   roomId: string;
-  /** Its screen (hatchBuild.ts). */
+  /** What one works it by (hatchBuild.ts). */
   desk: HatchDesk | null;
   /** Who else is out there (World draws them). */
   people(): readonly Other[];
@@ -32,18 +33,18 @@ const away = (): 'moon' | 'flying' | null => {
   const { status, locationId } = readFlightRecord();
   return status !== 'docked' ? 'flying' : digSite(locationId) === 'moon' ? 'moon' : null;
 };
-/** (What they were on last is what they want again.) */
-let line: Line = 'rope';
 
 export function createHatchUI({ itemId, roomId, desk, people }: HatchUIDeps): DeviceUI {
   let host: HTMLElement | null = null;
   let walk: WalkSession | null = null;
+  /** What is clipped to them. Whoever steps back from the hatch hangs it on the pole again. */
+  let line: Line = 'free';
   const view = (): HatchView => {
-    const stand = suitOn();
-    return {
-      ...hatchNow(itemId), isOutside: false,
-      at: { whyNot: whyNotPumped(), suit: stand === null ? null : { air: airAt(stand), gas: gasIn(stand) }, arms: inArms() !== null, away: away(), line },
-    };
+    const [stand, now] = [suitOn(), hatchNow(itemId)];
+    // (With the hatch shut or the suit off nothing is.)
+    if (!stand || !now.open) line = 'free';
+    if (desk) desk.line = line;
+    return { ...now, isOutside: false, at: { whyNot: whyNotPumped(), suit: stand === null ? null : { air: line === 'hose' ? Infinity : airAt(stand), gas: gasIn(stand) }, arms: inArms() !== null, away: away(), line } };
   };
   const goOut = (): void => {
     const [stand, hatch] = [suitOn(), FURNITURE.find(({ id }) => id === itemId)];
@@ -56,31 +57,34 @@ export function createHatchUI({ itemId, roomId, desk, people }: HatchUIDeps): De
     walk?.dispose();
     walk = null;
   };
-  const screen = screenUI<HatchAct>({
+  const works: Readonly<Record<HatchPart, () => void>> = {
+    lever: () => setHatch(!isHatchOpen()),
+    valve: () => { if (hatchNow(itemId).phase === 'air' || hatchNow(itemId).phase === 'filling') pumpOut(); else letAirIn(); },
+    rope: () => { line = line === 'rope' ? 'free' : 'rope'; },
+    hose: () => { line = line === 'hose' ? 'free' : 'hose'; },
+    door: goOut,
+  };
+  const at = partsUI<HatchPart>({
     id: 'hatch-capture',
-    label: 'Airlock. Arrow keys go between what is on its screen; Enter presses it. Escape steps back.',
-    strip: 'CLICK THE SCREEN · ESC TO STEP BACK',
-    screen: desk?.screen ?? null,
-    buttons: () => hatchButtons(view()),
-    isFirst: isFirstAct,
-    paint: (c2d, at) => paintHatch(c2d, view(), at),
+    label: 'Airlock. Arrow keys go between the lever, the valve, the ends of the tether and the air hose, and the hatch; Enter works what is selected. Escape steps back.',
+    strip: 'AIRLOCK · ESC TO STEP BACK',
+    parts: () => hatchDoes(view()),
+    isFirst: (part) => isFirstPart(view())(part),
+    pick: (ray) => desk?.pick(ray),
+    point: (part) => desk?.point(part),
+    show: () => desk?.screen.paint((c2d) => paintHatch(c2d, view())),
     words: (focus) => hatchWords(view(), focus),
-    press(act) {
-      if (act === 'out') pumpOut();
-      else if (act === 'in') letAirIn();
-      else if (act === 'go') goOut();
-      else if (act !== 'home') line = act.slice(5) as Line;
-    },
+    work: (part) => works[part](),
     ray: focusRay,
     leave: () => deviceFocus.release(),
   });
   const stepUp = (on: HTMLElement): void => {
     if (desk) desk.isUsed = true;
-    screen.mount(on);
+    at.mount(on);
   };
   const stepBack = (): void => {
-    screen.unmount();
-    if (desk) desk.isUsed = false;
+    at.unmount();
+    if (desk) [desk.isUsed, desk.line] = [false, 'free'];
   };
   return {
     mount(on) {
@@ -88,7 +92,7 @@ export function createHatchUI({ itemId, roomId, desk, people }: HatchUIDeps): De
       stepUp(on);
     },
     update(dt) {
-      if (!walk) screen.update(dt);
+      if (!walk) at.update(dt);
       // (Whoever is outside as the ship leaves is taken along.)
       else if (walk.update(dt) || away()) {
         comeIn();

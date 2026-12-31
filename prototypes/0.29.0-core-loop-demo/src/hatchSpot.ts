@@ -8,7 +8,7 @@
 import { doorsOfRoom } from './doorLayoutDoc';
 import { roomHalfExtents } from './floorPlanDoc';
 import { FURNITURE, wallOfMountRot, type Box, type FurnitureItem } from './furniture';
-import { DOOR_AT, HATCH_W } from './hatchBuild';
+import { DOOR_AT, OUT_THERE } from './hatchBuild';
 import { WALL_ROT, type WallSide } from './hull';
 import { narrowAxisFor } from './hullSection';
 
@@ -43,9 +43,9 @@ export function hatchSpot({ pos, rot }: Pick<FurnitureItem, 'pos' | 'rot'>): Hat
 
 export const hatches = (): FurnitureItem[] => FURNITURE.filter(({ kind }) => kind === 'airlock-hatch');
 
-/** The room that they take up on the hull. */
+/** The room that they take up on the hull: the reels are far out at their left. */
 export const hatchBoxes = (): Box[] => hatches().map((item) => {
   const { side, x, z } = hatchSpot(item);
-  const [w, d] = side[0] === 'y' ? [HATCH_W / 2, 0.5] : [0.5, HATCH_W / 2];
+  const [w, d] = side[0] === 'y' ? [OUT_THERE, 0.5] : [0.5, OUT_THERE];
   return { x0: x - w, x1: x + w, z0: z - d, z1: z + d };
 });
