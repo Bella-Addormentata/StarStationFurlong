@@ -1,7 +1,7 @@
 /**
  * ✈️ What the PACK page of the phone (packApp.ts) says of paper planes (planes.ts): one button, and then the pages that one can be folded out of.
  *
- * Pure: strings in, HTML out. Pinned by planesHere.test.ts.
+ * Pure: strings in, HTML out. Pinned by planes.test.ts.
  */
 
 import { PAPER, type PageKind } from './bookKinds';

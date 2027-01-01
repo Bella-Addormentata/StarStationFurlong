@@ -12230,7 +12230,8 @@ function setupSpacePhoneOverlay() {
         renderPackApp(view, {
           find: (item) => world && (ON_WALLS.includes(item.kind) ? spotOnWall(world, item, window.gameRenderer?.camera.getWorldDirection(new THREE.Vector3())) : (item.kind === "knit-rug" ? spotForRug : spotFacingPlayer)(world, item)),
           foxAt: () => world?.getPlayer().getPosition() ?? null,
-          findAhead: (item) => world && spotAhead(world, item),
+          // (In first person the view turns, and the fox doesn't.)
+          findAhead: (item) => world && spotAhead(world, item, multiScaleZoom?.isFirstPersonSettled() ? window.gameRenderer?.camera.getWorldDirection(new THREE.Vector3()) : undefined),
           editsRoom: () => canEditRoom().ok,
           laysRugs: () => canEditRoom().ok && !world.around.barred("knit-rug"),
           hangsPosters: () => canEditRoom().ok,

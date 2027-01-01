@@ -247,6 +247,8 @@ it('✈️ for a paper plane is as far ahead of the player as one flies, or near
   facing = Math.PI / 2;
   const side = at()!;
   expect([side.x > 4 && side.x <= 5.5, Math.abs(side.z + 4.5) <= 0.6]).toEqual([true, true]);
+  // (Through the fox's eyes one may look another way than it stands.)
+  expect(spotAhead(world, plane, { x: 0, z: 0.1 })).toEqual({ x: 0, z: 2.5 });
   facing = Math.PI;
   expect(at()).toBeNull();
   Object.assign(me, { x: 0, z: 0 });

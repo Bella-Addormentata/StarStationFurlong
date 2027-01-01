@@ -195,7 +195,7 @@ const card = (title: string, crate: Crate, parts: readonly string[]): string =>
 function crateCard(crate: Crate, { me, bays, mayPutOut: may }: PackPage): string {
   const { id, label, ore, stands } = crate;
   const [held, sack, bay, rug] = [oreTotal(ore), isSack(id), bays.get(id), isRug(id)];
-  return card(isPlane(id) ? 'YOUR PAPER PLANE' : sack ? sackTitle(label, me) : crateTitle(crate, me), crate, [
+  return card(isPlane(id) ? (label.by.key === me ? 'YOUR PAPER PLANE' : `A PAPER PLANE OF ${esc(upper(label.by.name))}’S`) : sack ? sackTitle(label, me) : crateTitle(crate, me), crate, [
     rug ? panelLine('🧶 It lies here as a rug.') : stands ? (sack ? '' : panelLine(esc(opensLine(label, me)))) : sack && held === 0 ? '' : panelLine(`It was put away${held > 0 ? ', with what is in it' : ''}.`, PANEL_BAD),
     goesLine(crate),
     bay === undefined ? '' : panelLine(`It stands in a rack, ${bay < BAYS.length ? `in bay ${bay + 1}` : 'on top'}.`),
@@ -337,8 +337,8 @@ export function packPageHtml(page: PackPage): string {
   // (🏬 Of those in racks that the player can't open there may be a great many.)
   const shut = here.filter((crate) => page.bays.has(crate.id) && !mayOpen(crate.label, me) && !goesTo(crate.label) && !page.mayTake(crate));
   // (Nor is a sack between two others. One's own says why nothing came of it.)
-  // (✈️ Paper planes lie on the floor for everybody to see. One's own may have been put away in EDIT ROOM.)
-  const sacks = page.crates.filter((crate) => isSack(crate.id) && !(isPlane(crate.id) && (crate.stands || crate.label.by.key !== me)) && (page.mayPutOut(crate)
+  // (✈️ Paper planes lie on the floor for everybody to see. One with a page in it may have been put away in EDIT ROOM.)
+  const sacks = page.crates.filter((crate) => isSack(crate.id) && !(isPlane(crate.id) && !page.mayPutOut(crate)) && (page.mayPutOut(crate)
     || (mayOpen(crate.label, me) && (crate.stands || (crate.label.by.key === me && oreTotal(crate.owes) > 0)))));
   const drawers = page.drawers.filter(({ stands, ore, owes }) => stands || oreTotal(ore) + oreTotal(owes) > 0);
   return `<div style="display:flex; flex-direction:column; gap:10px; padding:12px 14px 16px; font-family:monospace; color:#d4a84b;">${[

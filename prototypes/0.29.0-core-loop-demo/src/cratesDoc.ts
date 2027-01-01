@@ -175,7 +175,9 @@ function recordsIn(doc: Y.Doc): Records {
   const stands = (id: string, { berth = '' }: CrateLabel): boolean => {
     if (isShare(id) || isPay(id) || isSwap(id) || isTill(id) || isFare(id)) return true;
     if (isDrawer(id)) return turnAt(berth).id === id && hasBerth(berth, doc);
-    return placedFurnitureIn(doc, isPiece(id) ? id : bunkOf(berth))?.kind === crateKind(id);
+    const kind = placedFurnitureIn(doc, isPiece(id) ? id : bunkOf(berth))?.kind;
+    // (✈️ Who plays an older version puts a paper plane out as any other sack.)
+    return kind === crateKind(id) || (isPlane(id) && kind === 'gift-sack');
   };
   // (Nobody but whose it is ever opens a drawer.)
   const opens = (id: string, label: CrateLabel): CrateLabel['opens'] => (isDrawer(id) ? [] : isShared(id) ? asOpens(doc.getMap('crates').get(`lets:${id}`)) : label.opens);

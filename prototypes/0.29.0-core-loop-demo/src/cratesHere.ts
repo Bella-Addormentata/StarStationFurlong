@@ -26,7 +26,7 @@ import type { Cargo, CargoKind } from './cargo';
 import { isIn, type Company } from './companyBook';
 import { companyBook } from './companyBooks';
 import { allowanceOf, companysLabel, managesIt, noteInStores, noteTaken } from './companyStores';
-import { CRATE_LIMIT, MOST_POSTERS, asNamed, boxOf, inCrate, isCan, isCrate, isDrawer, isLeftBy, isPiece, isPile, isPoster, isSack, isShare, isShared, isShelf, isSwap, limitOf, mayOpen, mayTake, moreCount, opened, shareIdOf } from './crates';
+import { CRATE_LIMIT, MOST_POSTERS, asNamed, boxOf, inCrate, isCan, isCrate, isDrawer, isLeftBy, isPiece, isPlane, isPile, isPoster, isSack, isShare, isShared, isShelf, isSwap, limitOf, mayOpen, mayTake, moreCount, opened, shareIdOf } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named, Place } from './crates';
 import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, isOnItsWay, noteCrateCount, standWith, trunkWith, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
@@ -284,8 +284,9 @@ export type NotOut = 'coming' | 'bare' | 'many' | 'no floor';
 export const newCrate = (find: FindSpot, now = Date.now(), of: 'crate' | 'can' = 'crate'): { id: string } | NotOut =>
   putOut(freeCrate(of), { by: me(), at: now, opens: [] }, find);
 
-function freeCrate(of: 'crate' | 'can' = 'crate'): string {
-  const isOne = of === 'can' ? isCan : isCrate;
+/** …✈️ or the id for a paper plane: what is in a room's records stays there for good, so an empty one is used again. */
+export function freeCrate(of: 'crate' | 'can' | 'sack-plane_' = 'crate'): string {
+  const isOne = of === 'can' ? isCan : of === 'crate' ? isCrate : isPlane;
   const again = crates().find((crate) => isOne(crate.id) && !crate.stands && isMine(crate) && oreTotal(crate.ore) + oreTotal(crate.owes) === 0 && !isOnItsWay(crate));
   return again?.id ?? newName(of);
 }

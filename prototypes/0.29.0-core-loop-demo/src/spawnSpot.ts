@@ -208,11 +208,12 @@ export function spotAtHand(world: World, item: FurnitureItem, to?: { x: number; 
   return findSpawnSpot(world, item, CLOSE_BY, { near, pad: SLIM, ok: (at) => standBy(around(at, SLIM), from) !== null });
 }
 
-/** ✈️ And for a paper plane: on free floor as far ahead of the player as one flies, where a fox gets to it. */
-export function spotAhead(world: World, item: FurnitureItem): SpawnSpot | null {
+/** ✈️ And for a paper plane: on free floor as far ahead of the player as one flies, where a fox gets to it. Ahead is where their fox looks, or where they
+ *  `look` themselves, through its eyes. */
+export function spotAhead(world: World, item: FurnitureItem, look?: { x: number; z: number }): SpawnSpot | null {
   const player = world.getPlayer();
   const from = player.getPosition();
-  const way = player.getFacing();
+  const way = look ? Math.atan2(look.x, look.z) : player.getFacing();
   const ok = (at: SpawnSpot): boolean => standBy(around(at, SLIM), from) !== null;
   for (let far = FARTHEST; far >= NEAREST; far -= 0.5) {
     const spot = findSpawnSpot(world, item, [{ margin: 0, within: 0.6 }], { near: { x: from.x + Math.sin(way) * far, z: from.z + Math.cos(way) * far }, pad: SLIM, ok });

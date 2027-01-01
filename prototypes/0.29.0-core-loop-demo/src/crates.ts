@@ -151,7 +151,7 @@ export interface Crate {
 export const isCrate = (id: string): boolean => id.startsWith('crate-');
 export const isCan = (id: string): boolean => id.startsWith('can-');
 export const isSack = (id: string): boolean => id.startsWith('sack-');
-/** …✈️ and is that one a paper plane, for whoever picks it up (planesHere.ts)? (An older version of the game takes it for any other sack.) */
+/** …✈️ and is that one a paper plane, for whoever picks it up (planesHere.ts)? (An older version of the game takes it for any other sack, one that was put away.) */
 export const isPlane = (id: string): boolean => id.startsWith('sack-plane_');
 export const isDrawer = (id: string): boolean => id.startsWith('drawer-');
 export const isTrunk = (id: string): boolean => id.startsWith('trunk-');

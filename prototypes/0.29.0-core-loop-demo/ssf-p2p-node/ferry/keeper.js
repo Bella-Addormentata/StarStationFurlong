@@ -18779,7 +18779,8 @@ ${err.toString()}`);
     const stands = (id2, { berth = "" }) => {
       if (isShare(id2) || isPay(id2) || isSwap(id2) || isTill(id2) || isFare(id2)) return true;
       if (isDrawer(id2)) return turnAt(berth).id === id2 && hasBerth(berth, doc3);
-      return placedFurnitureIn(doc3, isPiece(id2) ? id2 : bunkOf(berth))?.kind === crateKind(id2);
+      const kind = placedFurnitureIn(doc3, isPiece(id2) ? id2 : bunkOf(berth))?.kind;
+      return kind === crateKind(id2) || isPlane(id2) && kind === "gift-sack";
     };
     const opens = (id2, label) => isDrawer(id2) ? [] : isShared(id2) ? asOpens(doc3.getMap("crates").get(`lets:${id2}`)) : label.opens;
     const deals = dealsIn(doc3);

@@ -15,11 +15,12 @@ import { PAPER, type PageKind } from './bookKinds';
 import { kindOfPrint } from './books';
 import { asCrateLabel, isPlane, isSack, nameOf, type Crate, type CrateLabel } from './crates';
 import { bindCratesDoc, crateOf, crates } from './cratesDoc';
+import { mayPutOut, putOutAgain } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindDoorLayoutDoc } from './doorLayoutDoc';
 import { bindFloorPlan } from './floorPlanDoc';
 import { FURNITURE, FURNITURE_DEFS, buildItemGroup, type FurnitureItem } from './furniture';
-import { bindFurnitureDoc, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
+import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { rebuildObstacles } from './obstacles';
 import { noOre, type SomeOre } from './ore';
@@ -30,9 +31,10 @@ import { planePart, throwRefusal } from './planePanel';
 import { MOST_PLANES, headingOf, pickedUpWords, poseAt, secondsOf, type Way } from './planes';
 import { foldable, throwPlane } from './planesHere';
 import type { Player } from './player';
+import { neededFor } from './rackFloor';
 import { goToSack } from './sackUI';
 import { whoseWords } from './sacks';
-import { tendSacks } from './sacksHere';
+import { takeOut, tendSacks } from './sacksHere';
 
 const [ann, bo] = ['Ann', 'Bo'].map((name) => ({ key: `${name.toLowerCase()}-key`, name }));
 const SIGN = kindOfPrint({ what: 'sign', title: 'Bar <this> way', picto: 'left', ink: 'black', look: 'frame', by: ann }) as PageKind;
@@ -54,6 +56,16 @@ const planes = (): Crate[] => crates().filter(({ id, stands }) => stands && isPl
 const [HERE, THERE] = [{ x: -4, z: -4 }, { x: 1, z: 0 }];
 const throws = (kind = SIGN, left = Infinity, now?: number) => throwPlane(kind, HERE, () => THERE, () => left, now);
 
+let doc: Y.Doc;
+function bindAll(to: Y.Doc): void {
+  doc = to;
+  bindFloorPlan(doc); // 12 × 12 m
+  bindDoorLayoutDoc(doc);
+  bindFurnitureDoc(doc);
+  bindModuleBuildDoc(doc, 'home');
+  bindCratesDoc(doc);
+}
+
 beforeEach(() => {
   full = false;
   said.length = 0;
@@ -67,12 +79,7 @@ beforeEach(() => {
   });
   vi.stubGlobal('navigator', {});
   setRoomStateArrivedCheck(() => true);
-  const doc = new Y.Doc();
-  bindFloorPlan(doc); // 12 × 12 m
-  bindDoorLayoutDoc(doc);
-  bindFurnitureDoc(doc);
-  bindModuleBuildDoc(doc, 'home');
-  bindCratesDoc(doc);
+  bindAll(new Y.Doc());
   writeFurnitureItem({ id: 'sofa', kind: 'sofa-back', pos: { x: 3, z: 3 }, rot: 0, movable: true });
   play(ann, { [SIGN]: 2, [PAPER]: 3, [BOOK]: 1 });
   follow();
@@ -122,6 +129,12 @@ describe('in the air', () => {
     const third = drawn();
     showPlane(third.piece, one, 9_100);
     expect(at(third.plane)).toEqual([0, 0]);
+    // Thrown again, it flies again.
+    const again = drawn();
+    showPlane(again.piece, { ...one, label: { ...one.label, at: one.label.at + 5_000 } }, 9_200);
+    expect(at(again.plane)).toEqual([-5, -4]);
+    flyPlanes(20_000);
+    expect(at(again.plane)).toEqual([0, 0]);
     // One that has lain there for long, or that nobody says was thrown, lies there.
     for (const other of [crate('sack-plane_b', { at: Date.now() - 600_000 }), crate('sack-plane_c', { flew: undefined })]) {
       const { piece: here, plane: lies } = drawn();
@@ -133,7 +146,16 @@ describe('in the air', () => {
     const { piece, plane } = drawn();
     const size = new THREE.Box3().setFromObject(plane).getSize(new THREE.Vector3());
     expect([size.x, size.z].map((one) => Math.round(one * 100) / 100)).toEqual([PLANE.wide, PLANE.long]);
-    const printed = () => plane.children[1].visible;
+    // (World has every mesh of a piece that is to be seen `visible`, each frame.)
+    const printed = () => {
+      piece.traverse((part) => { if (part instanceof THREE.Mesh) part.visible = true; });
+      let lines = false;
+      plane.traverseVisible((part) => { if (part === print) lines = true; });
+      return lines;
+    };
+    const print = plane.children[1].children[0];
+    // All of it is hidden with the room.
+    plane.traverse((part) => expect(part instanceof THREE.Mesh || part instanceof THREE.Group).toBe(true));
     const of = (ore: SomeOre) => showPlane(piece, { id: 'sack-plane_d', label: { by: ann, at: 1, opens: 'all' }, ore: { ...noOre(), ...ore }, owes: noOre(), stands: true } as Crate);
     of({ [SIGN]: 1 });
     expect(printed()).toBe(true);
@@ -170,8 +192,8 @@ describe('in a room', () => {
     expect([readPack()[SIGN], planes(), readAllFurniture().has(id), said.splice(0)]).toEqual([1, [], false, [expect.stringMatching(/^✈️ You unfolded a paper plane of Ann’s: 1 sign “Bar ‹this› way”. You have it in your pack\.$/)]]);
     await arrives();
     expect([readPack()[SIGN], said.splice(0)]).toEqual([1, ['Somebody else has picked it up already.']]);
-    // And throws it back: her own she only unfolds.
-    expect([await throws(), readPack()[SIGN] ?? 0]).toEqual([null, 0]);
+    // And throws it back. Each has records of their own for that, and not more of them with each throw.
+    expect([await throws(), readPack()[SIGN] ?? 0, planes()[0].id === id]).toEqual([null, 0, false]);
     follow();
     const back = fox();
     play(ann);
@@ -181,6 +203,7 @@ describe('in a room', () => {
     // With a full pack it stays where it is.
     await throws(PAPER);
     follow();
+    expect([planes()[0].id, crates().length]).toEqual([id, 2]);
     play(bo, { iron: PACK_LIMIT });
     goToSack(planes()[0].id, back.player);
     expect([said.splice(0), planes().length]).toEqual([['✈️ Your pack is full, so the paper plane stays where it is.'], 1]);
@@ -198,6 +221,54 @@ describe('in a room', () => {
     await arrives();
     play(ann);
     expect(tendSacks()).toEqual([]);
+  });
+
+  it('one that was put away comes out again for anybody, and who plays an older version has a sack', async () => {
+    await throws();
+    const [{ id }] = planes();
+    for (const who of [bo, ann]) {
+      play(who);
+      expect(mayPutOut(crateOf(id)!, false)).toBe(false);
+      deleteFurnitureItem(id);
+      expect([planes(), mayPutOut(crateOf(id)!, false), putOutAgain(id, () => THERE)]).toEqual([[], true, { id }]);
+    }
+    deleteFurnitureItem(id);
+    writeFurnitureItem({ id, kind: 'gift-sack', pos: THERE, rot: 0, movable: true });
+    follow();
+    expect(planes().length).toBe(1);
+    const { player, arrives } = fox();
+    play(bo, {});
+    goToSack(id, player);
+    await arrives();
+    expect([readPack()[SIGN], mayPutOut(crateOf(id)!, true)]).toEqual([1, false]);
+  });
+
+  it('if two pick it up in the same moment both have the page, and the plane isn’t used or shown any more', async () => {
+    await throws();
+    const [{ id }] = planes();
+    const before = Y.encodeStateAsUpdate(doc);
+    const elsewhere = new Y.Doc();
+    Y.applyUpdate(elsewhere, before);
+    play(bo, {});
+    await takeOut(id);
+    const here = doc;
+    bindAll(elsewhere);
+    play({ key: 'cy-key', name: 'Cy' }, {});
+    expect([await takeOut(id), readPack()[SIGN]]).toEqual([expect.anything(), 1]);
+    Y.applyUpdate(here, Y.encodeStateAsUpdate(elsewhere));
+    bindAll(here);
+    play(ann);
+    expect([crateOf(id)!.owes[SIGN], mayPutOut(crateOf(id)!, true), await throws(), planes()[0].id === id]).toEqual([1, false, null, false]);
+  });
+
+  it('furniture may stand beside one, as long as a fox gets to it from somewhere', async () => {
+    await throws();
+    follow();
+    const [{ id }] = planes();
+    const front = { x: THERE.x, z: THERE.z + 0.75 };
+    const [needs] = neededFor(id, front, () => true);
+    expect([needs, ...needs.or!].every(({ x, z }) => Math.abs(Math.hypot(x - THERE.x, z - THERE.z) - 0.75) < 1e-9)).toBe(true);
+    expect([needs.or!.length, neededFor(id, front, () => false)]).toEqual([7, []]);
   });
 
   it('not without a page, with a ship that is full, where there is no floor for it, or with too many here', async () => {
