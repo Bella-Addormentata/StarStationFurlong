@@ -52,6 +52,11 @@ export interface Pen {
   photo(picture: string, { paper, ink }: Colours, x: number, y: number, dot: number): void;
 }
 
+/** A small picture in squares, each so big: `#` is ink. */
+export const stamp = (pen: Pen, rows: readonly string[], color: string, x: number, y: number, dot: number): void => rows.forEach((row, j) => [...row].forEach((one, i) => {
+  if (one === '#') pen.fill(color, x + i * dot, y + j * dot, dot, dot);
+}));
+
 export function penOn(c2d: PixelSurface): Pen {
   const fill: Pen['fill'] = (color, x, y, wide, high) => {
     c2d.fillStyle = color;

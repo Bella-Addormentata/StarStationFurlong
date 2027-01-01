@@ -7,7 +7,7 @@
 
 import { dateOf } from './news';
 import { PIXEL_ADVANCE, PIXEL_LINE, fitPixelText, pixelTextWidth, type PixelSurface } from './pixelFont';
-import { coloursOf, heightOf, penOn, setIn, type Colours, type Pen } from './sheetKit';
+import { coloursOf, heightOf, penOn, setIn, stamp, type Colours } from './sheetKit';
 import { goodFor, type GoodFor, type Ticket } from './tickets';
 
 /** One of them, in pixels. */
@@ -24,9 +24,6 @@ const SIGNS: Readonly<Record<GoodFor, readonly string[]>> = {
   drink: ['......##.', '.....#...', '#########', '.#######.', '.#.....#.', '.##...##.', '..#####..', '..#####..', '...###...'],
   thing: ['..##.##..', '.#..#..#.', '..##.##..', '#########', '#...#...#', '#########', '.#..#..#.', '.#..#..#.', '.#######.'],
 };
-const sign = (pen: Pen, rows: readonly string[], color: string, x: number, y: number, dot: number): void => rows.forEach((row, j) => [...row].forEach((one, i) => {
-  if (one === '#') pen.fill(color, x + i * dot, y + j * dot, dot, dot);
-}));
 const STAR = ['...#...', '...#...', '#######', '.#####.', '..###..', '.##.##.', '.#...#.'];
 
 /** All of it, TICKET big. */
@@ -47,7 +44,7 @@ export function paintTicket(c2d: PixelSurface, ticket: Ticket, colours: Colours 
   }
   // Where the stub comes off.
   for (let y = 8; y < h - 8; y += 6) pen.fill(ink, STUB, y, 1, 3);
-  sign(pen, SIGNS[good], ink, Math.round((STUB - 36) / 2) + 2, Math.round((h - 36) / 2), 4);
+  stamp(pen, SIGNS[good], ink, Math.round((STUB - 36) / 2) + 2, Math.round((h - 36) / 2), 4);
   const [x, wide] = [STUB + EDGE, w - STUB - 2 * EDGE - 8];
   let y = EDGE + 2;
   pen.line(goodFor(good).says, ink, x, y, wide);
@@ -61,5 +58,5 @@ export function paintTicket(c2d: PixelSurface, ticket: Ticket, colours: Colours 
   const date = dateOf(day).replace(/^(\w{3})\w*/, '$1');
   pen.line(fitPixelText(`BY ${by.name.toUpperCase()}`, Math.floor((wide - pixelTextWidth(date) - 6) / PIXEL_ADVANCE)), ink, x, foot, wide);
   pen.line(date, ink, x + wide - pixelTextWidth(date), foot, wide);
-  if (punched) sign(pen, STAR, behind, STUB - 27, EDGE + 2, 3);
+  if (punched) stamp(pen, STAR, behind, STUB - 27, EDGE + 2, 3);
 }

@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { isPages, type PageKind } from './bookKinds';
 import { letterWords } from './crtLetter';
+import { nowCalled } from './crtPeople';
 import { ENVELOPE, paintEnvelope } from './letterPaint';
 import { lettersPart, postRefusal, signedWords, type OwnLetter } from './letterPanel';
 import { MAX_LETTER, asLetter, fitOn, howLong, textOf, writtenIn, type Letter } from './letters';
@@ -191,6 +192,10 @@ describe('in words', () => {
   const own = (over: Partial<OwnLetter> = {}): OwnLetter => ({ kind, letter, copies: 1, mine: false, known: null, here: false, ...over });
   const says = (one: OwnLetter, refused = ''): string => lettersPart([one], refused).replace(/<style.*?<\/style>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
+  it('is for somebody by the name that they have now', () => {
+    const [was, is] = [{ key: 'bo-key', name: 'Bo' }, { key: 'bo-key', name: 'Robin' }];
+    expect([nowCalled(was, [ann, is]), nowCalled(was, [ann]), nowCalled(null, [ann])]).toEqual([is, was, null]);
+  });
   it('TYPE says for whom it is, and that only those can open it', () => {
     expect([letterWords({ to: null, text: 'Hi' }, false), letterWords({ to: ann, text: ' ' }, false), letterWords({ to: ann, text: 'Hi' }, true), letterWords({ to: ann, text: 'x'.repeat(MAX_LETTER) }, true), letterWords({ to: ann, text: 'Hi' }, false)]).toEqual([
       'PICK WHOM IT IS FOR.', 'WRITE TO ANN UP HERE.', 'ONLY ANN CAN OPEN IT. ROOM FOR 598 MORE LETTERS.', 'ONLY ANN CAN OPEN IT. THE SHEET IS FULL.', 'YOUR GAME HAS NO GOOD KEY OF ANN, SO IT CAN\'T BE SEALED FOR THEM.',

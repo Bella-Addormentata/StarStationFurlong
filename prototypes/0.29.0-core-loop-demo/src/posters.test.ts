@@ -36,7 +36,7 @@ beforeEach(() => {
 describe('a poster', () => {
   it('is printed goods like the pages of a book, called by what is on it, and never bound as one', () => {
     const kind = kindOfPrint({ ...poster, title: 'To the moon' });
-    expect([isPages(kind), printInfo(kind).name, sheetIn(kind as never)?.title, bookIn(kind as never)]).toEqual([true, 'poster “To the moon”', 'To the moon', null]);
+    expect([isPages(kind), printInfo(kind).name, (sheetIn(kind as never) as Poster).title, bookIn(kind as never)]).toEqual([true, 'poster “To the moon”', 'To the moon', null]);
     expect(kindOfPrint({ ...poster, title: 'To the moon', ink: 'black' })).not.toBe(kind);
     const pack = oreOf({ [kind]: 2, [PAPER]: 5 });
     expect([bindingOf(kind as never, 'card', 1, pack), bookBenchHtml(pack, null).includes('moon'), bookBenchHtml(pack, null).includes('Its pages are bound here')]).toEqual([null, false, true]);
