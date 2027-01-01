@@ -4590,8 +4590,8 @@ async function joinRoomAtEpoch(
     };
     initRideGates({ ...toModules, playerName: getPlayerName });
     initFares(toModules);
-    // 📠 And a fax comes out of a printer in another room.
-    initFaxes({ ...toModules, visit: (room, change) => (room.roomId === activeBootstrap?.roomId ? toModules.visit(room, change) : faxLink.visit(room, change)), link: faxLink, nameOf: roomNameNow });
+    // 📠 And a fax comes out of a printer in another room, often one of a friend's that the player only visited: the atlas has the way there.
+    initFaxes({ passTo: async (roomId) => (await resolveOwnRoomAddress(roomId)) ?? localSeedForRoom?.(roomId) ?? null, visit: (room, change) => (room.roomId === activeBootstrap?.roomId ? toModules.visit(room, change) : faxLink.visit(room, change)), link: faxLink, nameOf: roomNameNow });
     // 🚀 The books of the player's companies, each a shared document of its own as well.
     initCompanyBooks({ resolve: resolveBridgeBootstrap, hints: knownHints });
     setModuleChatSource({
