@@ -102,7 +102,7 @@ describe('reading', () => {
 });
 
 describe('the bar', () => {
-  const state = (over: Partial<ReadingState> = {}): ReadingState => ({ kind, book, part: 0, reads: false, open: false, read: false, level: 10, lent: false, ...over });
+  const state = (over: Partial<ReadingState> = {}): ReadingState => ({ kind, book, part: 0, reads: false, open: false, read: false, level: 10, lent: false, page: 0, signed: true, ...over });
   const words = (over?: Partial<ReadingState>): string => readingHtml(state(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
   const buttons = (over?: Partial<ReadingState>): string[] => [...readingHtml(state(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
 

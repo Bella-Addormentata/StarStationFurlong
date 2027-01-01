@@ -61,6 +61,8 @@ export const DYES = [
 export type DyeId = (typeof DYES)[number]['id'];
 export const isDye = (id: unknown): id is DyeId => DYES.some((dye) => dye.id === id);
 export const dyeOf = (id: DyeId): Dye => DYES.find((dye) => dye.id === id)!;
+/** 🖨️ What of them a printer has for ink. (White on white paper is none.) */
+export const INKS: readonly DyeId[] = ['black', ...DYES.map(({ id }) => id).filter((id) => id !== 'white' && id !== 'black')];
 
 // ── What there is to say of a yarn ───────────────────────────────────────────
 

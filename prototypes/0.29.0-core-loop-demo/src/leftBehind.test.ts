@@ -125,7 +125,7 @@ describe('what is in the pack', () => {
     letOpen(second!, 'all');
     stores.get('ann')!.set('ssf-ore-pack', JSON.stringify({ ...JSON.parse(stores.get('ann')!.get('ssf-ore-pack')!), ice: 1 }));
     expect([crate, second]).not.toContain((await leaveThings(leaving())).crate);
-    // (Crates of the same moment come in any order.)
+    // (Two that are left in the same moment stand in the order of their names, which are random.)
     expect(left().map(({ ore }) => ore.ice).sort((a, b) => b - a)).toEqual([47, 1, 1]);
   });
 

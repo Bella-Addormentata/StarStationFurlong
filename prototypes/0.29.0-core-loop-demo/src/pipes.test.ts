@@ -118,6 +118,9 @@ describe('what goes only there', () => {
     const [hub, lab] = ['hub', 'lab'].map((id) => at(row({ hub: [BARE] }, more), id));
     expect([hub.enoughFor, hub.co2, hub.co2Apart]).toMatchObject([at(row({}, more), 'hub').enoughFor, { hold: 48_000, scrubs: 4, rate: 4000 }, [{ hold: 6000, rate: 1000, tanks: [{ roomId: 'lab' }] }]]);
     expect(lab.co2).toEqual(hub.co2Apart![0]);
+    // (It goes on through a module that we only know of by the doors to it, as power and water do.)
+    const { hub: _, ...known } = row({ lab: [bareDoor('lab', 'gone', 5)] }, { ...more, den: air(1, 7000) });
+    expect(at(known, 'lab').co2).toMatchObject({ hold: 13_000, scrubs: 3, rooms: ['den', 'hub', 'lab'] });
   });
   it('is the hydrogen, though the power is for all: fuel cells run on the tanks that hoses go to from them', () => {
     const word = (held: number): HydrogenWord => ({ held, hold: 10_000, rate: 0, at: NOW });

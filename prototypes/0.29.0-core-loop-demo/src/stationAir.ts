@@ -81,6 +81,8 @@ type Atlas = Record<string, AtlasEntry>;
 /** Modules joined for good, and their air. */
 interface Hull {
   rooms: AtlasEntry[];
+  /** What all of them are called, and those that we only know of by a door to them: hoses go on from there as well. */
+  ids: string[];
   players: number;
   builtIn: number;
   plants: number;
@@ -109,7 +111,7 @@ export function airAndPowerAt(atlas: Atlas, roomId: string, dims: RoomDims, here
     if (rooms.length === 0) return [];
     const builtIn = sum(rooms, (entry) => (entry.roomId === roomId ? builtInAir(dims) : newsOf(entry)?.air?.builtIn ?? builtInAir(entry.dims ?? STANDARD)));
     const made = (part: AirPart | 'plants'): number => sum(rooms, (entry) => newsOf(entry)?.air?.[part] ?? 0);
-    return [{ rooms, players: sum(rooms, playersIn), builtIn, plants: made('plants'), has: { oxygen: builtIn + made('oxygen'), scrubs: builtIn + made('scrubs') }, lack: 0 }];
+    return [{ rooms, ids: [...ids], players: sum(rooms, playersIn), builtIn, plants: made('plants'), has: { oxygen: builtIn + made('oxygen'), scrubs: builtIn + made('scrubs') }, lack: 0 }];
   });
 
   // Those that hang together by their docks.
@@ -151,9 +153,9 @@ export function airAndPowerAt(atlas: Atlas, roomId: string, dims: RoomDims, here
 
   // The scrubbers of each group of modules with hoses between them fill the tanks there, one
   // group after the other, as far as there are players for them.
-  const co2Of = ({ rooms, players }: Hull): Co2Here[] => {
+  const co2Of = ({ ids, players }: Hull): Co2Here[] => {
     let breathe = players;
-    return pipedGroups(atlas, rooms.map((entry) => entry.roomId), 'carbondioxide').flatMap((group) => {
+    return pipedGroups(atlas, ids, 'carbondioxide').flatMap((group) => {
       const its = group.flatMap((id) => entryOf(id) ?? []);
       const tanks = its.flatMap((entry): GasTank[] => {
         const [news, word] = [newsOf(entry), cleanWord(entry.co2)];

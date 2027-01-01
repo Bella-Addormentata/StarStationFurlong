@@ -1,9 +1,9 @@
 /**
  * ✍️ The signatures of what is in a shared map, each checked once, a few ms at a time: for records that
- * anybody can write into (stallDoc.ts, marketBoard.ts). What isn't signed as it says is taken out of the
+ * anybody can write into (stallDoc.ts, marketBoard.ts, guestsDoc.ts). What isn't signed as it says is taken out of the
  * map, so whoever comes in next doesn't have to look at it, however much of it somebody has put there.
  *
- * Pinned by the tests of both.
+ * Pinned by the tests of these.
  */
 
 import type * as Y from 'yjs';
@@ -31,7 +31,7 @@ export function signedOnce<T extends object>({ map, read, isGood, found, done }:
   map: () => Y.Map<unknown> | null;
   /** What is under a key, if it makes sense at all. */
   read: (key: string, raw: unknown) => T | null;
-  isGood: (one: T) => Promise<boolean>;
+  isGood: (one: T, key: string) => Promise<boolean>;
   /** This one holds. With this each is checked that was ever in the map, also if somebody has taken it out meanwhile. */
   found?: (key: string, one: T) => void;
   /** Some were checked. */
@@ -56,7 +56,7 @@ export function signedOnce<T extends object>({ map, read, isGood, found, done }:
         continue;
       }
       const one = read(key, raw);
-      const good = one !== null && (await isGood(one).catch(() => false));
+      const good = one !== null && (await isGood(one, key).catch(() => false));
       checked.set(raw, good ? one : null);
       if (good) found?.(key, one);
       else if (isThere()) map()!.delete(key);

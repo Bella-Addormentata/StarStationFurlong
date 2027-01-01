@@ -59,8 +59,9 @@ import * as THREE from 'three';
 import {
   FURNITURE, FURNITURE_DEFS, footprintAabb, itemAabb, snapItemPos,
   // 🖥️ Interior wall mounts (the room terminal).
-  isWallMounted, snapInteriorWall, wallMountBox, wallMountHalfWidth, wallMountHungOver,
+  hangsAbove, isWallMounted, reachedBy, snapInteriorWall, wallMountBox, wallMountHalfWidth, wallMountHungOver,
   wallOf, wallOfMountRot, snapDockToWall, isRoomTerminalKind, isRoomAnchoredKind, deviceFrontFor, furnitureVisualYaw,
+  viewsOf,
 } from './furniture';
 // 🛰️ Hull space (exterior mounts + stacking) — moved out of furniture.ts.
 import {
@@ -151,7 +152,7 @@ import { trunkAwayWords } from './trunks';
 import { BOOKSHELF, shelfAt } from './shelfHere';
 import { shelfAwayWords } from './shelfPanel';
 import { posterAwayWords } from './posterPanel';
-import { POSTER } from './postersHere';
+import { ON_WALLS } from './postersHere';
 import { matAwayWords } from './swapsHere';
 import { ownInTrunk, trunkAt } from './trunksHere';
 import { whoseWords } from './sacks';
@@ -236,7 +237,8 @@ export interface PlacementContext {
    * device fronts, and door fronts where the caller guards those —
    * pre-filtered by the caller against the pre-move grid, excluding the moved
    * item's own fronts, which are rebaked after commit anyway). 🏬 Of a rack
-   * one of its two sides has to stay so (rackFloor.ts neededFor).
+   * one of its two sides has to stay so, 🎉 and of a banner one of the places
+   * that it is seen from (rackFloor.ts neededFor).
    */
   requiredReachable: ReadonlyArray<Needed>;
   /**
@@ -441,7 +443,7 @@ export function validatePlacement(
     //    from the wall computer's front (1.8,4.97) — edit mode itself became
     //    unreachable, with no way to undo).
     for (const pt of ctx.requiredReachable) {
-      // (🏬 Where either of two places will do, check 5 asks for one of them.)
+      // (🏬 Where any of several places will do, check 5 asks for one of them.)
       if (!pt.or && standsIn(b, pt)) {
         return { ok: false, reason: 'would block a stand-point' };
       }
@@ -472,10 +474,10 @@ export function validatePlacement(
     const col = worldToCol(x);
     return row >= 0 && row < GRID_SIZE && col >= 0 && col < GRID_SIZE && reachable[row][col];
   };
-  // 🏬 (At a rack anything may stand in one of the two.)
+  // 🏬 (At a rack anything may stand in one of the two, 🎉 and before a banner in all but one.)
   const isOpen = (at: { x: number; z: number }): boolean => isReachable(at.x, at.z) && !scratch.some((b) => standsIn(b, at));
   for (const pt of ctx.requiredReachable) {
-    if (!(pt.or ? isOpen(pt) || isOpen(pt.or) : isReachable(pt.x, pt.z))) {
+    if (!(pt.or ? [pt, ...pt.or].some(isOpen) : isReachable(pt.x, pt.z))) {
       return { ok: false, reason: 'would seal off part of the room' };
     }
   }
@@ -484,6 +486,8 @@ export function validatePlacement(
   if (isRack(item.kind) && !waysTo(item.kind, { ...pos, rot }).some(isOpen)) {
     return { ok: false, reason: 'nobody could get to it there' };
   }
+  // 5b. 🎉 …and a banner is seen from somewhere.
+  if (hangsAbove(item.kind) && !viewsOf(pos, rot).some(isOpen)) return { ok: false, reason: 'nothing could stand in front of it there' };
 
   // 6. 🖥️ A WALL MOUNT's own stand-point must stay reachable. Its front is
   //    excluded from requiredReachable (it gets rebaked at the new spot), so
@@ -509,7 +513,7 @@ export function validatePlacement(
   //    to refuse. Widening to floor devices means fixing that first (predict
   //    the front against the scratch WALKABLE grid, then test reachability),
   //    which needs computeReachable to expose the grid it bakes internally.
-  if (hangs) {
+  if (hangs && !hangsAbove(item.kind)) {
     // `box` is null here by construction (wall-mounted kinds declare
     // footprint: null); it is passed through so this call reads as literally
     // the same derivation buildDeviceList performs.
@@ -673,7 +677,7 @@ function wallMountVerdict(
   //    which owns that translation; the window editor runs the mirror test.
   if (OCTAGON_HULL) {
     for (const rec of readAllWindowLayout().values()) {
-      if (wallForSideSurface(rec.surface) !== wall) continue;
+      if (wallForSideSurface(rec.surface) !== wall || !reachedBy(item.kind, rec)) continue;
       if (Math.abs(rec.along - alongWall) < halfW + rec.w / 2 + WINDOW_PANEL_MARGIN) {
         return { ok: false, reason: 'a window is in the way' };
       }
@@ -712,7 +716,7 @@ function wallMountVerdict(
     if (other.id === item.id) continue;
     const ob = itemAabb(other);
     if (!ob) continue;
-    if (boxesOverlap(panel, ob)) return { ok: false, reason: `${other.id} is against that wall` };
+    if (!hangsAbove(item.kind) && boxesOverlap(panel, ob)) return { ok: false, reason: `${other.id} is against that wall` };
     if (front && blocksStand(ob, front)) return { ok: false, reason: `${other.id} blocks the way up to it` };
   }
 
@@ -738,7 +742,7 @@ function wallFixturesVerdict(item: FurnitureItem, box: Box, panelMakesWay = fals
   }
   for (const other of FURNITURE) {
     if (other.id === item.id || !FURNITURE_DEFS[other.kind].device) continue;
-    if (panelMakesWay && isRoomTerminalKind(other.kind)) continue;
+    if ((panelMakesWay && isRoomTerminalKind(other.kind)) || hangsAbove(other.kind)) continue;
     const panel = wallMountBox(other.kind, other.pos, other.rot);
     if (panel && boxesOverlap(box, panel)) {
       return { ok: false, reason: `in front of ${other.id} on the wall` };
@@ -1244,7 +1248,7 @@ export function validateWindowPlacement(
   const wall = wallForSideSurface(surface);
   if (wall !== null) {
     for (const item of FURNITURE) {
-      if (wallOf(item.kind, item.pos, item.rot) !== wall) continue;
+      if (wallOf(item.kind, item.pos, item.rot) !== wall || !reachedBy(item.kind, { across, h })) continue;
       const itemAlong = wall === 'y-' || wall === 'y+' ? item.pos.x : item.pos.z;
       if (Math.abs(itemAlong - along) < w / 2 + wallMountHalfWidth(item.kind) + WINDOW_PANEL_MARGIN) {
         return { ok: false, reason: `${item.id} is on that wall` };
@@ -2839,7 +2843,7 @@ class RoomEditController {
     // (🧶 A rug is rolled up, and put away as that, 🖼️ and so is a poster.)
     const crate = crateOf(itemId);
     const crated = oreTotal(crate?.ore ?? noOre());
-    if (crate && crated > 0 && isMine(crate) && item.kind !== RUG && item.kind !== POSTER) {
+    if (crate && crated > 0 && isMine(crate) && item.kind !== RUG && !ON_WALLS.includes(item.kind)) {
       showHint(`CAN'T REMOVE — there is something in your ${nameOf(itemId)}. ${isSack(itemId) ? 'Take that back' : isCan(itemId) ? 'Walk up to it and empty it' : 'Walk up to it and take that out'} first.`, 3200);
       return;
     }
@@ -2942,7 +2946,7 @@ class RoomEditController {
 
     // 5. Stow in the per-room furniture inventory. 📦 Not a crate: that has its owner's
     // name on it, and comes from the PACK page of a phone. (🛢️ So does a gas can, 🎁 a sack, 🤝 a mat, 🖼️ or a poster.)
-    const own = !['cargo-crate', 'gas-can', 'gift-sack', 'swap-mat', RUG, POSTER].includes(item.kind);
+    const own = !['cargo-crate', 'gas-can', 'gift-sack', 'swap-mat', RUG, ...ON_WALLS].includes(item.kind);
     if (own) addToRoomInventory(activeRoomId(), item, isEmptyDock(item));
 
     // 6. The exact commit rebake pipeline (commitCarry's order — seats,
@@ -2975,7 +2979,7 @@ class RoomEditController {
     forgetLogs(itemId);
 
     if (!own) {
-      showHint(item.kind === 'swap-mat' ? matAwayWords(itemId) : item.kind === RUG ? '🧶 The rug is rolled up and put away. It comes out again, as a roll in its box, from the PACK page of your phone.' : item.kind === POSTER ? posterAwayWords(crate && !isMine(crate) ? crate.label.by.name : null) : crate && crated > 0
+      showHint(item.kind === 'swap-mat' ? matAwayWords(itemId) : item.kind === RUG ? '🧶 The rug is rolled up and put away. It comes out again, as a roll in its box, from the PACK page of your phone.' : ON_WALLS.includes(item.kind) ? posterAwayWords(crate && !isMine(crate) ? crate.label.by.name : null) : crate && crated > 0
         ? `Put ${whoseWords(crate)} away, with ${contentsOf(crate)} in it. It comes out again from the PACK page of your phone, or theirs.`
         : `The empty ${nameOf(itemId)} is gone.`, 4200);
       return;

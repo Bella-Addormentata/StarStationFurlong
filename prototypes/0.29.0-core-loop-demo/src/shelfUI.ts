@@ -7,6 +7,7 @@
 
 import { isBook } from './bookKinds';
 import { hasRead } from './booksRead';
+import { isSignedBook } from './storiesHere';
 import type { Named } from './crates';
 import { atHand, me, movable, moveCargo, type AtCrate } from './cratesHere';
 import { moveRefusal } from './cratePanel';
@@ -15,7 +16,7 @@ import type { DeviceUI } from './devices';
 import { createMachinePanel } from './machinePanel';
 import { noOre, printsIn } from './ore';
 import { inArms, readPack } from './orePack';
-import { bookOf, readBook, shutBook } from './readingHere';
+import { beginWords, bookOf, readBook, shutBook } from './readingHere';
 import { booksOn, letTakeBooks, shelfAt, shelfLog, useShelf } from './shelfHere';
 import { noShelfHtml, shelfPanelHtml, type ShownBook } from './shelfPanel';
 import { takeInPaws } from './spoolHere';
@@ -38,7 +39,7 @@ export function createShelfUI({ itemId, left, people, editsRoom, done }: ShelfUI
   let [looks, refused, gone] = ['', '', false];
   const shown = (kind: ShownBook['kind'], copies: number, moves: number): ShownBook => {
     const { book, part, reads } = bookOf(kind);
-    return { kind, book, copies, moves, part, reads, read: book !== null && hasRead(book) };
+    return { kind, book, copies, moves, part, reads, read: book !== null && hasRead(book), signed: isSignedBook(book) };
   };
   const panel = createMachinePanel({
     id: 'device-bookshelf',
@@ -66,7 +67,7 @@ export function createShelfUI({ itemId, left, people, editsRoom, done }: ShelfUI
         if (verb === 'read') {
           if ((shelf.ore[of] ?? 0) < 1) return;
           readBook(of, shelf.id);
-          done('📖 Your fox reads it for as long as it stands or sits still in this room.');
+          done(beginWords(of, ' in this room'));
         } else if (verb === 'take' || verb === 'put') {
           const moved = await moveCargo(shelf.id, verb === 'put' ? 'in' : 'out', of, 1, at, () => !gone);
           if (typeof moved === 'string') refused = moveRefusal(moved);

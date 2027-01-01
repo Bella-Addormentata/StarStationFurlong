@@ -2,7 +2,7 @@
  * 📦 At a crate: a small panel beside it says what is in it and who can open it, moves ore
  * between it and the player's pack, 🧱 and building materials between it and the room's, and
  * lets whose it is say who else can, 📮 where it is sent, and what that pays. 🏷️ And whoever may not
- * open it can buy there what its owner has listed on the market. 🚀 Whose it is can also make it a company's.
+ * open it can buy there what its owner has listed on the market. 🏷️ A printed label goes on it here (signsHere.ts). 🚀 Whose it is can also make it a company's.
  *
  * What it says is cratePanel.ts's, and cratesHere.ts does it.
  */
@@ -12,7 +12,7 @@ import type { Around, Stays } from './armsHere';
 import { repairBox, takeApartBox, toRepair, unpack, whyShut } from './benchHere';
 import { repairRefusal, unpackRefusal } from './benchPanel';
 import { notOnWords } from './closetPanel';
-import { isBook, isPrint } from './bookKinds';
+import { isBook, isPages, isPrint } from './bookKinds';
 import { cargoInfo } from './cargo';
 import type { CargoKind } from './cargo';
 import { allowanceOf } from './companyStores';
@@ -36,6 +36,7 @@ import { blocksIn, blocksInPaws, takeBlocks } from './blocksHere';
 import { layOutRoll, ownRolls, unravel } from './pilesHere';
 import { isRoll, type RollKind } from './rollKinds';
 import { rollRefusal } from './rollPanel';
+import { ownTags, peelOff, stickOn, takesTag } from './signsHere';
 import { takeInPaws } from './spoolHere';
 import { buyingAt } from './stallUI';
 import { storesAt } from './storesUI';
@@ -147,6 +148,7 @@ export function createCrateUI({ itemId, left, people, stops, find, editsRoom, st
         lift: why === 'heavy' ? why : why === null && (jackInHand() ? 'jack' : true),
         away: mayTakeAway(crate, editsRoom()),
         unpacks: { why: whyShut(crate, around), sure, whole, repair: toRepair(crate, editsRoom) },
+        tags: takesTag(crate) ? ownTags().map(({ kind, tag, copies }) => ({ kind, title: tag.title, copies })) : [],
         rolls: { own: ownRolls(), sure: ravels, lays: editsRoom() && !around.barred(RUG) },
       });
     },
@@ -169,6 +171,16 @@ export function createCrateUI({ itemId, left, people, stops, find, editsRoom, st
         const why = await (verb === 'rug' ? layOutRoll : unravel)(of, itemId, find);
         if (why) shut = why === 'bare' || why === 'many' || why === 'no floor' ? outRefusal(why, 'crate') : rollRefusal(why);
         else if (verb === 'rug') unpacked(RUG);
+        return;
+      }
+      if (verb === 'stick' && isPages(of)) {
+        const why = await stickOn(itemId, of);
+        shut = why === 'gone' ? 'That label is not in your pack any more.' : why ? moveRefusal(why) : '';
+        return;
+      }
+      if (what === 'peel') {
+        const why = await peelOff(itemId);
+        shut = why ? moveRefusal(why) : '';
         return;
       }
       if (what === 'wear') {

@@ -289,7 +289,7 @@ function freeCrate(of: 'crate' | 'can' = 'crate'): string {
   const again = crates().find((crate) => isOne(crate.id) && !crate.stands && isMine(crate) && oreTotal(crate.ore) + oreTotal(crate.owes) === 0 && !isOnItsWay(crate));
   return again?.id ?? newName(of);
 }
-export const newName = (of: 'crate' | 'can' | 'poster' = 'crate'): string => `${of}-${Math.random().toString(36).slice(2, 12)}`;
+export const newName = (of: 'crate' | 'can' | 'poster' | 'poster-wide_' | 'poster-book_' = 'crate'): string => `${of}${of.endsWith('_') ? '' : '-'}${Math.random().toString(36).slice(2, 12)}`;
 
 /** 🧬 All that is in the pack stays here, inside inTurn: in a crate that only the player can open,
  *  one that they left here before if there is room in it, or else a new one. Where there is no
@@ -370,7 +370,7 @@ const canGive = (crate: Crate): boolean => crate.stands && isCrate(crate.id) && 
 /** False when the pack can't be kept. */
 function makeOver(crate: Crate, company: Company, now: number): boolean {
   callOff(crate);
-  const [{ id }, label] = [crate, companysLabel(company, now)];
+  const [{ id }, label] = [crate, companysLabel(company, now, crate.label.tag)];
   // (Their pack is to know it as well, or it would be theirs again should this room lose its records.)
   return writeMove({ id, label }, 'out', noOre(), { also: () => writeCrate(id, label) });
 }

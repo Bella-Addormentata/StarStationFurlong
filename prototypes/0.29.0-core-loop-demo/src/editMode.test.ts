@@ -3278,7 +3278,7 @@ opened no unit on it, so everything it does is credited to this one's gate`);
       './cratesDoc': ['crateOf', 'fullDrawersOf', 'partsOn'],
       './cratesHere': ['isMine'],
       // (Only what a poster is called. Who hangs one up or takes it down does so on the PACK page or at the poster.)
-      './postersHere': ['POSTER'],
+      './postersHere': ['ON_WALLS'],
       // goesAway notes how a crate got out of a rack, in the rack's log.
       './warehouseHere': ['goesAway'],
       './warehouseDoc': ['forgetLogs'],

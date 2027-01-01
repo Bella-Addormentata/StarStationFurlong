@@ -98,6 +98,7 @@ import { metresLonger } from "./moduleSize";
 // 🚀 The robot captain (robot pilot routes §2a): where a Ship pilot robot
 // stands and what it announces, from the ship's shared timetable.
 import { pilotLine, pilotPost, pilotSpeechAfter, readPilotView, type PilotSpeech } from "./shipPilot";
+import { hangsAbove } from "./furniture";
 import type { StandSlot } from "./furniture";
 import { getDefaultRoomId } from "./identity";
 import {
@@ -338,6 +339,9 @@ import { showTrunk } from "./trunkBuild";
 import { showShelf } from "./bookshelfBuild";
 import { showPoster } from "./posterBuild";
 import { createPosterUI } from "./posterUI";
+import { showGuestBook } from "./guestBookBuild";
+import { createGuestBookUI } from "./guestBookUI";
+import { guestsSaid, pagesOn } from "./guestsHere";
 import { shelfAt } from "./shelfHere";
 import { createShelfUI } from "./shelfUI";
 import { PART_NAMES, isSuitPart, missingOf } from "./suit";
@@ -357,7 +361,7 @@ import { createTrunkUI } from "./trunkUI";
 import { goToSack } from "./sackUI";
 import { showRack } from "./rackBuild";
 import { showSlots } from "./machineRackBuild";
-import { bayView, rackView } from "./rackFloor";
+import { bannerFront, bayView, rackView } from "./rackFloor";
 import { errands, goesToGate, loadOfFerry, nextWalks } from "./loaderHere";
 import type { Errand, Walk } from "./loaderHere";
 import type { LoaderConsole } from "./loaderPanel";
@@ -629,6 +633,8 @@ const SHOWS: { [kind in FurnitureKind]?: (piece: THREE.Group, id: string) => voi
   "storage-trunk": (piece, id) => showTrunk(piece, trunkAt(id)?.ore, madeToolsIn(id).map(({ kind }) => kind)),
   "bookshelf": (piece, id) => showShelf(piece, shelfAt(id)?.ore),
   "poster": (piece, id) => showPoster(piece, crateOf(id)?.ore),
+  "banner": (piece, id) => showPoster(piece, crateOf(id)?.ore),
+  "guest-book": (piece, id) => showGuestBook(piece, pagesOn(crateOf(id)?.ore)),
   "cargo-rack": (piece, id) => showRack(piece, freeBays(id), isMarkedOut(id)),
   "machine-rack": (piece, id) => showSlots(piece, emptySlots(id)),
   "suit-stand": (piece, id) => showSuitStand(piece, suitAt(id), wearerOf(id) !== null, suitAt(id).has("life-pack") ? gasIn(id) : null),
@@ -5228,6 +5234,8 @@ export class World {
   private cratesShown: readonly Crate[] = [];
   private swapsShown = -1;
   private racksShown = -1;
+  /** 📒 …and who wrote in a guest book. */
+  private guestsShown = "";
   /** 📦 What each loader robot is at, and at which door each ferry docked last. */
   private loaderWalks: ReadonlyMap<string, Walk> = new Map();
   private readonly shipDoors = new Map<string, string>();
@@ -5236,9 +5244,10 @@ export class World {
   /** 👩‍🚀 How each SUIT STAND looks that is drawn: somebody getting into a suit changes no crate. */
   private readonly standsDrawn = new Map<string, string>();
   private updateCrates(): void {
-    const [now, said, sells, racks] = [crates(), swapsChanged(), stallChanged(), racksChanged()];
+    const [now, said, sells, racks, guests] = [crates(), swapsChanged(), stallChanged(), racksChanged(), guestsSaid()];
     const same = now === this.cratesShown && said === this.swapsShown && sells === this.stallShown && racks === this.racksShown;
-    [this.cratesShown, this.swapsShown, this.stallShown, this.racksShown] = [now, said, sells, racks];
+    const sameGuests = guests === this.guestsShown;
+    [this.cratesShown, this.swapsShown, this.stallShown, this.racksShown, this.guestsShown] = [now, said, sells, racks, guests];
     // (What a suit is made of may come in after somebody who is in it.)
     if (!same && [...this.remotePlayers.keys()].some((id) => this.peerLook(id)?.suit)) this.refreshPeerLooks();
     for (const { id, kind } of FURNITURE) {
@@ -5252,7 +5261,7 @@ export class World {
         }
         continue;
       }
-      if (!group || (same && this.cratesDrawn.has(group))) continue;
+      if (!group || (same && (kind !== "guest-book" || sameGuests) && this.cratesDrawn.has(group))) continue;
       this.cratesDrawn.add(group);
       show(group, id);
     }
@@ -8516,15 +8525,20 @@ export class World {
     }));
   }
 
-  /** 🏬 At a rack, or at a crate in one, a fox stands on the side that it comes from
-   *  (rackFloor.ts). Null, and the player hears of it, where there is no way to either. */
+  /** 🏬 At a rack, or at a crate in one, a fox stands on the side that it comes from, 🎉 and before
+   *  a banner where there is a way to (rackFloor.ts). Null, and the player hears of it, where there
+   *  is none at all. */
   private atRack(device: DeviceTarget): DeviceTarget | null {
     const item = FURNITURE.find(({ id }) => id === device.id)!;
+    const from = this.player.getPosition();
+    const front = hangsAbove(item.kind) ? bannerFront(item, from) : null;
+    if (front) return { ...device, front };
     const see = isRack(item.kind) ? rackView : item.bay !== undefined ? bayView : null;
-    if (!see) return device;
-    const view = see(item, this.player.getPosition(), this.furnitureGroups);
-    if (!view) showHint("There is no way to get to it.");
-    return view && { ...device, ...view };
+    if (!see && !hangsAbove(item.kind)) return device;
+    const view = see?.(item, from, this.furnitureGroups);
+    if (view) return { ...device, ...view };
+    showHint("There is no way to get to it.");
+    return null;
   }
 
   /** `click`: where the click met the device and the mesh it met, when one
@@ -8639,7 +8653,10 @@ export class World {
     }
 
     if (device.kind === "poster") {
-      deviceFocus.beginFocus(this.player, device, createPosterUI({
+      const at = this.atRack(device);
+      if (!at) return;
+      const isBook = FURNITURE.find(({ id }) => id === deviceId)?.kind === "guest-book";
+      deviceFocus.beginFocus(this.player, at, (isBook ? createGuestBookUI : createPosterUI)({
         itemId: deviceId, editsRoom: () => canEditRoom().ok, done: (text) => deviceFocus.releaseThen(() => showHint(text)),
       }));
       return;

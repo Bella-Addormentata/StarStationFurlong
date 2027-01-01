@@ -8546,6 +8546,11 @@ ${err.toString()}`);
     const line = value.slice(0, 4 * most).replace(/[\p{C}\s]+/gu, " ").trim();
     return [...line].slice(0, most).join("").trim() || fallback;
   }
+  function peerText(value, most) {
+    if (typeof value !== "string") return "";
+    const lines = value.slice(0, 4 * most).split(/\r\n|[\r\n]/).map((line) => line.replace(/(?![\u200c\u200d])[\p{C}\s]+/gu, " ").trim());
+    return [...lines.join("\n").replace(/\n{3,}/g, "\n\n").trim()].slice(0, most).join("").trim();
+  }
 
   // src/hoseLine.ts
   var CARRIES = [
@@ -11609,6 +11614,7 @@ ${err.toString()}`);
   ];
   var isDye = (id2) => DYES.some((dye) => dye.id === id2);
   var dyeOf = (id2) => DYES.find((dye) => dye.id === id2);
+  var INKS = ["black", ...DYES.map(({ id: id2 }) => id2).filter((id2) => id2 !== "white" && id2 !== "black")];
   var FIBERS = { cotton: "c", blend: "b", synthetic: "s" };
   var SHADES = { pale: "p", normal: "n", deep: "d" };
   var NONE = "x";
@@ -11803,6 +11809,15 @@ ${err.toString()}`);
     return some2 && isSome(some2.motor) && isSome(some2.board) && GADGETS.every(({ kind }) => some2[kind] === void 0 || isSome(some2[kind])) ? asGadgets(some2) : null;
   }
 
+  // src/crateTag.ts
+  var MAX_TAG = 16;
+  var MAX_TAG_LINE = 30;
+  function asTagWords(value) {
+    const { title, line, ink } = value ?? {};
+    const [big, small, inked] = [peerName(title, MAX_TAG, ""), peerName(line, MAX_TAG_LINE, ""), INKS.find((one) => one === ink)];
+    return big && inked ? { title: big, ...small && { line: small }, ink: inked } : null;
+  }
+
   // src/hash53.ts
   function hash53(str) {
     let h1 = 3735928559;
@@ -11951,6 +11966,8 @@ ${err.toString()}`);
   var isTrunk = (id2) => id2.startsWith("trunk-");
   var isShelf = (id2) => id2.startsWith("shelf-");
   var isPoster = (id2) => id2.startsWith("poster-");
+  var isBanner = (id2) => id2.startsWith("poster-wide_");
+  var isGuestBook = (id2) => id2.startsWith("poster-book_");
   var isShared = (id2) => isTrunk(id2) || isShelf(id2);
   var isShare = (id2) => id2.startsWith("share-");
   var isPay = (id2) => id2.startsWith("pay-");
@@ -12012,10 +12029,10 @@ ${err.toString()}`);
     return driver && isId3(lift) && isId3(at2) ? { who: driver, lift, at: at2, ...rode === true && { rode }, ...there === true && { there } } : null;
   }
   function asCrateLabel(value) {
-    const { by, at: at2, opens, berth, turn, to, pays, came, paid, left, co, holds, pile, fare } = value ?? {};
+    const { by, at: at2, opens, berth, turn, to, pays, came, paid, left, co, holds, pile, fare, tag } = value ?? {};
     const [owner, sent] = [calledUpTo(co === true ? MAX_COMPANY : MAX_NAME, by), asSent(to)];
     if (!owner || !isTime3(at2)) return null;
-    const [pay, brought, got, boxed, rides] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid), asHolds(holds), asFare(fare)];
+    const [pay, brought, got, boxed, rides, says] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid), asHolds(holds), asFare(fare), asTagWords(tag)];
     return {
       by: owner,
       at: at2,
@@ -12029,7 +12046,8 @@ ${err.toString()}`);
       ...co === true && { co },
       ...boxed && { holds: boxed },
       ...pile === true && { pile },
-      ...rides && { fare: rides }
+      ...rides && { fare: rides },
+      ...says && { tag: says }
     };
   }
   function asCrateCount(value) {
@@ -18296,7 +18314,6 @@ ${err.toString()}`);
   var MAX_LINE = 72;
   var MONTHS = [600, 2999];
   var isMonth = (value) => Number.isInteger(value) && value >= MONTHS[0] && value <= MONTHS[1];
-  var INKS = ["black", ...DYES.map(({ id: id2 }) => id2).filter((id2) => id2 !== "white" && id2 !== "black")];
   var DOTS = { w: 120, h: 90 };
   var BYTES = DOTS.w * DOTS.h / 8;
   var LONG = BYTES * 8 / 6;
@@ -18355,6 +18372,16 @@ ${err.toString()}`);
     return { what, to: whom, skill: on, level: is, by: who, of, ink: inked, day, sig };
   }
 
+  // src/guestBook.ts
+  var MAX_GUESTS = 24;
+  var PLAIN_GUESTS = "GUEST BOOK";
+  function asGuestBook(value) {
+    const { what, title, ink, day, by } = value ?? {};
+    if (what !== "guests") return null;
+    const [who, inked] = [asNamed(by), INKS.find((one) => one === ink)];
+    return who && inked && isPrintDay(day) ? { what, title: peerName(title, MAX_GUESTS, PLAIN_GUESTS), ink: inked, day, by: who } : null;
+  }
+
   // src/letters.ts
   var SEALED = /^[\w-]{80,4200}$/;
   function asLetter(value) {
@@ -18362,6 +18389,58 @@ ${err.toString()}`);
     if (what !== "letter") return null;
     const [whom, who] = [asNamed(to), asNamed(by)];
     return whom && who && typeof sealed === "string" && SEALED.test(sealed) ? { what, to: whom, sealed, by: who } : null;
+  }
+
+  // src/signs.ts
+  var PICTOS = [
+    { picto: "left", name: "ARROW TO THE LEFT" },
+    { picto: "right", name: "ARROW TO THE RIGHT" },
+    { picto: "up", name: "ARROW UP" },
+    { picto: "down", name: "ARROW DOWN" },
+    { picto: "stop", name: "NO ENTRY" },
+    { picto: "danger", name: "DANGER" },
+    { picto: "ride", name: "A ROCKET" },
+    { picto: "drink", name: "A DRINK" }
+  ];
+  var BANNER_LOOKS = [{ look: "flags", name: "WITH FLAGS" }, { look: "plain", name: "PLAIN" }, { look: "dark", name: "ALL IN INK" }];
+  var MAX_SIGN = 24;
+  var MAX_SIGN_LINE = 40;
+  var MAX_BANNER = 30;
+  var MAX_MENU = 20;
+  var MAX_DISH = 18;
+  var MAX_PRICE = 12;
+  var MOST_DISHES = 8;
+  var PLAIN_MENU = "MENU";
+  var inkOf = (ink) => INKS.find((one) => one === ink);
+  function asSign(value) {
+    const { what, title, line, picto, ink, look, by } = value ?? {};
+    if (what !== "sign") return null;
+    const [who, big, small, inked, looks, shows] = [asNamed(by), peerName(title, MAX_SIGN, ""), peerName(line, MAX_SIGN_LINE, ""), inkOf(ink), LOOKS.find((one) => one.look === look)?.look, PICTOS.find((one) => one.picto === picto)?.picto];
+    if (!who || !big || !inked || !looks || picto !== void 0 && !shows) return null;
+    return { what, title: big, ...small && { line: small }, ...shows && { picto: shows }, ink: inked, look: looks, by: who };
+  }
+  function asMenu(value) {
+    const { what, title, dishes, ink, by } = value ?? {};
+    if (what !== "menu" || !Array.isArray(dishes) || dishes.length > MOST_DISHES) return null;
+    const [who, inked] = [asNamed(by), inkOf(ink)];
+    const all2 = dishes.flatMap((dish) => {
+      const { name, price } = dish ?? {};
+      const [is, costs] = [peerName(name, MAX_DISH, ""), peerName(price, MAX_PRICE, "")];
+      return is ? [{ name: is, ...costs && { price: costs } }] : [];
+    });
+    return who && inked && all2.length > 0 ? { what, title: peerName(title, MAX_MENU, PLAIN_MENU), dishes: all2, ink: inked, by: who } : null;
+  }
+  function asBanner(value) {
+    const { what, title, ink, look, by } = value ?? {};
+    if (what !== "banner") return null;
+    const [who, big, inked, looks] = [asNamed(by), peerName(title, MAX_BANNER, ""), inkOf(ink), BANNER_LOOKS.find((one) => one.look === look)?.look];
+    return who && big && inked && looks ? { what, title: big, ink: inked, look: looks, by: who } : null;
+  }
+  function asTag(value) {
+    const { what, by } = value ?? {};
+    if (what !== "tag") return null;
+    const [who, words] = [asNamed(by), asTagWords(value)];
+    return who && words && { what, ...words, by: who };
   }
 
   // src/recipeBook.ts
@@ -18421,6 +18500,24 @@ ${err.toString()}`);
     return [0, 1, 2, 3].filter((no) => counts2[no] > 0).sort((a, b) => counts2[b] - counts2[a]).map((no) => yarnLook(knit.yarns[no]).color);
   }
 
+  // src/stories.ts
+  var MAX_PAGE = 500;
+  var MOST_PAGES = 12;
+  var MOST_PICTURES = 6;
+  function asPage(value) {
+    const { text: text3, picture } = value ?? {};
+    const says = peerText(text3, MAX_PAGE);
+    if (picture !== void 0 && !isPicture(picture)) return null;
+    return says || picture !== void 0 ? { ...says && { text: says }, ...picture !== void 0 && { picture } } : null;
+  }
+  function asWritten({ pages, sig }) {
+    if (!Array.isArray(pages) || pages.length < 1 || pages.length > MOST_PAGES || typeof sig !== "string" || !/^[\w-]{86}$/.test(sig)) return null;
+    const all2 = pages.map(asPage);
+    return all2.every((one) => one !== null) && picturesIn(all2) <= MOST_PICTURES ? { pages: all2, sig } : null;
+  }
+  var picturesIn = (pages) => pages.filter(({ picture }) => picture !== void 0).length;
+  var isAlbum = (pages) => 2 * picturesIn(pages) > pages.length;
+
   // src/tickets.ts
   var GOOD_FOR = [
     { good: "party", name: "A PARTY", icon: "\u{1F389}", says: "ADMIT ONE" },
@@ -18450,29 +18547,35 @@ ${err.toString()}`);
   ];
   var LEAST_LEVELS = 5;
   var MAX_TITLE = 32;
-  var plainTitle = (book) => book.what === "skill" ? `${nameOfSkill(book.skill)} ${book.vol}` : "RECIPE BOOK";
+  var plainTitle = (book) => book.what === "skill" ? `${nameOfSkill(book.skill)} ${book.vol}` : book.what === "recipes" ? "RECIPE BOOK" : isAlbum(book.pages) ? "PHOTO ALBUM" : "STORY";
   var nameOfSkill = (skill) => SKILLS.find((one) => one.skill === skill).name;
   var WAX = 11022890;
   var CARD = { metalwork: 11027231, assembly: 3104655, tailoring: 8010616, electronics: 3109712 };
   var RECIPE_CARD = 9071135;
-  var coverColors = (book) => book.cover && book.cover !== "card" ? colorsOf(rollOf(book.cover)) : [book.what === "skill" ? CARD[book.skill] : RECIPE_CARD];
+  var STORY_CARD = { story: 2060152, album: 4604495 };
+  var cardOf = (book) => book.what === "skill" ? CARD[book.skill] : book.what === "recipes" ? RECIPE_CARD : STORY_CARD[isAlbum(book.pages) ? "album" : "story"];
+  var coverColors = (book) => book.cover && book.cover !== "card" ? colorsOf(rollOf(book.cover)) : [cardOf(book)];
   var asTitle = (value, of) => peerName(value, MAX_TITLE, plainTitle(of));
   function asBook(value) {
-    const { what, skill, vol, to, things, title, by, cover } = value ?? {};
+    const { what, skill, vol, to, things, title, by, cover, pages, sig } = value ?? {};
     const [who, bound] = [asNamed(by), cover === void 0 ? void 0 : cover === "card" ? cover : asKnit(cover)];
     if (!who || bound === null) return null;
     if (what === "recipes") {
       const all2 = asThings(things);
       return all2 && { what, things: all2, title: asTitle(title, { what }), by: who, ...bound && { cover: bound } };
     }
+    if (what === "story") {
+      const is = asWritten({ pages, sig });
+      return is && { what, ...is, title: asTitle(title, { what, pages: is.pages }), by: who, ...bound && { cover: bound } };
+    }
     const [volume, on] = [VOLUMES.find((one) => one.vol === vol), SKILLS.find((one) => one.skill === skill)?.skill];
     if (what !== "skill" || !volume || !on) return null;
     if (!Number.isInteger(to) || to < volume.from + LEAST_LEVELS || to > volume.to) return null;
     return { what, skill: on, vol: volume.vol, to, title: asTitle(title, { what, skill: on, vol: volume.vol }), by: who, ...bound && { cover: bound } };
   }
-  var isSheet = (print2) => print2.what === "poster" || print2.what === "news" || print2.what === "diploma";
-  var isSlip = (print2) => print2.what === "letter" || print2.what === "ticket" || print2.what === "bizcard";
-  var asPrint = (value) => asPoster(value) ?? asNews(value) ?? asLetter(value) ?? asTicket(value) ?? asDiploma(value) ?? asCard(value) ?? asBook(value);
+  var SHEETS = ["poster", "news", "diploma", "sign", "menu", "banner", "guests"];
+  var SLIPS = ["letter", "ticket", "bizcard", "tag"];
+  var asPrint = (value) => [asPoster, asNews, asLetter, asTicket, asDiploma, asCard, asSign, asMenu, asBanner, asTag, asGuestBook, asBook].reduce((is, as) => is ?? as(value), null);
   var known3 = /* @__PURE__ */ new Map();
   var LETTERS3 = "abcdefghijklmnopqrstuvwxyz";
   function wordFor(text3) {
@@ -18480,15 +18583,15 @@ ${err.toString()}`);
     for (let i = 0; i < 12; i++) [left, word2] = [Math.floor(left / 26), LETTERS3[left % 26] + word2];
     return word2;
   }
-  var nameOfAny = (record) => `page${wordFor(JSON.stringify(inOrder(record)))}`;
+  var nameOfAny = (record) => `${"cover" in record ? "book" : "page"}${wordFor(JSON.stringify(inOrder(record)))}`;
   function inOrder(value, deep = 0) {
     if (deep > 12) throw new RangeError("no record goes that deep");
     return Array.isArray(value) ? value.map((is) => inOrder(is, deep + 1)) : typeof value === "object" && value !== null ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : 1).map(([name, is]) => [name, inOrder(is, deep + 1)])) : value;
   }
   function nameFor2(print2) {
-    if (isSlip(print2) || print2.what === "diploma") return nameOfAny(print2);
+    if (print2.what !== "poster" && print2.what !== "news" && print2.what !== "skill" && print2.what !== "recipes") return nameOfAny(print2);
     const { what, title, by } = print2;
-    const cover = isSheet(print2) ? void 0 : print2.cover;
+    const cover = print2.what === "poster" || print2.what === "news" ? void 0 : print2.cover;
     const about = print2.what === "skill" ? [print2.skill, print2.vol, print2.to] : print2.what === "recipes" ? [print2.things] : print2.what === "news" ? [print2.head, print2.story, print2.picture, print2.day, print2.market, print2.jobs] : [print2.line, print2.ink, print2.look, print2.picture, ...print2.month === void 0 ? [] : [print2.month]];
     const word2 = wordFor(JSON.stringify([what, ...about, title, by.key, by.name, ...cover ? [cover === "card" ? cover : rollOf(cover)] : []]));
     return cover ? `book${word2}` : `page${word2}`;
@@ -18502,6 +18605,9 @@ ${err.toString()}`);
       const is = `${print2.punched ? "punched " : ""}ticket`;
       callSlip(kind, `${is} \u201C${print2.title}\u201D`, `${is}s \u201C${print2.title}\u201D`, dyeOf(print2.ink).colors.normal);
     } else if (print2.what === "diploma") callSlip(kind, `diploma for ${print2.to.name}`, `diplomas for ${print2.to.name}`, dyeOf(print2.ink).colors.normal);
+    else if (print2.what === "sign" || print2.what === "menu" || print2.what === "banner") callSheet(kind, print2.what, print2.title, dyeOf(print2.ink).colors.normal);
+    else if (print2.what === "guests") callSheet(kind, "guest book", print2.title, dyeOf(print2.ink).colors.normal);
+    else if (print2.what === "tag") callSheet(kind, "label", print2.title, dyeOf(print2.ink).colors.normal);
     else if (print2.what === "bizcard") callSlip(kind, `card of ${print2.by.name}`, `cards of ${print2.by.name}`, dyeOf(print2.ink).colors.normal);
     else callPrint(kind, print2.title, coverColors(print2)[0]);
   }
@@ -18515,8 +18621,8 @@ ${err.toString()}`);
     return true;
   }
   var later = /* @__PURE__ */ new Map();
-  var WHATS = ["skill", "recipes", "poster", "news", "letter", "ticket", "diploma", "bizcard"];
-  var MOST_LATER = 2e4;
+  var WHATS = ["skill", "recipes", "story", ...SHEETS, ...SLIPS];
+  var MOST_LATER = 4e4;
   function learnLater(kind, value) {
     const what = value?.what;
     if (typeof what !== "string" || WHATS.includes(what)) return false;
@@ -18713,7 +18819,7 @@ ${err.toString()}`);
     }));
     return { crates: all2, countsOf: countsOf2, turnAt };
   }
-  var crateKind = (id2) => isCan(id2) ? "gas-can" : isSack(id2) ? "gift-sack" : isTrunk(id2) ? "storage-trunk" : isShelf(id2) ? "bookshelf" : isPoster(id2) ? "poster" : isMat(id2) ? "swap-mat" : "cargo-crate";
+  var crateKind = (id2) => isCan(id2) ? "gas-can" : isSack(id2) ? "gift-sack" : isTrunk(id2) ? "storage-trunk" : isShelf(id2) ? "bookshelf" : isBanner(id2) ? "banner" : isGuestBook(id2) ? "guest-book" : isPoster(id2) ? "poster" : isMat(id2) ? "swap-mat" : "cargo-crate";
   var hasBerth = (berth, doc3 = boundDoc10) => doc3 !== null && placedFurnitureIn(doc3, bunkOf(berth))?.kind === "bunk-bed";
   var cratesIn = (doc3) => doc3 === boundDoc10 ? crates() : recordsIn(doc3).crates;
   var allInCrates = (doc3 = boundDoc10) => cratesIn(doc3).reduce((sum, { id: id2, ore }) => isCan(id2) || isFare(id2) ? sum : moreOre(sum, withoutFluids(ore)), noOre());

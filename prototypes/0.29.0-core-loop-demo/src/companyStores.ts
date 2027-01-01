@@ -32,7 +32,7 @@ const ownerOf = ({ id, label }: Pick<Crate, 'id' | 'label'>): Company | null => 
 export const companiesToGive = (): Company[] => myCompanies().filter((company) => isIn(company, getIdentityPub()));
 
 /** What it says on a crate once it is the company's: nobody is named on it any more, and it goes nowhere. */
-export const companysLabel = ({ id, name }: Pick<Company, 'id' | 'name'>, at: number): CrateLabel => ({ by: { key: id, name }, at, opens: [], co: true });
+export const companysLabel = ({ id, name }: Pick<Company, 'id' | 'name'>, at: number, tag?: CrateLabel['tag']): CrateLabel => ({ by: { key: id, name }, at, opens: [], co: true, ...(tag && { tag }) });
 
 /** Does the player manage the company that it belongs to? Those carry it, and take out what they like. */
 export function managesIt(crate: Pick<Crate, 'id' | 'label'>, now = Date.now()): boolean {

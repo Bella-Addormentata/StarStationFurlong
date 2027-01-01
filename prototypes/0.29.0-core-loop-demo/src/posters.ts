@@ -14,7 +14,7 @@ import { PAPER } from './bookKinds';
 import { asNamed, type Named } from './crates';
 import type { SomeOre } from './ore';
 import { peerName } from './peerName';
-import { DYES, dyeOf, type DyeId } from './yarn';
+import { INKS, dyeOf, type DyeId } from './yarn';
 
 /** How it looks: on plain paper, with a frame around it, or the other way round, paper letters on ink. */
 export type Look = 'plain' | 'frame' | 'dark';
@@ -40,8 +40,7 @@ export const nameOfSheet = ({ title, line, month }: Pick<Poster, 'title' | 'line
 /** Any month of these a poster may have: from 2020 to 2219. */
 const MONTHS = [600, 2_999] as const;
 const isMonth = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= MONTHS[0] && (value as number) <= MONTHS[1];
-/** (White ink on white paper is none.) */
-export const INKS: readonly DyeId[] = ['black', ...DYES.map(({ id }) => id).filter((id) => id !== 'white' && id !== 'black')];
+export { INKS };
 
 /** What one is printed of, or 🎟️ a strip of tickets: a stack of paper, and a unit of each ore that is in its ink. */
 export const needsOf = ({ ink }: { ink: DyeId }): SomeOre => ({ [PAPER]: 1, ...Object.fromEntries(dyeOf(ink).ores.map((ore) => [ore, 1])) });

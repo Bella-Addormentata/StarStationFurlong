@@ -11,9 +11,10 @@ import { boxAt, standBy, standsIn } from './armsFloor';
 import type { Spot } from './armsFloor';
 import { pickPiece } from './firstPersonPick';
 import { roomHalfExtents } from './floorPlanDoc';
-import { FURNITURE, rotXZ } from './furniture';
+import { FURNITURE, hangsAbove, rotXZ, viewsOf } from './furniture';
 import type { Box, FurnitureItem, FurnitureKind, Rot } from './furniture';
-import { OBSTACLES } from './obstacles';
+import { OBSTACLES, playerFitsAt } from './obstacles';
+import { canWalkTo, walkCanEndAt } from './pathfinding';
 import { MACHINE_RACK, SLOT, asBay, bayPlace, highOf, isRack, leftOf, placesOf, rackFor, waysTo } from './racks';
 import type { Bay, Place } from './racks';
 import { freeBays } from './racksHere';
@@ -98,20 +99,24 @@ export function bayView(piece: FurnitureItem, from: Spot, drawn: Drawn = new Map
   return viewOf(piece, boxAt(piece.kind, piece.pos, piece.rot), from, wide, look, drawn);
 }
 
-/** A place where a fox has to be able to stand, 🏬 or this other one in place of it. */
+/** 🎉 Where a fox stands to look at a banner: the first place for that which it gets to from here. Null: to none of them. */
+export const bannerFront = ({ pos, rot }: Piece, from: Spot): Spot | null =>
+  viewsOf(pos, rot).find((at) => walkCanEndAt(at.x, at.z) && playerFitsAt(at.x, at.z) && canWalkTo(from, at)) ?? null;
+
+/** A place where a fox has to be able to stand, 🏬 or one of these others in place of it. */
 export interface Needed extends Spot {
-  or?: Spot;
+  or?: readonly Spot[];
 }
 
 /** Where a fox has to get to for this piece, if it does now: to its `front`, 🏬 but to a rack
  *  from either side of it, as long as it can. (From the one that is shut now, too: what stands
- *  before that may be what is moved.) What stands in a rack is reached from there, and needs no
+ *  before that may be what is moved.) 🎉 And a banner it has to see from one of many. What stands in a rack is reached from there, and needs no
  *  place of its own. */
 export function neededFor(id: string, front: Spot, isReachable: (at: Spot) => boolean): Needed[] {
   const item = FURNITURE.find((one) => one.id === id);
   if (item?.bay !== undefined) return [];
-  const [way, or] = item && isRack(item.kind) ? waysTo(item.kind, { ...item.pos, rot: item.rot }) : [];
-  if ([way, or].some((at) => at && isReachable(at) && !OBSTACLES.some((box) => standsIn(box, at)))) return [{ ...way, ...(or && { or }) }];
+  const ways = !item ? [] : isRack(item.kind) ? waysTo(item.kind, { ...item.pos, rot: item.rot }) : hangsAbove(item.kind) ? viewsOf(item.pos, item.rot) : [];
+  if (ways.some((at) => isReachable(at) && !OBSTACLES.some((box) => standsIn(box, at)))) return [{ ...ways[0], ...(ways.length > 1 && { or: ways.slice(1) }) }];
   return isReachable(front) ? [{ x: front.x, z: front.z }] : [];
 }
 
