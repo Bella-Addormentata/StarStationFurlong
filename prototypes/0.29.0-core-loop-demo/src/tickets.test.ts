@@ -106,6 +106,24 @@ describe('a ticket of Ann’s', { timeout: 20_000 }, () => {
     expect(bo.handedIn(NOW + 2)![0].times).toHaveLength(2);
   });
 
+  it('what another tab could keep meanwhile is not lost: each of them is said once', async () => {
+    const { ann, bo, ticket, kind } = await printed();
+    const other = await game('Bo');
+    other.learnPrint(kind, copy(ticket));
+    bo.stowAll({ [kind]: 2 });
+    const { setItem } = localStorage;
+    localStorage.setItem = (key, value) => { if (key === 'ssf-tickets-said') throw new Error('full'); setItem(key, value); };
+    expect(await bo.handIn(kind, HERE, NOW)).toBeNull();
+    localStorage.setItem = setItem;
+    // (The other tab knows nothing of that one.)
+    expect([await other.handIn(kind, HERE, NOW + 1), await other.handIn(kind, HERE, NOW + 2), other.handedIn(NOW + 3)![0].times.length]).toEqual([null, null, 2]);
+    expect(bo.handedIn(NOW + 3)![0].times.map(([at]) => at)).toEqual([NOW, NOW + 1, NOW + 2]);
+    expect([await bo.handIn(kind, HERE, NOW + 3), bo.handedIn(NOW + 4)![0].times.length, other.handedIn(NOW + 4)![0].times.length]).toEqual([null, 4, 4]);
+    const said = copy(bo.handedIn(NOW + 4));
+    who = 'Ann';
+    expect([ann.hearOfTickets([said], NOW + 5).length, ann.ticketsCame()[0].total]).toEqual([4, 4]);
+  });
+
   it('a browser that hands in the same one again: she is told that there are too many', async () => {
     const { ann, bo, ticket, kind } = await printed();
     who = 'Ann';
