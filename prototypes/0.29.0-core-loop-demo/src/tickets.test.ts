@@ -29,7 +29,8 @@ async function game(name: string) {
 const copy = <T>(of: T): T => JSON.parse(JSON.stringify(of)) as T;
 const DRAFT = { good: 'ride', title: 'To the moon', line: 'Friday, at the gate', ink: 'black' } as const;
 
-describe('a ticket of Ann’s', () => {
+// (Each game is loaded anew, which takes a while.)
+describe('a ticket of Ann’s', { timeout: 20_000 }, () => {
   async function printed() {
     const bo = await game('Bo');
     const ann = await game('Ann');
@@ -122,6 +123,68 @@ describe('a ticket of Ann’s', () => {
     const next = copy(bo.handedIn(NOW + 3_000));
     who = 'Ann';
     expect([tells(ann.hearOfTickets([next], NOW)), ann.ticketsCame()[0].total, ann.ticketsCame()[0].by.length]).toEqual([[['Bo', 'To the moon', 1, true]], 5_001, 200]);
+  });
+
+  it('a page that says more of them than it may: the rest is not looked at', async () => {
+    const { ann, bo, kind } = await printed();
+    bo.stowAll({ [kind]: 2 });
+    for (let i = 0; i < 4; i++) await bo.handIn(kind, NOW + i);
+    const [{ is, times }] = copy(bo.handedIn(NOW + 4))!;
+    who = 'Ann';
+    // (The last of them first, as they are looked at: a hundred that are nothing, and then real ones.)
+    expect(ann.hearOfTickets([[{ is, times: Array.from({ length: 100 }, () => [NOW, 'x']) }, { is, times: times.slice(0, 2) }, { is, times }]], NOW)).toEqual([]);
+    expect(ann.hearOfTickets([[{ is, times: [...Array.from({ length: 98 }, () => [NOW, 'x']), times[0]] }, { is, times: times.slice(1) }]], NOW)).toHaveLength(2);
+  });
+
+  it('she hears of each once, however many came since', async () => {
+    const { ann, bo, kind } = await printed();
+    await bo.handIn(kind, NOW);
+    const said = [copy(bo.handedIn(NOW))];
+    await bo.handIn(kind, NOW + 10_000);
+    const late = [copy(bo.handedIn(NOW + 10_000))];
+    who = 'Ann';
+    expect(ann.hearOfTickets(said, NOW)).toHaveLength(1);
+    const kept = JSON.parse(stores.get('Ann')!.get('ssf-tickets-made')!);
+    kept[0][1].times.push(...Array.from({ length: 499 }, (_, i) => [`k${i}`, NOW + 1 + i]));
+    stores.get('Ann')!.set('ssf-tickets-made', JSON.stringify(kept));
+    // The one that came first is not on the list any more then, but what is before all of those on it is no news.
+    expect(ann.hearOfTickets(late, NOW)).toHaveLength(1);
+    const now = JSON.parse(stores.get('Ann')!.get('ssf-tickets-made')!)[0][1];
+    expect([now.times.length, now.times.some(([, at]: [string, number]) => at === NOW), now.from]).toEqual([500, false, NOW]);
+    const again = await game('Ann');
+    expect([again.hearOfTickets(said, NOW), again.ticketsCame()[0].total]).toEqual([[], 2]);
+  });
+
+  it('a browser that has no room to keep the count keeps it in mind, and writes it down later, whatever another tab wrote meanwhile', async () => {
+    const { ann, bo, ticket, kind } = await printed();
+    await bo.handIn(kind, NOW);
+    const first = [copy(bo.handedIn(NOW))];
+    await bo.handIn(kind, NOW + 1);
+    const both = [copy(bo.handedIn(NOW + 1))];
+    who = 'Ann';
+    const { setItem } = localStorage;
+    localStorage.setItem = (key, value) => { if (key === 'ssf-tickets-made') throw new Error('full'); setItem(key, value); };
+    await ann.ticketsPrinted(ticket, 1);
+    expect([tells(ann.hearOfTickets(first, NOW)), ann.ticketsCame()[0]]).toMatchObject([[['Bo', 'To the moon', 1, false]], { printed: 1, total: 1 }]);
+    localStorage.setItem = setItem;
+    const tab = await game('Ann');
+    await tab.ticketsPrinted(ticket, 5);
+    expect([tells(ann.hearOfTickets(both, NOW)), tab.ticketsCame()[0]]).toMatchObject([[['Bo', 'To the moon', 2, false]], { printed: 6, total: 2, by: [{ name: 'Bo', many: 2 }] }]);
+    expect(ann.ticketsCame()).toEqual(tab.ticketsCame());
+  });
+
+  it('two tabs of hers are at the count one after the other', async () => {
+    const { ann, bo, ticket, kind } = await printed();
+    await bo.handIn(kind, NOW);
+    const said = [copy(bo.handedIn(NOW))];
+    who = 'Ann';
+    const waits: Array<() => void> = [];
+    vi.stubGlobal('navigator', { locks: { request: (_: string, what: () => unknown) => new Promise((done) => waits.push(() => done(what()))) } });
+    const is = ann.ticketsPrinted(ticket, 5);
+    expect([ann.hearOfTickets(said, NOW), waits.length, ann.ticketsCame()]).toEqual([[], 2, []]);
+    for (const go of waits) go();
+    await is;
+    expect([tells(ann.hearOfTickets(said, NOW)), ann.hearOfTickets(said, NOW), ann.ticketsCame()[0].printed]).toEqual([[['Bo', 'To the moon', 1, false]], [], 5]);
   });
 
   it('nobody else hears of it, nor does she of one that she never made, or that Bo never handed in', async () => {
