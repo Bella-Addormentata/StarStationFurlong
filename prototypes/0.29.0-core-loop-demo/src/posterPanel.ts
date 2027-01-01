@@ -18,6 +18,8 @@ import { PANEL_BAD, panelButton, panelChip, panelChips, panelLine, panelTitle } 
 import { dateOf } from './news';
 import { JOBS_HEAD, MARKET_HEAD, NO_NEWS } from './newsPaint';
 import { sheetImage } from './posterPaint';
+import type { Fitted } from './blueprintsHere';
+import { planAsks, planChip, planLines } from './planPanel';
 import { nameOfSheet } from './posters';
 import type { NotHung, takeDown } from './postersHere';
 import { SKILLS } from './skills';
@@ -61,6 +63,7 @@ export function sheetLines(sheet: Sheet, now: number, signed?: Signed): string[]
   }
   if (sheet.what === 'banner') return [strong(sheet.title)];
   if (sheet.what === 'guests') return [strong(sheet.title), panelLine(`A guest book, begun on ${esc(dateOf(sheet.day))}. Hang it up, and everybody who comes by can write in it.`)];
+  if (sheet.what === 'plan') return planLines(sheet);
   if (sheet.what === 'sign') return [strong(sheet.title), ...(sheet.line ? [panelLine(esc(sheet.line))] : [])];
   if (sheet.what === 'menu') return [strong(sheet.title), list(sheet.dishes.map(({ name, price }) => `${name}${price ? `: ${price}` : ''}`))];
   const { title, line, month } = sheet;
@@ -71,7 +74,7 @@ export function sheetLines(sheet: Sheet, now: number, signed?: Signed): string[]
     ...(rare.length > 0 ? [panelLine('Rare rocks, by your clock:'), list(rare.map((one) => `🌟 ${one[0].toUpperCase()}${one.slice(1)}`))] : [panelLine('No more rare rocks come this month.')]),
   ];
 }
-const TITLES: Readonly<Record<Sheet['what'], string>> = { poster: '🖼️ POSTER', news: '📰 NEWSPAPER', diploma: '📜 DIPLOMA', sign: '🪧 SIGN', menu: '🍹 MENU', banner: '🎉 BANNER', guests: '📒 GUEST BOOK' };
+const TITLES: Readonly<Record<Sheet['what'], string>> = { poster: '🖼️ POSTER', news: '📰 NEWSPAPER', diploma: '📜 DIPLOMA', sign: '🪧 SIGN', menu: '🍹 MENU', banner: '🎉 BANNER', guests: '📒 GUEST BOOK', plan: '📐 BLUEPRINT' };
 const titleOf = (sheet: Sheet | null): string => (sheet?.what === 'poster' && sheet.month !== undefined ? '🗓️ CALENDAR' : TITLES[sheet?.what ?? 'poster']);
 
 export function posterPanelHtml({ crate, poster, signed, image = '', me, edits, refused, now }: PosterState): string {
@@ -109,11 +112,13 @@ export interface OwnPosters {
   hangs: boolean;
   /** The one that they look at from close by, or ''. */
   looks: PageKind | '';
+  /** 📐 The blueprint that they may be about to build here, what comes of it, and why nothing did. */
+  builds?: { kind: PageKind; fitted: Fitted | null; why: string };
   now: number;
 }
 /** How wide it is then, px: twice as many as it has dots of its own would not fit on a phone. */
 const CLOSE = 256;
-export function postersPart({ own, down, hangs, looks, now }: OwnPosters): string {
+export function postersPart({ own, down, hangs, looks, builds, now }: OwnPosters): string {
   if (own.length + down.length === 0) return '';
   const row = (kind: PageKind, words: readonly string[], chips: readonly string[]): string =>
     `<div style="display:flex; gap:10px; align-items:flex-start;">${kind === looks ? '' : sheetImage(kind, 48)}<div style="flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:3px;">${words.map((line) => panelLine(line)).join('')}${chips.length > 0 ? panelChips(chips) : ''}</div></div>`;
@@ -122,7 +127,8 @@ export function postersPart({ own, down, hangs, looks, now }: OwnPosters): strin
   const near = (kind: PageKind, poster: Sheet, signed?: Signed): string => (kind === looks ? sheetImage(kind, CLOSE) + sheetLines(poster, now, signed).join('') : '');
   return [
     panelTitle('🖼️ FOR A WALL'),
-    ...own.map(({ kind, poster, signed, copies }) => row(kind, about(poster, copies > 1 ? ` · ${copies} COPIES` : ''), [look(kind), ...(hangs ? [panelChip('HANG IT UP', `hang:${kind}`)] : [])]) + near(kind, poster, signed)),
+    ...own.map(({ kind, poster, signed, copies }) => row(kind, about(poster, copies > 1 ? ` · ${copies} COPIES` : ''), [look(kind), ...(hangs ? [...(poster.what === 'plan' ? [planChip(kind, builds?.kind === kind)] : []), panelChip('HANG IT UP', `hang:${kind}`)] : [])])
+      + (hangs && poster.what === 'plan' && builds?.kind === kind ? planAsks(kind, poster, builds.fitted, builds.why) : '') + near(kind, poster, signed)),
     ...down.map(({ id, kind, poster, signed }) => row(kind, [...about(poster), 'It was taken off the wall here.'], [look(kind), ...(hangs ? [panelChip('HANG IT UP AGAIN', `rehang:${id}`)] : []), panelChip('TAKE IT', `unhang:${id}`)]) + near(kind, poster, signed)),
     hangs || own.length === 0 ? '' : panelLine('They are hung up by who may edit the room.'),
   ].join('');

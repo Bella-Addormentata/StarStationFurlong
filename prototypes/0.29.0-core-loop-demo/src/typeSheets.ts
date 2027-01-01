@@ -7,12 +7,14 @@
  */
 
 import { isSingle, nameOfSingle, type Print, type Single } from './books';
+import { planNow } from './blueprintsHere';
 import { cardNow } from './cardsHere';
 import type { Named } from './crates';
 import { mountCardPage } from './crtCard';
 import { mountDiplomaPage } from './crtDiploma';
 import { mountLetterPage } from './crtLetter';
 import { mountNewsPage } from './crtNews';
+import { mountPlanPage } from './crtPlan';
 import { mountPosterPage, type SheetPage, type SheetPageDeps } from './crtPoster';
 import { mountBannerPage, mountGuestsPage, mountMenuPage, mountSignPage, mountTagPage } from './crtSigns';
 import { mountStoryPage } from './crtStory';
@@ -106,6 +108,11 @@ export const SHEETS: Readonly<Record<SheetOn, OneSheet>> = {
     button: 'GUEST BOOK', called: 'GUEST BOOK', now: () => guestsNow(), mount: mountGuestsPage, one: true,
     then: 'HANG IT UP FROM THE PACK PAGE OF YOUR PHONE, IN A ROOM THAT YOU MAY EDIT. EVERYBODY WHO COMES BY CAN WRITE IN IT, AND YOU HEAR OF IT.',
     printed: () => `PRINTED. IT IS IN YOUR PACK: HANG IT UP ${PHONE}`,
+  },
+  plan: {
+    button: 'BLUEPRINT OF THIS ROOM', called: 'BLUEPRINT', now: () => planNow(), mount: mountPlanPage,
+    then: 'WHOEVER HAS IT BUILDS THE SAME IN A ROOM THAT THEY MAY EDIT, FROM THE PACK PAGE OF THEIR PHONE. IT IS NOT USED UP. OR HANG IT UP.',
+    printed: (many) => `${onWall(many)}GIVE ${many > 1 ? 'THEM' : 'IT'} TO WHOEVER IS TO BUILD THE SAME ROOM`,
   },
   tag: {
     button: 'LABELS FOR CRATES', called: 'LABEL', now: () => tagNow(), mount: mountTagPage, strip: A_STRIP,

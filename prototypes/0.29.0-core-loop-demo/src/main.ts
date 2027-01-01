@@ -80,7 +80,7 @@ import { bindMachiningDoc } from "./machiningDoc";
 import { tendMachining } from "./machiningHere";
 import { spotForMat } from "./swapMatFloor";
 import { sideFor } from "./swaps";
-import { findSpawnSpot, spotAhead, spotAtHand, spotFacingPlayer, spotForRug, spotOnWall, type SpawnSpot } from "./spawnSpot";
+import { findSpawnSpot, placementGate, spotAhead, spotAtHand, spotFacingPlayer, spotForRug, spotOnWall, type SpawnSpot } from "./spawnSpot";
 import { bindIceFuelDoc } from "./iceFuelDoc";
 import { bindTapsDoc } from "./tapsDoc";
 import { bindHosesDoc, hoseNewsIn, subscribeHoses } from "./hosesDoc";
@@ -430,6 +430,7 @@ import { tendHomes } from "./homesHere";
 import { newsToTell, tendShares } from "./sharesHere";
 import { jobWords, tendJobs } from "./jobsHere";
 import { initFares, type FareDeps } from "./faresHere";
+import { initBlueprints } from "./blueprintsHere";
 import { initFaxes, tendFaxes } from "./faxHere";
 import { faxNews } from "./faxPanel";
 import { hearPrinter } from "./printerSound";
@@ -4592,6 +4593,17 @@ async function joinRoomAtEpoch(
     initFares(toModules);
     // 📠 And a fax comes out of a printer in another room, often one of a friend's that the player only visited: the atlas has the way there.
     initFaxes({ passTo: async (roomId) => (await resolveOwnRoomAddress(roomId)) ?? localSeedForRoom?.(roomId) ?? null, visit: (room, change) => (room.roomId === activeBootstrap?.roomId ? toModules.visit(room, change) : faxLink.visit(room, change)), link: faxLink, nameOf: roomNameNow, hear: hearPrinter });
+    // 📐 And a room that is built from a blueprint goes by the same rules as a piece that is put down in EDIT ROOM.
+    initBlueprints({
+      edits: () => canEditRoom().ok,
+      name: () => roomNameNow(activeBootstrap?.roomId ?? ""),
+      theme: () => (yjsSync?.doc.getMap("roomInfo").get("theme") as RoomTheme | undefined) ?? "interior",
+      gate: (anew) => (world ? placementGate(world, anew) : () => false),
+      built: () => {
+        world?.reconcileDoorPlacements();
+        world?.updateSideWallCoverage();
+      },
+    });
     // 🚀 The books of the player's companies, each a shared document of its own as well.
     initCompanyBooks({ resolve: resolveBridgeBootstrap, hints: knownHints });
     setModuleChatSource({

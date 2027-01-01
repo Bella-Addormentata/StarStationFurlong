@@ -248,7 +248,18 @@ export interface PlacementContext {
    * guarded like any other device.
    */
   panelMakesWay?: boolean;
+  /**
+   * 📐 The piece stands as it stood in the room that a blueprint was drawn up
+   * of (blueprintsHere.ts). One without a footprint may be as near to a wall
+   * as it was there, and not 1 m inside it, if it is not before a doorway or a
+   * panel; and one with a footprint may be as far INTO the wall as the map
+   * table of the first lobby is.
+   */
+  asItStood?: boolean;
 }
+
+/** 📐 (The lobby's map table, 2 m deep, stands 0.7 m from the wall.) */
+const INTO_WALL = 0.35;
 
 export type PlacementVerdict = { ok: true } | { ok: false; reason: string };
 
@@ -379,10 +390,17 @@ export function validatePlacement(
   const { boundX: bX, boundZ: bZ } = roomPlaceBounds();
   if (box) {
     const { halfX, halfZ } = roomHalfExtents();
-    const EPS = 1e-6;
+    const EPS = ctx.asItStood ? INTO_WALL : 1e-6;
     if (box.x0 < -halfX - EPS || box.x1 > halfX + EPS || box.z0 < -halfZ - EPS || box.z1 > halfZ + EPS) {
       return { ok: false, reason: 'out of bounds' };
     }
+  } else if (!hangs && ctx.asItStood) {
+    const { halfX, halfZ } = roomHalfExtents();
+    if (Math.abs(pos.x) > halfX || Math.abs(pos.z) > halfZ) return { ok: false, reason: 'out of bounds' };
+    const r = item.kind === 'casino-gold-wall' ? 0.9 : 0.4;
+    const about: Box = { x0: pos.x - r, z0: pos.z - r, x1: pos.x + r, z1: pos.z + r };
+    const verdict = wallFixturesVerdict(item, about);
+    if (!verdict.ok) return verdict;
   } else if (!hangs) {
     if (pos.x < -bX || pos.x > bX || pos.z < -bZ || pos.z > bZ) {
       return { ok: false, reason: 'out of bounds' };

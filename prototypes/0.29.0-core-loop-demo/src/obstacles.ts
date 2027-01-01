@@ -37,10 +37,10 @@ export function playerFitsAt(x: number, z: number, boxes: readonly Box[] = OBSTA
 
 /** 🧍 Where a player heading for (x, z) is let stand: right there, or pushed
  *  out of each box they would be in, the short way (player.ts). */
-export function resolveObstacles(x: number, z: number): { x: number; z: number } {
+export function resolveObstacles(x: number, z: number, boxes: readonly Box[] = OBSTACLES): { x: number; z: number } {
   let rx = x,
     rz = z;
-  for (const b of OBSTACLES) {
+  for (const b of boxes) {
     const ex0 = b.x0 - PLAYER_R,
       ex1 = b.x1 + PLAYER_R;
     const ez0 = b.z0 - PLAYER_R,

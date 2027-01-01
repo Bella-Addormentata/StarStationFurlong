@@ -168,10 +168,22 @@ const GOAL_REACHED = 0.06;
 export function walkCanEndAt(x: number, z: number): boolean {
   const row = worldToRow(z);
   const col = worldToCol(x);
-  if (!walkable[row]?.[col]) return false;
-  const held = resolveObstacles(x, z);
+  return walkable[row]?.[col] === true && endsAt(x, z);
+}
+
+function endsAt(x: number, z: number, boxes?: readonly Box[]): boolean {
+  const held = resolveObstacles(x, z, boxes);
   // A centimetre to spare: right at that distance is not there yet.
   return Math.hypot(held.x - x, held.z - z) < (atCellCentre(x, z) ? CELL_REACHED : GOAL_REACHED) - 0.01;
+}
+
+/** 📐 The same in a room where these are all that one bumps into, as it is not yet: where a walk could end, and whether the cell there is free at all. */
+export function walksAround(boxes: readonly Box[]): { canEndAt(x: number, z: number): boolean; isFree(x: number, z: number): boolean } {
+  const isFree = (x: number, z: number): boolean => {
+    const [cx, cz] = [colToWorld(worldToCol(x)), rowToWorld(worldToRow(z))];
+    return insideRoomWalk(cx, cz) && !boxes.some((b) => cx > b.x0 && cx < b.x1 && cz > b.z0 && cz < b.z1);
+  };
+  return { isFree, canEndAt: (x, z) => isFree(x, z) && endsAt(x, z, boxes) };
 }
 
 const atCellCentre = (x: number, z: number): boolean =>

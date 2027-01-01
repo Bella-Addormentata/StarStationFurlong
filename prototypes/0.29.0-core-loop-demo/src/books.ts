@@ -39,6 +39,7 @@ import { printsIn, type OreCount } from './ore';
 import { peerName } from './peerName';
 import { asNews, type News } from './news';
 import { asPoster, nameOfSheet, type Poster } from './posters';
+import { asBlueprint, type Blueprint } from './blueprints';
 import { asBanner, asMenu, asSign, asTag, type Banner, type Menu, type Sign, type Tag } from './signs';
 import { asThings, countWords, hoursFor, paperFor, thingsWords, type Thing } from './recipeBook';
 import { colorsOf, rollOf } from './rolls';
@@ -105,6 +106,8 @@ export const nameOfSkill = (skill: Skill): string => SKILLS.find((one) => one.sk
 
 /** ✉️ The seal on a letter. */
 const WAX = 0xa8322a;
+/** 📐 The paper of a blueprint (planPaint.ts). */
+const BLUE = 0x1f4f8f;
 /** What card covers look like, by the skill. */
 export const CARD: Readonly<Record<Skill, number>> = { metalwork: 0xa8431f, assembly: 0x2f5f8f, tailoring: 0x7a3b78, electronics: 0x2f7350 };
 /** …and that of a recipe book. */
@@ -146,15 +149,15 @@ export type Print = Book | Single;
 export type Single = Sheet | Slip;
 /** ✉️ What nobody hangs up. */
 export type Slip = Letter | Ticket | BusinessCard | Tag;
-/** 🖼️ What is a page of its own, and goes on a wall: a poster, 📰 a newspaper, 📜 a diploma, 🪧 a sign, 🍹 a menu, 🎉 a banner, 📒 or a
- *  guest book, which comes folded and with its ledge. */
-export type Sheet = Poster | News | Diploma | Sign | Menu | Banner | GuestBook;
-const SHEETS: readonly Sheet['what'][] = ['poster', 'news', 'diploma', 'sign', 'menu', 'banner', 'guests'];
+/** 🖼️ What is a page of its own, and goes on a wall: a poster, 📰 a newspaper, 📜 a diploma, 🪧 a sign, 🍹 a menu, 🎉 a banner, 📐 the blueprint
+ *  of a room, 📒 or a guest book, which comes folded and with its ledge. */
+export type Sheet = Poster | News | Diploma | Sign | Menu | Banner | GuestBook | Blueprint;
+const SHEETS: readonly Sheet['what'][] = ['poster', 'news', 'diploma', 'sign', 'menu', 'banner', 'guests', 'plan'];
 const SLIPS: readonly Slip['what'][] = ['letter', 'ticket', 'bizcard', 'tag'];
 export const isSheet = (print: Print): print is Sheet => (SHEETS as readonly string[]).includes(print.what);
 export const isSlip = (print: Print): print is Slip => (SLIPS as readonly string[]).includes(print.what);
 export const isSingle = (print: Print): print is Single => isSheet(print) || isSlip(print);
-const asPrint = (value: unknown): Print | null => [asPoster, asNews, asLetter, asTicket, asDiploma, asCard, asSign, asMenu, asBanner, asTag, asGuestBook, asBook].reduce<Print | null>((is, as) => is ?? as(value), null);
+const asPrint = (value: unknown): Print | null => [asPoster, asNews, asLetter, asTicket, asDiploma, asCard, asSign, asMenu, asBanner, asTag, asGuestBook, asBlueprint, asBook].reduce<Print | null>((is, as) => is ?? as(value), null);
 /** What a page of its own is called. */
 export const nameOfSingle = (is: Single): string => (is.what === 'letter' ? `For ${is.to.name}` : is.what === 'diploma' ? `Diploma for ${is.to.name}` : is.what === 'bizcard' ? `Card of ${is.by.name}` : is.what === 'poster' ? nameOfSheet(is) : is.title);
 
@@ -208,6 +211,7 @@ function learn(kind: BookKind | PageKind, print: Print): void {
   else if (print.what === 'diploma') callSlip(kind, `diploma for ${print.to.name}`, `diplomas for ${print.to.name}`, dyeOf(print.ink).colors.normal);
   else if (print.what === 'sign' || print.what === 'menu' || print.what === 'banner') callSheet(kind, print.what, print.title, dyeOf(print.ink).colors.normal);
   else if (print.what === 'guests') callSheet(kind, 'guest book', print.title, dyeOf(print.ink).colors.normal);
+  else if (print.what === 'plan') callSheet(kind, 'blueprint', print.title, BLUE);
   else if (print.what === 'tag') callSheet(kind, 'label', print.title, dyeOf(print.ink).colors.normal);
   else if (print.what === 'bizcard') callSlip(kind, `card of ${print.by.name}`, `cards of ${print.by.name}`, dyeOf(print.ink).colors.normal);
   else callPrint(kind, print.title, coverColors(print)[0]);

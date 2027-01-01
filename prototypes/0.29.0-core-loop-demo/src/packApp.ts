@@ -59,6 +59,7 @@ import { faxesHere } from './faxHere';
 import { faxesPart } from './faxPanel';
 import { planePart, throwRefusal, type OwnPages } from './planePanel';
 import { THROWN } from './planes';
+import { buildRefusal, builtWords } from './planPanel';
 import { foldable, throwPlane } from './planesHere';
 import { lettersPart, postRefusal, type OwnLetter } from './letterPanel';
 import { crateFor, letterIn, openLetter, ownLetters } from './lettersHere';
@@ -75,6 +76,7 @@ import { HUNG, hangRefusal, postersPart, type OwnPosters } from './posterPanel';
 import { sheetImage } from './posterPaint';
 import { hangAgain, hangUp, ownPosters, takenDown } from './postersHere';
 import { PAPER, isBook, isPages, type BookKind, type PageKind } from './bookKinds';
+import { buildHere, fitHere, mayEditHere } from './blueprintsHere';
 import { aboutWords, beenWords, farWords, isSingle, nameOfSingle, plainTitle, printIn, sheetIn, unsignedWords, type Book, type Sheet } from './books';
 import { hasRead, twiceAt } from './booksRead';
 import { coverImage } from './coverPaint';
@@ -455,6 +457,8 @@ let punches = '';
 let ravels = '';
 /** 📰 The poster or newspaper that they look at from close by. */
 let looks: PageKind | '' = '';
+/** 📐 The blueprint that they may be about to build here. */
+let builds: OwnPosters['builds'] | null = null;
 /** ✉️ The letter that lies open. */
 let open: PageKind | '' = '';
 let amount: Amount = 10;
@@ -485,7 +489,7 @@ function ownBooks(): OwnBook[] {
 function posters(): OwnPosters {
   const pack = readPack();
   const known = <T extends { kind: PageKind }>(all: readonly T[]): Array<T & { poster: Sheet; signed?: Signed }> => all.flatMap((one) => { const poster = sheetIn(one.kind); return poster ? [{ ...one, poster, signed: signedHow(poster) }] : []; });
-  return { own: known(ownPosters().map((kind) => ({ kind, copies: pack[kind] }))), down: known(takenDown()), hangs: deps.hangsPosters(), looks, now: Date.now() };
+  return { own: known(ownPosters().map((kind) => ({ kind, copies: pack[kind] }))), down: known(takenDown()), hangs: deps.hangsPosters(), looks, ...(builds && { builds }), now: Date.now() };
 }
 
 function letters(people: readonly Named[]): OwnLetter[] {
@@ -572,6 +576,17 @@ async function press(what: string): Promise<void> {
       folds = false;
       deps.done(THROWN);
     }
+  }
+  else if (verb === 'plan' && isPages(of)) {
+    const plan = sheetIn(of);
+    builds = builds?.kind === of || plan?.what !== 'plan' ? null : { kind: of, ...(mayEditHere() ? { fitted: fitHere(plan), why: '' } : { fitted: null, why: buildRefusal('not yours') }) };
+  }
+  else if (verb === 'build' && isPages(of)) {
+    const plan = sheetIn(of);
+    if (plan?.what !== 'plan' || builds?.kind !== of) return;
+    const out = (readPack()[of] ?? 0) < 1 ? null : buildHere(plan);
+    builds = out === null || typeof out === 'string' ? { kind: of, fitted: null, why: out === null ? 'It is not in your pack any more.' : buildRefusal(out) } : out.items.length === 0 ? { kind: of, fitted: out, why: '' } : null;
+    if (out !== null && typeof out !== 'string' && out.items.length > 0) deps.done(builtWords(plan, out));
   }
   else if (verb === 'look' && isPages(of)) looks = looks === of ? '' : of;
   else if (verb === 'open' && isPages(of)) open = open === of ? '' : of;
@@ -661,6 +676,7 @@ export function renderPackApp(host: HTMLElement, by: PackAppDeps, whom: string |
   deps = by;
   to = whom;
   looks = open = '';
+  builds = null;
   refused = notGiven = noMat = notPosted = notPunched = notThrown = punches = '';
   folds = false;
   if (show) {

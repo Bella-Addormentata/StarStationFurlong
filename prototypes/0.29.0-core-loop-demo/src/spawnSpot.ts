@@ -11,11 +11,11 @@ import { DOORS } from './doors';
 import { validatePlacement } from './editMode';
 import type { PlacementContext } from './editMode';
 import { roomHalfExtents, roomPlaceBounds } from './floorPlanDoc';
-import { FURNITURE, FURNITURE_DEFS, deckAt, footprintAabb, itemAabb, rotXZ, snapInteriorWall, snapItemPos } from './furniture';
+import { FURNITURE, FURNITURE_DEFS, deckAt, buildSeatList, deviceFrontFor, footprintAabb, isRoomTerminalKind, itemAabb, rotXZ, snapInteriorWall, snapItemPos } from './furniture';
 import type { Box, FurnitureItem, Rot } from './furniture';
 import { RUG_SIZE } from './knitting';
 import { OBSTACLES } from './obstacles';
-import { GRID_SIZE, computeReachable, worldToCol, worldToRow } from './pathfinding';
+import { GRID_SIZE, computeReachable, walksAround, worldToCol, worldToRow } from './pathfinding';
 import { fliesClear, solidAhead } from './planeBuild';
 import { FARTHEST, NEAREST } from './planes';
 import { PLAYER_R } from './player';
@@ -60,20 +60,27 @@ export function floodOrigin(player: Player): { x: number; z: number } {
   return { x: pos.x, z: pos.z };
 }
 
+/** Can one walk there from here, around these? */
+function reachableFrom(origin: { x: number; z: number }, boxes: readonly Box[]): (p: { x: number; z: number }) => boolean {
+  const reachable = computeReachable(boxes, origin.x, origin.z);
+  return ({ x, z }) => {
+    const [row, col] = [worldToRow(z), worldToCol(x)];
+    return row >= 0 && row < GRID_SIZE && col >= 0 && col < GRID_SIZE && reachable[row][col];
+  };
+}
+
 /**
  * Front points currently reachable from the origin that a spawn must keep
  * reachable (same set editMode.collectRequiredReachable guards for moves:
  * seat fronts, enabled door fronts, device fronts, 🏬 and one side of a rack).
+ * 📐 In a room that is built from a blueprint the room's control panel makes way
+ * (`panelMakesWay`).
  */
 export function collectRequiredReachable(
   origin: { x: number; z: number },
+  panelMakesWay = false,
 ): Needed[] {
-  const reachable = computeReachable(OBSTACLES, origin.x, origin.z);
-  const isReachable = (p: { x: number; z: number }): boolean => {
-    const row = worldToRow(p.z);
-    const col = worldToCol(p.x);
-    return row >= 0 && row < GRID_SIZE && col >= 0 && col < GRID_SIZE && reachable[row][col];
-  };
+  const isReachable = reachableFrom(origin, OBSTACLES);
   const pts: Needed[] = [];
   for (const seat of SEATS) {
     if (isReachable(seat.front)) pts.push({ x: seat.front.x, z: seat.front.z });
@@ -81,7 +88,10 @@ export function collectRequiredReachable(
   for (const door of DOORS) {
     if (door.enabled && isReachable(door.front)) pts.push({ x: door.front.x, z: door.front.z });
   }
-  for (const device of DEVICES) pts.push(...neededFor(device.id, device.front, isReachable));
+  for (const device of DEVICES) {
+    const kind = panelMakesWay && FURNITURE.find(({ id }) => id === device.id)?.kind;
+    if (!kind || !isRoomTerminalKind(kind)) pts.push(...neededFor(device.id, device.front, isReachable));
+  }
   return pts;
 }
 
@@ -197,6 +207,41 @@ export function findSpawnSpot(world: World, item: FurnitureItem, passes = ANYWHE
     }
   }
   return null;
+}
+
+/** 📐 Could each of these be put where it says, one after the other? By the rules that the drop gate has for a piece in EDIT ROOM, as the room and who is in it
+ *  are now, and the room's control panel makes way. Where they come into another room than they were arranged in (`anew`), somebody has to get to each seat and
+ *  machine of theirs, too, and goes on getting there: to one seat of a sofa, at least. Whoever asks puts down what it says yes to. */
+export function placementGate(world: World, anew: boolean): (piece: FurnitureItem) => boolean {
+  const player = world.getPlayer();
+  const { x, z } = player.getPosition();
+  const from = floodOrigin(player);
+  const needed = collectRequiredReachable(from, true);
+  const ctx: PlacementContext = {
+    playerPositions: [{ x, z }, ...world.getRemotePlayerPositions()],
+    floodFrom: from,
+    requiredReachable: needed,
+    panelMakesWay: true,
+    asItStood: true,
+  };
+  return (piece) => {
+    const { kind, pos, rot } = piece;
+    if (!validatePlacement(piece, pos, rot, ctx).ok) return false;
+    const { seats, device } = FURNITURE_DEFS[kind];
+    if (anew && (seats || device)) {
+      const all = [...FURNITURE, piece];
+      const boxes = all.flatMap((item) => itemAabb(item) ?? FURNITURE_DEFS[item.kind].obstacleBoxes?.(item, all) ?? []);
+      const [isReachable, { canEndAt, isFree }] = [reachableFrom(from, boxes), walksAround(boxes)];
+      // (As seats.ts and devices.ts have them, once it all stands. 🏊 The way to a hot tub is over the bridge of the pool that it is in.)
+      const seatsOf = buildSeatList([...FURNITURE.filter((item) => item.kind === 'lazy-pool'), piece], canEndAt).filter(({ id }) => id.startsWith(`${piece.id}:`));
+      const front = deviceFrontFor(kind, pos, rot, footprintAabb(kind, pos, rot), isFree);
+      const fronts = [...seatsOf.map((seat) => seat.front), ...(front ? [front] : [])];
+      const open = fronts.filter((at) => canEndAt(at.x, at.z) && isReachable(at));
+      if (fronts.length > 0 && open.length === 0) return false;
+      needed.push(...open.map((at) => ({ x: at.x, z: at.z })));
+    }
+    return true;
+  };
 }
 
 /** 🎁 And for something that nobody bumps into: right in front of the player, or where they
