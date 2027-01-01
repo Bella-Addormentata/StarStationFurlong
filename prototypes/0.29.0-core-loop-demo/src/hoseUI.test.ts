@@ -8,10 +8,14 @@ vi.mock('./identity', () => ({ getPlayerId: () => player.me.name, getPlayerName:
 vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key, hasStoredIdentity: () => true }));
 vi.mock('./armsTab', () => ({ hasArms: () => true }));
 
-import { build, dockIn, each, enter, game, playTanks, rooms } from './gasCanTestKit';
+import { ann, build, dockIn, each, enter, game, passTo, playTanks, rooms } from './gasCanTestKit';
+import { bareDoor } from './hoseLine';
+import { hoseNewsIn, noteHoses } from './hosesDoc';
 import { createHoseUI, type Beyond } from './hoseUI';
 import { noteIceFuel } from './iceFuelDoc';
+import { isPiped } from './pipes';
 import { writeFuelLevel } from './shipDoc';
+import { harvestIntoAtlas, readAtlas } from './stationAtlas';
 import { tanksThere, tellTanks } from './tanksTold';
 
 playTanks(player);
@@ -67,6 +71,41 @@ it('hangs at a door with something behind it, for who may take out of the tanks 
   behind = ferry;
   expect(buttons()).toEqual(['open']);
   expect(want).not.toHaveBeenCalled();
+});
+
+it('🪢 is not there where no hose goes to the module next door yet, and says so', async () => {
+  behind = { ...ferry, joined: true, noHose: 'none' };
+  const { ui, words, buttons } = hose();
+  expect([words(), buttons()]).toEqual(['🪢 No hose goes to Ferry yet: fit one outside, in a space suit.', []]);
+  behind = { ...behind, noHose: 'shut' };
+  expect([words(), buttons()]).toEqual(['🪢 The hose to Ferry is shut: its red wheel is outside.', []]);
+  await ui.press('open');
+  ui.tend();
+  expect(want).not.toHaveBeenCalled();
+  // One that comes off while somebody has it in hand.
+  behind = { ...ferry, joined: true };
+  await ui.press('open');
+  behind = { ...behind, noHose: 'none' };
+  ui.tend();
+  expect(want).toHaveBeenLastCalledWith([]);
+});
+
+it('🪢 sends nothing where somebody over there has just shut it, before the station has heard of that', async () => {
+  const fitted = { id: 'hose-1', at: 9, by: ann, ends: [{ room: 'station', port: 0 }, { room: 'ferry', port: 1 }], carries: 'all' } as const;
+  for (const [id, to] of [['station', 'ferry'], ['ferry', 'station']]) {
+    noteHoses(rooms.get(id)!.doc, [bareDoor('station', 'ferry', 5), { ...fitted, to: 1 }]);
+    harvestIntoAtlas({ roomId: id, name: id, doors: [{ doorId: 'd', targetSeed: passTo(to), farDoor: 'd' }], hoses: hoseNewsIn(rooms.get(id)!.doc, id) });
+  }
+  // (As docking.ts has it.)
+  behind = { ...ferry, joined: true, get noHose() { return isPiped(readAtlas(), 'station', 'ferry', 'fuel') ? undefined : 'shut' as const; } };
+  const { ui, words } = hose();
+  await ui.press('open');
+  await ui.press('send:fuel:20');
+  const had = each();
+  expect(words()).toContain('Ferry has it: 20 ');
+  noteHoses(rooms.get('ferry')!.doc, [{ ...fitted, at: 10, to: null }]);
+  await ui.press('send:fuel:20');
+  expect([each(), words()]).toEqual([had, '🪢 The hose to Ferry is shut: its red wheel is outside.']);
 });
 
 it('has a line to the other room for as long as somebody holds it', async () => {

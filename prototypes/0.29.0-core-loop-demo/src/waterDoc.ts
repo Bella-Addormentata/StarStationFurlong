@@ -9,6 +9,8 @@
  *   `pack:<pack>.can`, `took:<pack>.can`
  *                 → 🛢️ all the water that they poured in here out of gas cans, and all that
  *                   they took from here in those (gasCanHere.ts), or over a hose (hoseHere.ts)
+ *   `lent:<pack>|<room>` → 🪢 how much of what it says by `took:` came out of the water of that
+ *                   other module, over a hose (water.ts lentBy)
  *   `pool:<item>` → when it was put in, in ms
  *   `was:<item>`  → what was in one that stood full and was taken out
  *   `sown:<item>:<at>` → when a plant rack first had its water, in ms (plants.ts); `at`
@@ -110,6 +112,7 @@ export function waterOf(doc: Y.Doc, free = false): OwnWater {
   const kindOf = (id: string): FurnitureKind => (layout.get(id) as { kind?: FurnitureKind } | undefined)?.kind ?? ('' as FurnitureKind);
   let all = 0;
   const pools: Array<PoolNews & { id: string }> = [];
+  const lent: Record<string, number> = Object.create(null);
   for (const [key, value] of water.entries()) {
     const [what, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
     const kind = kindOf(id);
@@ -117,12 +120,16 @@ export function waterOf(doc: Y.Doc, free = false): OwnWater {
     const isLeft = what === 'was' && (needs === 0 || water.has(`pool:${id}`));
     if ((what === 'pack' || isLeft) && isTally(value)) all += value;
     if ((what === 'took' || what === 'fuel') && isTally(value)) all -= value;
+    if (what === 'lent' && isTally(value)) {
+      const from = id.slice(id.indexOf('|') + 1);
+      lent[from] = (lent[from] ?? 0) + value;
+    }
     if (what === 'pool' && isWhen(value) && needs > 0) pools.push({ id, needs, at: value, ...(comesFirst(kind) && { first: true }), ...(isVat(kind) && { vat: true }) });
   }
   pools.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
   const tanks = waterRoom(tanksIn(doc));
   return {
-    brought: Math.max(0, all), pools: pools.map(({ id: _, ...pool }) => pool), ...(all < 0 && { owes: -all }), ...(tanks > 0 && { tanks }),
+    brought: Math.max(0, all), pools: pools.map(({ id: _, ...pool }) => pool), ...(all < 0 && { owes: -all }), ...(Object.keys(lent).length > 0 && { lent: { ...lent } }), ...(tanks > 0 && { tanks }),
     ids: pools.map(({ id }) => id),
   };
 }
@@ -167,6 +174,9 @@ export const tookOf = (pack: string): number => counted(`took:${pack}`);
 
 /** …and note all that ever did, as the pack has it. */
 export const noteTook = (pack: string, all: number): void => count(`took:${pack}`, all);
+
+/** 🪢 So much more of that came out of the water of another module. */
+export const noteLent = (pack: string, from: string, units: number): void => count(`lent:${pack}|${from}`, counted(`lent:${pack}|${from}`) + units);
 
 /** 🛢️ By what name a module's water knows what this pack's player took from it in gas cans, and
  *  poured in out of those: beside what came out of the pack itself, in the same map, which every

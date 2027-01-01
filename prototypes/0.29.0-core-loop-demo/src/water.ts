@@ -7,8 +7,8 @@
  *
  * Water comes to a module as ice, which is dug at the Silent Ring (oreRocks.ts)
  * and melts there. One unit of ice is a cubic metre of it. Nobody pours it from
- * one place into another: all that was ever brought to the modules of a station
- * is one lot, and it stands in their pools, the one that was put in first
+ * one place into another: all that was ever brought to the modules of a station,
+ * as far as hoses go between them (pipes.ts), is one lot, and it stands in their pools, the one that was put in first
  * filled first. What is over is in the water tanks outside (hullTank.ts). Only
  * plants come before every pool: they make air (plants.ts), and life support
  * "gets first priority". 🧬 Clone vats come next, once a clone takes anything
@@ -79,6 +79,9 @@ export interface WaterNews {
   /** How much more was taken out there than ever melted there: two took the same
    *  out at once. */
   owes?: number;
+  /** 🪢 Of what was taken out there, how much came out of the water of which other module, over the
+   *  hoses that went there then. */
+  lent?: Record<string, number>;
   /** How much the module's water tanks hold. */
   tanks?: number;
 }
@@ -117,12 +120,14 @@ export interface ModuleWater {
   water: WaterNews;
 }
 
-/** The water of these modules, which are joined for good, and of them the one
- *  with this id. */
-export function shareWater(modules: readonly ModuleWater[], roomId: string): WaterHere {
+/** The water of these modules, which are joined for good and have hoses between
+ *  them, and of them the one with this id. `owed`: so much less than they say they
+ *  have, as others took it from them that no hose goes to now (owedToOthers). `moved`:
+ *  how much more, or less, each of them has of its own than it says (movedIn). */
+export function shareWater(modules: readonly ModuleWater[], roomId: string, owed = 0, moved: ReadonlyMap<string, number> = new Map()): WaterHere {
   const sum = (of: (water: WaterNews) => number): number => modules.reduce((all, { water }) => all + of(water), 0);
   // Where two took the same out at once, the next ice that comes makes it good.
-  const all = sum(({ brought, owes = 0 }) => brought - owes);
+  const all = sum(({ brought, owes = 0 }) => brought - owes) - owed;
   const brought = Math.max(0, all);
   const pools = modules.flatMap(({ roomId: id, water }) => water.pools.map((pool, index) => ({ ...pool, id, index })))
     .sort((a, b) => turnOf(a) - turnOf(b) || a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : a.index - b.index));
@@ -139,15 +144,68 @@ export function shareWater(modules: readonly ModuleWater[], roomId: string): Wat
   const needs = pools.reduce((total, pool) => total + pool.needs, 0);
   const plants = pools.reduce((total, pool) => total + (pool.first ? pool.needs : 0), 0);
   const tanks = sum((water) => water.tanks ?? 0);
-  const own = Math.min(left, modules.find((m) => m.roomId === roomId)?.water.brought ?? 0);
-  const elsewhere = own < left ? modules.filter((m) => m.roomId !== roomId && m.water.brought > 0).map(({ name }) => name || 'Module') : [];
+  const hasOwn = new Map(modules.map(({ roomId: id, water: { brought: melted, owes = 0 } }) => [id, melted - owes + (moved.get(id) ?? 0)]));
+  const own = Math.min(left, Math.max(0, hasOwn.get(roomId) ?? 0));
+  const elsewhere = own < left ? modules.filter((m) => m.roomId !== roomId && hasOwn.get(m.roomId)! > 0).map(({ name }) => name || 'Module') : [];
   return { modules: modules.length, brought, needs, lacks: missing, left, tanks, room: missing + Math.max(0, tanks - left), forClones: Math.max(0, all - plants), own, elsewhere, has, wants };
+}
+
+/** How much more, or less where that is below 0, each of these modules, which are all that are joined for good, has of
+ *  its own than what melted there less what was taken out there: that counts for the one whose water it was. (If that
+ *  one has left the station, it counts for the one that took it.) */
+export function movedIn(modules: ReadonlyArray<Pick<ModuleWater, 'roomId' | 'water'>>): Map<string, number> {
+  const moved = new Map(modules.map(({ roomId }) => [roomId, 0]));
+  for (const { roomId, water: { lent = {} } } of modules) {
+    for (const [from, units] of Object.entries(lent)) {
+      if (from === roomId || !moved.has(from)) continue;
+      moved.set(from, moved.get(from)! - units);
+      moved.set(roomId, moved.get(roomId)! + units);
+    }
+  }
+  return moved;
+}
+/** …and what each has of its own by that. */
+function ownOf(modules: ReadonlyArray<Pick<ModuleWater, 'roomId' | 'water'>>): Map<string, number> {
+  const moved = movedIn(modules);
+  return new Map(modules.map(({ roomId, water: { brought, owes = 0 } }) => [roomId, brought - owes + moved.get(roomId)!]));
+}
+
+/** How much less, or more where that is below 0, one of these groups of modules has than it says, each with hoses
+ *  between its own: as others of the same station took of its water while a hose went there, or it of theirs. A hose
+ *  that is shut makes no water, and takes none over. Where nobody knows whose it was that is gone, as two took the
+ *  same at once, they stand in for each other in this order. */
+export function owedToOthers(groups: ReadonlyArray<ReadonlyArray<Pick<ModuleWater, 'roomId' | 'water'>>>, roomId: string): number {
+  const own = ownOf(groups.flat());
+  const has = groups.map((group) => ({
+    group, all: group.reduce((sum, one) => sum + own.get(one.roomId)!, 0), says: group.reduce((sum, { water: { brought, owes = 0 } }) => sum + brought - owes, 0),
+  }));
+  let lacks = has.reduce((sum, { all }) => sum + Math.max(0, -all), 0);
+  for (const { group, all, says } of has) {
+    const gives = Math.min(lacks, Math.max(0, all));
+    if (group.some((one) => one.roomId === roomId)) return says - all + gives;
+    lacks -= gives;
+  }
+  return 0;
+}
+
+/** So much is taken out in that module, of the water of this group of modules: whose that is, but for its own, which
+ *  goes first. */
+export function lentBy(modules: readonly ModuleWater[], group: ReadonlySet<string>, roomId: string, units: number): Record<string, number> {
+  const own = ownOf(modules);
+  let left = units - (group.has(roomId) ? Math.min(units, Math.max(0, own.get(roomId) ?? 0)) : 0);
+  return Object.fromEntries([...group].filter((id) => id !== roomId).sort().flatMap((id) => {
+    const gives = Math.min(left, Math.max(0, own.get(id) ?? 0));
+    left -= gives;
+    return gives > 0 ? [[id, gives]] : [];
+  }));
 }
 
 /** More than there ever is in one module: 450 racks, wall to wall, in the biggest,
  *  and tanks all over the outside. */
 const MAX_ICE = 1_000_000;
 const MAX_POOLS = 500;
+/** …and than there are modules with hoses between them. */
+const MAX_LENT = 64;
 
 const isIce = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_ICE;
 /** All that ever went in, or came out. There is no end to it: the same ice may go in
@@ -155,15 +213,28 @@ const isIce = (v: unknown): v is number => typeof v === 'number' && Number.isInt
 export const isTally = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 export const isWhen = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 
+/** …whose water was taken out: of what somebody sent, no more is looked at than there can be. */
+function cleanLent(v: object): Record<string, number> {
+  const all: Array<[string, number]> = [];
+  let looked = 0;
+  for (const from in v) {
+    if (++looked > MAX_LENT) break;
+    const units = (v as Record<string, unknown>)[from];
+    if (from.length <= 128 && isTally(units) && units > 0) all.push([from, units]);
+  }
+  return Object.fromEntries(all);
+}
+
 /** A module's word on its water as read off the wire, or undefined if it makes
  *  no sense. */
 export function cleanWater(v: unknown): WaterNews | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
-  const { brought, owes, tanks, pools } = v as Partial<WaterNews>;
+  const { brought, owes, lent, tanks, pools } = v as Partial<WaterNews>;
   if (!isIce(brought) || !Array.isArray(pools)) return undefined;
   return {
     brought,
     ...(isIce(owes) && owes > 0 && { owes }),
+    ...(typeof lent === 'object' && lent !== null && { lent: cleanLent(lent) }),
     ...(isIce(tanks) && tanks > 0 && { tanks }),
     pools: pools.slice(0, MAX_POOLS).flatMap((pool: Partial<PoolNews> | null): PoolNews[] => (
       pool && isIce(pool.needs) && isWhen(pool.at)

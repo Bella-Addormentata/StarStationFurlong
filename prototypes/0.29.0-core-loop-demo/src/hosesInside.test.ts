@@ -8,9 +8,9 @@ vi.mock('./armsTab', () => ({ hasArms: () => true }));
 
 import { buildDoorPairing } from './doorsDoc';
 import { ann, bo, build, docOf, passTo, playTanks } from './gasCanTestKit';
-import type { Hose } from './hoseLine';
+import { bareDoor, type Hose, type HoseWord } from './hoseLine';
 import { hosesOn, noteHoses } from './hosesDoc';
-import { hosesInside, hosesSectionHtml, shutInside } from './hosesInside';
+import { hosesInside, hosesSectionHtml, noHoses, shutInside } from './hosesInside';
 import { harvestIntoAtlas } from './stationAtlas';
 
 playTanks(player);
@@ -22,7 +22,7 @@ beforeEach(() => {
   build('lock');
   const dims = { cols: 1, rows: 1 };
   harvestIntoAtlas({ roomId: 'ferry', name: '<b>Ferry', dims, doors: [] });
-  harvestIntoAtlas({ roomId: 'lock', name: 'Lock', dims, doors: [{ doorId: 'east', targetSeed: buildDoorPairing(passTo('ferry')).connectedRoomAddress, farDoor: 'west' }] });
+  harvestIntoAtlas({ roomId: 'lock', name: 'Lock', dims, doors: [{ doorId: 'east', targetSeed: buildDoorPairing(passTo('ferry')).connectedRoomAddress, farDoor: 'west', transient: true }] });
 });
 
 it('says what goes where, and has a button to shut it for who may', () => {
@@ -32,8 +32,31 @@ it('says what goes where, and has a button to shut it for who may', () => {
   expect(all.map(({ id, way, isOn, mayShut }) => [id, way, isOn, mayShut])).toEqual([['hose-1', 'out', true, true], ['hose-2', null, false, true], ['hose-3', 'in', true, true]]);
   const html = hosesSectionHtml(all);
   expect(html).toMatch(/Water goes out to &lt;b&gt;Ferry\..*The one to another module hangs loose.*Fuel comes in from &lt;b&gt;Ferry\./);
+  expect(hosesSectionHtml(hosesInside(() => true).map((one) => ({ ...one, carries: 'all' as const })))).toMatch(/Fuel, water and CO₂ go out to .*Fuel, water and CO₂ come in from /);
   expect([...html.matchAll(/data-ice="([\w-]+)"/g)].map(([, id]) => id)).toEqual(['hose-1', 'hose-3']);
   expect(hosesSectionHtml(hosesInside(() => false))).not.toMatch(/<button/);
+});
+
+it('says of modules that are joined for good what they have together over it, and which has none yet', () => {
+  const dims = { cols: 1, rows: 1 };
+  const join = (...hoses: HoseWord[]): void => {
+    harvestIntoAtlas({ roomId: 'lock', name: 'Lock', dims, doors: [{ doorId: 'east', targetSeed: buildDoorPairing(passTo('ferry')).connectedRoomAddress, farDoor: 'west', transient: false }], hoses });
+    harvestIntoAtlas({ roomId: 'ferry', name: '<b>Ferry', dims, doors: [{ doorId: 'west', targetSeed: buildDoorPairing(passTo('lock')).connectedRoomAddress, farDoor: 'east', transient: false }] });
+  };
+  join();
+  expect(noHoses()).toEqual([]);
+  join(bareDoor('lock', 'ferry', 5));
+  expect(hosesSectionHtml([], noHoses())).toMatch(/⚠️ No hose goes to &lt;b&gt;Ferry yet: fit one outside, in a space suit\./);
+  on(hose());
+  expect(hosesInside(() => true)[0].way).toBe('both');
+  expect(hosesSectionHtml(hosesInside(() => true))).toMatch(/is open: water is for both\./);
+  join(bareDoor('lock', 'ferry', 5), hose());
+  expect(hosesSectionHtml([], noHoses())).toMatch(/No hose goes to &lt;b&gt;Ferry for fuel and CO₂: /);
+  // One that is shut is there.
+  on({ ...hose(), at: hose().at + 1, carries: 'all', to: null });
+  join(bareDoor('lock', 'ferry', 5), { ...hose(), at: hose().at + 1, carries: 'all', to: null });
+  expect(noHoses()).toEqual([]);
+  expect(hosesSectionHtml(hosesInside(() => true), noHoses())).toMatch(/Ferry is shut: its red wheel is outside\./);
 });
 
 it('shuts it, for who may edit this module, or fitted it', async () => {

@@ -1,10 +1,11 @@
 /**
  * 🛰️ The whole station from outside, for whoever is out there in a space suit (walkView.ts): this module and all others that the atlas knows
- * of, the tubes between them, and how far everything reaches that one can bump into.
+ * of, the tubes between them with the hoses along them, and how far everything reaches that one can bump into.
  */
 
 import * as THREE from 'three';
 import { atlasTubes, tubeBodies } from './atlasTubes';
+import { DoorHosesLook, doorHoses } from './doorHoseLook';
 import { moduleHalves } from './doorMatch';
 import { hatchesOutside } from './hatchOutside';
 import { exteriorItemBoxes } from './hull';
@@ -17,6 +18,8 @@ export interface StationOutside {
   group: THREE.Group;
   /** (A module that is whole while somebody is out there comes to them.) */
   bodies: Body[];
+  /** Every frame: 🔗 a dock's coupler that was on its way as they came out goes on. */
+  tick(): void;
   dispose(): void;
 }
 
@@ -50,9 +53,13 @@ export function stationOutside(roomId: string): StationOutside {
     group.add(tube);
     bodies.push(...tubeBodies(middle));
   }
+  const hoses = new DoorHosesLook(doorHoses(roomId, poses));
+  group.add(hoses.group);
   return {
     group, bodies,
+    tick: () => hoses.tick(),
     dispose() {
+      hoses.dispose();
       ship.dispose();
       for (const shell of others) shell.dispose();
       for (const part of [...hatches, ...tubes.map(({ tube }) => tube)]) disposeAll(part);

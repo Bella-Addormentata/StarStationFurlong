@@ -37,5 +37,5 @@ export function isOnBoth({ ends }: Pick<HoseOn, 'ends'>, spot: SpotOf): boolean 
 /** The end that it hangs on while it isn't: the first, unless that module was taken apart. */
 export const keepsTo = ({ ends }: Pick<HoseOn, 'ends'>): 0 | 1 => (ownValue(readAtlas(), ends[0].room)?.dismantledAt !== undefined ? 1 : 0);
 
-/** Are these two joined for good? Then their water and their CO₂ are the same (waterHere.ts, stationAir.ts). */
+/** Are these two joined for good? Then they have their water and their CO₂ together, where a hose goes (pipes.ts). */
 export const isJoined = (a: string, b: string): boolean => atlasComponent(readAtlas(), a).has(b);

@@ -34,7 +34,7 @@ const meshes = (group: THREE.Object3D): THREE.Mesh[] => {
 };
 const animOf = (group: THREE.Object3D): PropAnimHandle => meshes(group).map(({ userData }) => userData.propAnim as PropAnimHandle).find(Boolean)!;
 const boxOf = (group: THREE.Group): THREE.Box3 => new THREE.Box3().setFromObject(group, true);
-const grid = (gives: number): GridPower => ({ modules: [], use: 0, make: 0, shore: [], comes: 0, short: 0, hydrogen: { held: 4200, hold: 10_000, gives, most: 10_000, takes: 0, rate: 0, tanks: [] } });
+const grid = (gives: number): GridPower => ({ modules: [], use: 0, make: 0, shore: [], comes: 0, short: 0, hydrogen: { rooms: [], held: 4200, hold: 10_000, gives, most: 10_000, takes: 0, rate: 0, tanks: [] } });
 const ALL = JOBS.flatMap((job) => SIZES.map((size) => machineFor(job, size)));
 
 afterEach(() => setGridHere(null));

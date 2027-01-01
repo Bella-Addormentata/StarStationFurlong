@@ -83,12 +83,11 @@ import { sideFor } from "./swaps";
 import { findSpawnSpot, spotAhead, spotAtHand, spotFacingPlayer, spotForRug, spotOnWall, type SpawnSpot } from "./spawnSpot";
 import { bindIceFuelDoc } from "./iceFuelDoc";
 import { bindTapsDoc } from "./tapsDoc";
-import { hoseNews } from "./hoseLine";
-import { bindHosesDoc, hoseRecordsIn, subscribeHoses } from "./hosesDoc";
+import { bindHosesDoc, hoseNewsIn, subscribeHoses } from "./hosesDoc";
 import { createHoseFlow } from "./hoseFlow";
 import { hosesHere } from "./hosesHere";
 import { settleIceFuel } from "./iceFuelHere";
-import { setWaterBeside, settleWater, waterBeside } from "./waterHere";
+import { setWaterBeside, settleWater, waterBeside, waterMoved, waterOwed } from "./waterHere";
 import type { World } from "./world";
 import type { InputManager } from "./input";
 import { isFormFieldTarget } from "./typingFocus";
@@ -3605,9 +3604,9 @@ function tendPower(atOnce = false): void {
     notePowerInAtlas(atlas);
     const before = JSON.stringify(gridHere()?.shore);
     const { air, power } = airAndPowerAt(atlas, roomId, readRoomDims(), playersHere(said), Date.now());
-    setAirHere(air);
+    setAirHere(air, atlas);
     setGridHere(power);
-    setWaterBeside(waterBeside(atlas, roomId));
+    setWaterBeside(waterBeside(atlas, roomId), waterOwed(atlas, roomId), waterMoved(atlas, roomId));
     for (const gas of [hydrogenToTell(power), co2ToTell(air)]) if (gas) notePowerInAtlas(gas);
     // (What the docks' panels show of it.)
     if (JSON.stringify(gridHere()?.shore) !== before) world?.dockingSystem?.refreshPolicyUI();
@@ -4796,7 +4795,7 @@ async function joinRoomAtEpoch(
     subscribeFurniture(() => refreshExteriorView());
     // 🪢 A hose was fitted to this module, opened or taken off: the rest of the station hears of it.
     subscribeHoses(() => {
-      const news = JSON.stringify(hoseNews(hoseRecordsIn()));
+      const news = JSON.stringify(hoseNewsIn(sync.doc, boot.roomId));
       if (news === hosesTold) return;
       hosesTold = news;
       harvestStationAtlas();
@@ -8665,7 +8664,7 @@ function harvestStationAtlas(): void {
   const overwritten = deedOwner !== undefined && deedOwner !== ownerKey;
   harvestIntoAtlas({
     roomId, name, seed, dims: readRoomDims(), cupola: endCupolaWalls(), tanks: readHullTanks(), panels: readHullPanels(),
-    builds: buildNewsHere(), power: powerNewsHere(playersSaidHere(roomId)), rocks: parkedAmongRocks(sync.doc), doors, hoses: hoseNews(hoseRecordsIn(sync.doc)),
+    builds: buildNewsHere(), power: powerNewsHere(playersSaidHere(roomId)), rocks: parkedAmongRocks(sync.doc), doors, hoses: hoseNewsIn(sync.doc, roomId),
     ...(gates ?? { gates: null }),
     // null: this synced room has no verifiable owner (clears a stale one),
     // and neither has one whose id the atlas can't carry (cleanAtlasOwner

@@ -14,6 +14,7 @@ import { airNow } from './airState';
 import { gasTeller } from './gasTeller';
 import { laterWord } from './gasWords';
 import { hydrogenOut, hydrogenWords, type HydrogenWord } from './hydrogen';
+import { storeOf } from './pipes';
 import { gridHere } from './powerState';
 import { notePowerInAtlas, readAtlas } from './stationAtlas';
 import type { GridPower } from './stationPower';
@@ -26,7 +27,7 @@ const byRoom = (words: Record<string, HydrogenWord>): Record<string, { hydrogen:
 /** What to put in the atlas now, by room, as notePowerInAtlas takes it; null:
  *  nothing. */
 export function hydrogenToTell(grid: GridPower | null, now?: number, clock?: number): Record<string, { hydrogen: HydrogenWord }> | null {
-  const words = tell(grid ? [...(grid.hydrogen ? [grid.hydrogen] : []), ...(grid.docked ?? [])] : [], now, clock);
+  const words = tell(grid ? [...(grid.hydrogen ? [grid.hydrogen] : []), ...(grid.apart ?? []), ...(grid.docked ?? [])] : [], now, clock);
   return words && byRoom(words);
 }
 
@@ -40,11 +41,12 @@ export function hydrogenHere(): number | null | undefined {
 
 /** Take so many watt-hours out of them: all of that, or none (false). As takeCo2 does
  *  (co2Here.ts). */
-export function takeHydrogen(amount: number, now = Date.now()): boolean {
+export function takeHydrogen(amount: number, now = Date.now(), from?: string): boolean {
   airNow(); // (the power is worked out with it)
   const atlas = readAtlas();
-  const tanks = gridHere()?.hydrogen?.tanks.map((tank) => ({ ...tank, word: laterWord(tank.word, atlas[tank.roomId]?.hydrogen) })) ?? [];
-  const words = hydrogenOut(tanks, amount, now);
+  const grid = gridHere();
+  const tanks = storeOf(from, grid?.hydrogen, grid?.apart)?.tanks ?? [];
+  const words = hydrogenOut(tanks.map((tank) => ({ ...tank, word: laterWord(tank.word, atlas[tank.roomId]?.hydrogen) })), amount, now);
   if (!words) return false;
   notePowerInAtlas(byRoom(words));
   tell = gasTeller(hydrogenWords);
