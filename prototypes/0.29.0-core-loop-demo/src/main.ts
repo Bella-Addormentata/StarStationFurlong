@@ -434,6 +434,7 @@ import { initFares, type FareDeps } from "./faresHere";
 import { initBlueprints } from "./blueprintsHere";
 import { initFaxes, tendFaxes } from "./faxHere";
 import { faxNews } from "./faxPanel";
+import { hearPrinter } from "./printerSound";
 import { initRideGates, passFromRide } from "./rideGates";
 import { initRides, ridesNews, type RidesHere } from "./ridesApp";
 import { bindStallDoc } from "./stallDoc";
@@ -4592,7 +4593,7 @@ async function joinRoomAtEpoch(
     initRideGates({ ...toModules, playerName: getPlayerName });
     initFares(toModules);
     // 📠 And a fax comes out of a printer in another room, often one of a friend's that the player only visited: the atlas has the way there.
-    initFaxes({ passTo: async (roomId) => (await resolveOwnRoomAddress(roomId)) ?? localSeedForRoom?.(roomId) ?? null, visit: (room, change) => (room.roomId === activeBootstrap?.roomId ? toModules.visit(room, change) : faxLink.visit(room, change)), link: faxLink, nameOf: roomNameNow });
+    initFaxes({ passTo: async (roomId) => (await resolveOwnRoomAddress(roomId)) ?? localSeedForRoom?.(roomId) ?? null, visit: (room, change) => (room.roomId === activeBootstrap?.roomId ? toModules.visit(room, change) : faxLink.visit(room, change)), link: faxLink, nameOf: roomNameNow, hear: hearPrinter });
     // 📐 And a room that is built from a blueprint goes by the same rules as a piece that is put down in EDIT ROOM.
     initBlueprints({
       edits: () => canEditRoom().ok,

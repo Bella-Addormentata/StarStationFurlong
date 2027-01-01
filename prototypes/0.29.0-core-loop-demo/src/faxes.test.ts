@@ -14,7 +14,8 @@ import { kindOfPrint, printIn, type Print } from './books';
 import { MOST_FAXES, asCrateLabel, type Crate } from './crates';
 import { bindCratesDoc, cratesIn, unitsInCrates } from './cratesDoc';
 import { setRoomStateArrivedCheck } from './croupier';
-import { bindDeskGearDoc, deskGearKey, readPrinting, setDeskPlace } from './deskGearDoc';
+import { bindDeskGearDoc, deskGearKey, readDeskPlaces, readPrinting, setDeskPlace } from './deskGearDoc';
+import { DESK_ITEMS } from './deskItems';
 import { callUp, faxLine, faxesHere, faxesIn, faxesOn, forgetFaxesForTest, initFaxes, numbers, pickedNumber, printersIn, sendFax, tendFaxes, type FaxNews } from './faxHere';
 import { NO_NUMBERS, faxNews, faxTaken, faxesPart, lineWords, sentWords } from './faxPanel';
 import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
@@ -65,6 +66,9 @@ const link = {
   doc: docOf,
 } as unknown as GateLink;
 let passes: Record<string, string | null>;
+/** For how long the printer was heard, each time. */
+let heard: number[];
+const hear = (ms: number): void => void heard.push(ms);
 const visit = async ({ roomId, address }: GateRoom, change: (doc: Y.Doc) => boolean): Promise<boolean> => {
   await Promise.resolve();
   return wire.up && address === `pass-${roomId}` && wire.hears && change(rooms.get(roomId)!) && wire.says;
@@ -76,6 +80,7 @@ beforeEach(() => {
   stores.clear();
   rooms.clear();
   called = [];
+  heard = [];
   wire = { up: true, hears: true, says: true };
   passes = { bar: 'pass-bar' };
   vi.stubGlobal('navigator', {});
@@ -88,7 +93,7 @@ beforeEach(() => {
   });
   setRoomStateArrivedCheck(() => true);
   forgetFaxesForTest();
-  initFaxes({ link, visit, passTo: async (room) => passes[room] ?? null, nameOf: (room) => (room === 'bar' ? 'Bo’s <bar>' : room === 'home' ? 'Home' : '') });
+  initFaxes({ link, visit, hear, passTo: async (room) => passes[room] ?? null, nameOf: (room) => (room === 'bar' ? 'Bo’s <bar>' : room === 'home' ? 'Home' : '') });
   play(ann, { [PAPER]: 5 });
   furnish('bar');
   tendFaxes(NOW);
@@ -136,6 +141,23 @@ it('a printer counts only if it stands on a desk that is there', () => {
   expect(printersIn(doc)).toEqual([]);
 });
 
+it('a printer that two players put where others stand is where everybody sees it, and that may be in the drawer', () => {
+  const doc = enter('full');
+  writeFurnitureItem({ id: 'desk', kind: 'computer-desk', pos: { x: 0, z: 0 }, rot: 0, movable: true });
+  const gear = doc.getMap('deskGear');
+  const on = { desk: 0, drawer: 0 };
+  // (Just so, from any numbers that are always the same.)
+  let seed = 7;
+  const next = (): number => (seed = (seed * 48_271) % 2_147_483_647) / 2_147_483_647;
+  for (let i = 0; i < 50; i++) {
+    for (const item of DESK_ITEMS) gear.set(deskGearKey('desk', item), { itemId: 'desk', item, place: { at: 'desk', x: next() * 1.6 - 0.8, z: next() * 0.6 - 0.3 }, t: Math.floor(next() * 1_000) });
+    const at = readDeskPlaces('desk').printer.at;
+    expect(printersIn(doc)).toEqual(at === 'desk' ? ['desk'] : []);
+    on[at === 'desk' ? 'desk' : 'drawer'] += 1;
+  }
+  expect(Math.min(on.desk, on.drawer)).toBeGreaterThan(0);
+});
+
 describe('one goes out', () => {
   it('on a line to the room that is picked, which says how it stands', async () => {
     expect([faxLine(), pickedNumber(), await sends()]).toEqual([null, null, 'no way']);
@@ -164,7 +186,9 @@ describe('one goes out', () => {
     enter('bar');
     // It is heard to print, and who is there is told of it, once.
     expect(readPrinting('desk')).toMatchObject(PRINTS);
-    const news = tendFaxes(NOW + 1_000);
+    const from = readPrinting('desk')!.t;
+    const news = tendFaxes(from + 1_000);
+    expect([heard, tendFaxes(from + 1_500)]).toEqual([[PRINTS.ms - 1_000], []]);
     expect([news.map(faxNews), tendFaxes(NOW + 2_000)]).toEqual([['📠 A fax from Ann is in the printer here: 3 signs “Free tea”. Take it on the PACK page of your phone, or at the desk.'], []]);
     expect([faxesOn('desk').length, faxesOn('other').length, printIn(SIGN)]).toEqual([1, 0, sign]);
     // It makes no ship too heavy.
@@ -196,7 +220,26 @@ describe('one goes out', () => {
     expect([await sends(), faxLine(), readPack()[PAPER], inBar().length]).toEqual(['full', 'full', 20 - MOST_FAXES, MOST_FAXES]);
     play(bo, {});
     enter('bar');
-    expect(tendFaxes(NOW).map(faxNews)).toEqual([`📠 ${MOST_FAXES} faxes are in the printer here, from Ann. Take them on the PACK page of your phone, or at the desk.`]);
+    expect(tendFaxes(NOW + 60_000).map(faxNews)).toEqual([`📠 ${MOST_FAXES} faxes are in the printer here, from Ann. Take them on the PACK page of your phone, or at the desk.`]);
+    // (By then it is quiet.)
+    expect(heard).toEqual([]);
+  });
+
+  it('nowhere, if another room is picked while the pack is busy', async () => {
+    furnish('cafe');
+    tendFaxes(NOW);
+    enter('home');
+    passes.cafe = 'pass-cafe';
+    await call();
+    // Another tab is at the pack.
+    let free = (): void => {};
+    const busy = new Promise<void>((go) => { free = go; });
+    vi.stubGlobal('navigator', { locks: { request: async (_: string, run: () => unknown) => (await busy, run()) } });
+    const out = sends();
+    await call('cafe');
+    free();
+    expect([await out, readPack()[PAPER], inBar(), faxesIn(rooms.get('cafe')!)]).toEqual(['other', 5, [], []]);
+    expect(sentWords(await out, 'Bar')).toContain('NOTHING WAS SENT');
   });
 });
 
@@ -227,7 +270,46 @@ describe('the line breaks', () => {
     Object.assign(wire, { hears: false });
     await sends();
     const day = 86_400_000;
-    expect([await later(NOW + day), (await later(NOW + 3 * day + 1_000)).map(faxNews), await later(NOW + 9 * day)]).toEqual([[], ['📠 Your fax never got through to Bo’s <bar>, and it is lost.'], []]);
+    expect(await later(NOW + day)).toEqual([]);
+    // (Also where that room could be reached again by now: nobody is called any more.)
+    Object.assign(wire, { hears: true });
+    expect([(await later(NOW + 3 * day + 1_000)).map(faxNews), inBar(), await later(NOW + 9 * day)]).toEqual([['📠 Your fax never got through to Bo’s <bar>, and it is lost.'], [], []]);
+  });
+
+  it('and others fill the tray meanwhile: it waits for its turn', async () => {
+    play(bo, { [PAPER]: 20 });
+    await call();
+    for (let i = 1; i < MOST_FAXES; i++) await sends();
+    play(ann);
+    Object.assign(wire, { hears: false });
+    expect(await sends()).toBe('later');
+    Object.assign(wire, { hears: true });
+    play(bo);
+    await sends();
+    play(ann);
+    expect([await later(NOW + 21_000), inBar().length]).toEqual([[], MOST_FAXES]);
+    enter('bar');
+    await takeOut(inBar()[0].id);
+    enter('home');
+    expect([await later(NOW + 62_000), inBar().length]).toEqual([[{ sent: 'Bo’s <bar>' }], MOST_FAXES]);
+  });
+
+  it('what is told of one takes none of those away that another tab sends just then', async () => {
+    await call();
+    Object.assign(wire, { hears: false });
+    await sends();
+    Object.assign(wire, { hears: true });
+    const kept = (): string[] => (JSON.parse(stores.get(me.key)!.get('ssf-faxes-due') ?? '{"all":[]}') as { all: Array<{ id: string }> }).all.map(({ id }) => id);
+    const [mine] = kept();
+    vi.stubGlobal('navigator', { locks: { request: async (_: string, run: () => unknown) => {
+      // The other tab had the pack first.
+      const { all } = JSON.parse(stores.get(me.key)!.get('ssf-faxes-due')!) as { all: object[] };
+      if (kept().length === 1) stores.get(me.key)!.set('ssf-faxes-due', JSON.stringify({ all: [...all, { ...all[0], id: 'fax-other' }] }));
+      return run();
+    } } });
+    tendFaxes(NOW + 21_000);
+    await soon();
+    expect([mine !== 'fax-other', kept()]).toEqual([true, ['fax-other']]);
   });
 
   it('the way there may be another one by then, and the book of the pack may have lost it', async () => {
@@ -236,7 +318,7 @@ describe('the line breaks', () => {
     await sends();
     const ways: string[] = [];
     let knows = 'new-pass';
-    const comes = { link, nameOf: () => '', passTo: async () => knows, visit: async ({ address }: GateRoom, change: (doc: Y.Doc) => boolean) => (ways.push(address), address === 'new-pass' && change(rooms.get('bar')!)) };
+    const comes = { link, hear, nameOf: () => '', passTo: async () => knows, visit: async ({ address }: GateRoom, change: (doc: Y.Doc) => boolean) => (ways.push(address), address === 'new-pass' && change(rooms.get('bar')!)) };
     initFaxes(comes);
     expect([await later(NOW + 21_000), ways, inBar().length]).toEqual([[{ sent: 'Bo’s <bar>' }], ['new-pass'], 1]);
     Object.assign(wire, { hears: false });
@@ -259,7 +341,7 @@ describe('the line breaks', () => {
     await call();
     Object.assign(wire, { hears: false });
     await sends();
-    initFaxes({ link, passTo: async () => null, nameOf: () => '', visit: async ({ roomId }, change) => roomId === 'bar' && change(rooms.get('bar')!) });
+    initFaxes({ link, hear, passTo: async () => null, nameOf: () => '', visit: async ({ roomId }, change) => roomId === 'bar' && change(rooms.get('bar')!) });
     enter('bar');
     await later(NOW + 30_000);
     expect(faxesHere().length).toBe(1);
