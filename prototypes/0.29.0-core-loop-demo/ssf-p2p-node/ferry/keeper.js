@@ -9319,10 +9319,11 @@ ${err.toString()}`);
     return typeof t === "number" && Number.isFinite(t) && t >= 0 && t <= Date.now() + MAX_GOSSIP_SKEW_MS;
   }
   function doorGeometry(door, prior) {
+    const far = prior?.targetRoomId === door.targetRoomId ? prior : void 0;
     const okLateral = (v) => Number.isFinite(v) && Math.abs(v) <= 32 ? v : void 0;
     return {
-      farWall: normalizeWall(door.farWall) ?? prior?.farWall,
-      farLateral: okLateral(door.farLateral) ?? prior?.farLateral,
+      farWall: normalizeWall(door.farWall) ?? far?.farWall,
+      farLateral: okLateral(door.farLateral) ?? far?.farLateral,
       ...isRoomDims(door.farDims) && { farDims: door.farDims },
       wall: normalizeWall(door.wall) ?? prior?.wall,
       lateral: okLateral(door.lateral) ?? prior?.lateral

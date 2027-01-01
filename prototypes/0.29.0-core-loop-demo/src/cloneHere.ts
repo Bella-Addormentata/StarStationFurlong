@@ -20,6 +20,7 @@ import { roomStateHere } from './croupier';
 import { isOfficialRoom } from './defaultStation';
 import { PIPED, type Piped } from './hoseLine';
 import { hydrogenHere, takeHydrogen } from './hydrogenHere';
+import { airNow } from './airState';
 import { getIdentityPub } from './keypair';
 import { buildDoc, buildRoomId } from './moduleBuildDoc';
 import { keepPack, withPack } from './orePack';
@@ -104,7 +105,11 @@ export interface CloneTook {
  */
 export function payForClone(roomId: string, vat: string | null, now = Date.now()): Promise<CloneTook | null> {
   return withPack(() => {
-    const here = buildRoomId() === roomId ? cloneStoresHere() : null;
+    const stores = (): CloneStores | null => (buildRoomId() === roomId ? cloneStoresHere() : null);
+    if (!stores()) return null;
+    // (🪢 As of now: somebody may have shut a hose a moment ago.)
+    airNow();
+    const here = stores();
     if (!here) return null;
     // (🪢 It may be the tanks around a vat elsewhere that it comes out of.)
     const from = suppliesOf(readAtlas(), roomId, here.vats);

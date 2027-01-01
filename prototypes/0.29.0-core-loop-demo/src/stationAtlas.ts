@@ -2087,10 +2087,12 @@ function isGossipTime(t: unknown): t is number {
 function doorGeometry(door: SharedAtlasEntry['doors'][string], prior?: AtlasDoor): Pick<AtlasDoor, 'farWall' | 'farLateral' | 'farDims' | 'wall' | 'lateral'> {
   // Bounded like dims (F7): |lateral| ≤ 32 covers the largest room's wall run;
   // outside it, keep what we knew.
+  // (What was known of the FAR end was of the room that the door led to then.)
+  const far = prior?.targetRoomId === door.targetRoomId ? prior : undefined;
   const okLateral = (v: unknown): number | undefined => (Number.isFinite(v) && Math.abs(v as number) <= 32 ? (v as number) : undefined);
   return {
-    farWall: normalizeWall(door.farWall) ?? prior?.farWall,
-    farLateral: okLateral(door.farLateral) ?? prior?.farLateral,
+    farWall: normalizeWall(door.farWall) ?? far?.farWall,
+    farLateral: okLateral(door.farLateral) ?? far?.farLateral,
     ...(isRoomDims(door.farDims) && { farDims: door.farDims }),
     wall: normalizeWall(door.wall) ?? prior?.wall,
     lateral: okLateral(door.lateral) ?? prior?.lateral,

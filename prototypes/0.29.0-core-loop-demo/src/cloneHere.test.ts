@@ -339,6 +339,29 @@ describe('the clone that the player is now', () => {
     expect(waterOf(doc)).toMatchObject({ owes: 5 });
   });
 
+  it('🪢 takes no ice from next door where somebody shut the hose a moment ago', async () => {
+    const stored = (to: 1 | null): void => {
+      const hoses = [bareDoor('spa', 'den', 5), { id: 'hose-1', at: 6, ends: [{ room: 'spa', port: 0 }, { room: 'den', port: 1 }], carries: 'all', to }];
+      packs.set('ssf-station-atlas', JSON.stringify({
+        spa: module('spa', { ...FULL, vats: 1 }, { ...gas(word(20_000, 48_000), word(9000, 10_000)), hoses } as Partial<AtlasEntry>, 'den'),
+        den: module('den', { water: { brought: 9, pools: [] } }, {}, 'spa'),
+      }));
+    };
+    const look = (): void => {
+      const { air: airIn, power } = airAndPowerAt(readAtlas(), 'spa', { cols: 2, rows: 2 }, 1, Date.now());
+      setAirHere(airIn);
+      setGridHere(power);
+      setWaterBeside(waterBeside(readAtlas(), 'spa'), waterOwed(readAtlas(), 'spa'));
+    };
+    stored(1);
+    setAirLook(look);
+    look();
+    expect(left()).toMatchObject({ ice: 9 });
+    stored(null);
+    expect(await payForClone('spa', null)).toMatchObject({ ice: 0, co2: 8 });
+    expect([...doc.getMap('water').keys()].filter((key) => key.startsWith('took:'))).toEqual([]);
+  });
+
   it('🪢 takes all of it from around the one vat, whatever there is elsewhere', async () => {
     // The spa has gases of its own and a hose for water to the den, where the vat is; the far module has no hose at all, and plenty.
     const hoses = [bareDoor('spa', 'den', 5), { id: 'hose-1', at: 6, ends: [{ room: 'spa', port: 0 }, { room: 'den', port: 1 }], carries: 'water', to: 1 }] as AtlasEntry['hoses'];
