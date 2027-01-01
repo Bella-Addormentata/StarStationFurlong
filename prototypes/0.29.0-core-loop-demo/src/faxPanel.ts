@@ -30,7 +30,8 @@ export function lineWords(line: FaxLine | null, name: string): string {
 /** …and what became of the one that they sent. */
 export function sentWords(out: Awaited<ReturnType<typeof sendFax>>, name: string): string {
   if (out === 'sent') return `IT CAME OUT OF THE PRINTER AT ${name.toUpperCase()}`;
-  if (out === 'later') return 'THE LINE BROKE. THIS COMPUTER TRIES AGAIN BY ITSELF';
+  if (out === 'later') return 'IT HASN’T GOT THROUGH YET. THIS COMPUTER TRIES AGAIN BY ITSELF';
+  if (out === 'other') return 'YOU PICKED ANOTHER ROOM MEANWHILE, SO NOTHING WAS SENT';
   return out === 'no paper' ? 'YOUR PACK HAS NO PAPER OR INK FOR IT ANY MORE' : lineWords(out, name).replace(/\.$/, '');
 }
 

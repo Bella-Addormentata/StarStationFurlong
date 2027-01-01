@@ -16,7 +16,7 @@ import { MOST_FAXES, isFax, type Crate, type CrateLabel } from './crates';
 import { crateCountOf, crates, cratesIn, cratesVisit, noteCrateCount, writeLabel } from './cratesDoc';
 import { isMine, me, newName } from './cratesHere';
 import { roomStateHere } from './croupier';
-import { desksWithPrinter, tellPrinting } from './deskGearDoc';
+import { desksWithPrinter, readPrinting, tellPrinting } from './deskGearDoc';
 import { hasPiece, placedFurnitureIn } from './furnitureDoc';
 import type { GateLink, GateRoom } from './gateLink';
 import { keepDraft, keptDraft } from './keptDraft';
@@ -31,6 +31,8 @@ export interface FaxDeps {
   visit(room: GateRoom, change: (doc: Y.Doc) => boolean): Promise<boolean>;
   /** What a room is called, as far as this game knows. */
   nameOf(roomId: string): string;
+  /** 🔊 The printer here is at it for so long yet, ms. */
+  hear(ms: number): void;
 }
 let deps: FaxDeps | null = null;
 export const initFaxes = (all: FaxDeps | null): void => { deps = all; };
@@ -110,6 +112,8 @@ const dues = (): Due[] => {
 function keepDues(all: Due[]): void {
   inMemory = keepDraft(DUE, { all }) ? null : all;
 }
+/** (Another tab may be sending one just now.) */
+const forgetDue = (id: string): Promise<void> => withPack(() => keepDues(dues().filter((one) => one.id !== id)));
 
 /** Tell that room of it: whether it has it now. ('gone': the pack's book says nothing of it any more, so nobody can tell that room either.) */
 async function bring({ id, room, address, ms, sheets, kind, is }: Due): Promise<'there' | 'gone' | 'no answer'> {
@@ -121,27 +125,33 @@ async function bring({ id, room, address, ms, sheets, kind, is }: Due): Promise<
       const { pack, crates: known } = cratedAll();
       const mine = known.get(id);
       if (!mine) return true;
+      const isNew = oreTotal(crateCountOf(id, pack, doc).in) < oreTotal(mine.in);
+      // (The tray may have filled up since it was sent: it waits until somebody has taken some.)
+      if (isNew && faxesIn(doc).length >= MOST_FAXES) return false;
       out = 'there';
       doc.transact(() => {
         // (A second time it isn't heard to print once more.)
-        if (oreTotal(crateCountOf(id, pack, doc).in) < oreTotal(mine.in)) tellPrinting(mine.label.tray ?? '', ms, sheets, Date.now(), doc);
+        if (isNew) tellPrinting(mine.label.tray ?? '', ms, sheets, Date.now(), doc);
         writeLabel(id, mine.label, doc);
         noteCrateCount(id, pack, mine, doc);
       });
       return true;
     }).catch(() => false);
     if (!isTold) continue;
-    keepDues(dues().filter((one) => one.id !== id));
+    await forgetDue(id);
     return out;
   }
   return 'no answer';
 }
 
-/** Send so many of it to the one that is picked: 'sent' once it has come out over there, 'later' if the line broke just then, or why nothing was sent. `ms`: so long the
+/** Send so many of it to the one that is picked: 'sent' once it has come out over there, 'later' if it didn't get through just then, or why nothing was sent ('other':
+ *  another one is picked by now). `ms`: so long the
  *  printer is at it. */
-export async function sendFax(is: Print, takes: SomeOre, many: number, { ms, sheets }: { ms: number; sheets: number }, now = Date.now()): Promise<'sent' | 'later' | 'no paper' | Exclude<FaxLine, 'ready'>> {
-  const due = await withPack((): Due | 'no paper' | Exclude<FaxLine, 'ready'> => {
+export async function sendFax(is: Print, takes: SomeOre, many: number, { ms, sheets }: { ms: number; sheets: number }, now = Date.now()): Promise<'sent' | 'later' | 'other' | 'no paper' | Exclude<FaxLine, 'ready'>> {
+  const to = picked;
+  const due = await withPack((): Due | 'other' | 'no paper' | Exclude<FaxLine, 'ready'> => {
     // (They may have waited for the pack for a while.)
+    if (picked !== to) return 'other';
     const line = faxLine() ?? 'no way';
     if (line !== 'ready') return line;
     const { room, address } = picked as { room: string; address: string };
@@ -165,7 +175,7 @@ export async function sendFax(is: Print, takes: SomeOre, many: number, { ms, she
 /** When each was tried last, and how often: again after so long, and then after twice as long each time. */
 const tries = new Map<string, { at: number; times: number }>();
 const [AGAIN_MS, MOST_DOUBLED] = [20_000, 6];
-/** After so long nobody is called any more, ms. (It is still told if they come by there.) */
+/** After so long that room isn't called any more, ms. (It is still told if they come by there.) */
 const LOST_MS = 3 * 86_400_000;
 
 /** What the player was told of in this room, on which visit. */
@@ -182,12 +192,10 @@ export function tendFaxes(now = Date.now()): FaxNews[] {
   });
   if (one && deps) {
     tries.set(one.id, { at: now, times: (tries.get(one.id)?.times ?? 0) + 1 });
-    void bring(one).then((out) => {
+    const isLost = now - one.since > LOST_MS;
+    void (isLost ? forgetDue(one.id) : bring(one)).then((out) => {
       if (out === 'there') news.push({ sent: one.name });
-      else if (out === 'gone' || now - one.since > LOST_MS) {
-        keepDues(dues().filter(({ id }) => id !== one.id));
-        news.push({ lost: one.name });
-      }
+      else if (isLost || out === 'gone') news.push({ lost: one.name });
     });
   }
   const is = news;
@@ -197,6 +205,9 @@ export function tendFaxes(now = Date.now()): FaxNews[] {
   if (told.visit !== cratesVisit()) told = { visit: cratesVisit(), of: new Set() };
   const got = faxesHere().filter((fax) => !told.of.has(called(fax)));
   for (const fax of got) told.of.add(called(fax));
+  // (What came out before they came in is quiet by now.)
+  const prints = got.map(({ label }) => readPrinting(label.tray ?? '')).map((is) => (is ? Math.min(is.ms, is.t + is.ms - now) : 0));
+  if (Math.max(0, ...prints) > 0) deps?.hear(Math.max(...prints));
   const others = got.filter((fax) => !isMine(fax));
   return others.length > 0 ? [...is, { got: others }] : is;
 }

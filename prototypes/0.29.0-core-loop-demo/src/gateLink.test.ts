@@ -402,6 +402,30 @@ describe('a visit to a room that need not be on the line', () => {
     expect(far.onLine()).toEqual([]);
   });
 
+  it('goes by the way there that it is given, also where the line calls by an older one', async () => {
+    far.down.add('old');
+    const [old, now] = [{ roomId: 'hub', address: 'pass-to-old' }, room('hub')];
+    link.want([old]);
+    // Once while that still rings, and once after nobody answered.
+    const early = link.visit(now, () => true);
+    await settle();
+    expect([await early, link.state('hub'), far.calls]).toEqual([true, 'live', ['old', 'hub']]);
+    link.want([]);
+    await vi.advanceTimersByTimeAsync(WAIT_MS * 2);
+    far.calls.length = 0;
+    link.want([old]);
+    await settle();
+    expect(link.state('hub')).toBe('failed');
+    expect([await link.visit(now, () => true), far.calls]).toEqual([true, ['old', 'hub']]);
+    // And the one that is looked at goes by the newest that it was told.
+    far.down.add('hub');
+    far.cuts.at(-1)!();
+    await settle();
+    link.want([{ roomId: 'hub', address: 'pass-to-newest' }]);
+    await vi.advanceTimersByTimeAsync(RETRY_MS);
+    expect(far.calls.at(-1)).toBe('newest');
+  });
+
   it('comes to nothing where the room does not answer, and does not call it again by itself', async () => {
     far.down.add('hub');
     const change = vi.fn(() => true);
