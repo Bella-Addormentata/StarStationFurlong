@@ -1104,6 +1104,10 @@ const batchTime = (tag: string): number => {
   return Number.isFinite(t) ? t : NaN;
 };
 
+/** 📐 The ids of what is built from a blueprint (blueprintsHere.ts) begin so. */
+export const PLANNED = 'plan-';
+const isPlanned = (batch: ReadonlyArray<{ id: string }>): boolean => batch.every(({ id }) => id.startsWith(PLANNED));
+
 /**
  * ⚖️ Settle + ADD presses that raced. Two peers pressing at the same moment
  * each fit the set to the SAME room and compute the SAME coordinates; the
@@ -1128,11 +1132,21 @@ export function reconcileConcurrentAdds(): string[] {
   }
   if (batches.size < 2) return [];
   const survivors: Array<{ sigs: Set<string>; t: number }> = [];
+  const planned: typeof survivors = [];
   const losers: string[] = [];
   for (const tag of [...batches.keys()].sort()) {
     const items = batches.get(tag)!;
     const sigs = new Set(items.map((i) => i.sig));
     const t = batchTime(tag);
+    // 📐 From a blueprint one piece may be all that was missing. Of two such
+    // presses only what is there twice goes, not all of the later one.
+    if (isPlanned(items)) {
+      const early = planned.filter((s) => Math.abs(s.t - t) <= RACE_WINDOW_MS);
+      const twice = items.filter(({ sig }) => early.some((s) => s.sigs.has(sig)));
+      losers.push(...twice.map((i) => i.id));
+      planned.push({ sigs: new Set(items.filter((i) => !twice.includes(i)).map((i) => i.sig)), t });
+      continue;
+    }
     const clash = Number.isFinite(t) && survivors.some((s) => {
       if (!(Math.abs(s.t - t) <= RACE_WINDOW_MS)) return false;
       let n = 0;

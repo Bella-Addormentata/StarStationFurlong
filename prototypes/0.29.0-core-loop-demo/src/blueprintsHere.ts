@@ -13,7 +13,7 @@
 
 import { recipeFor } from './benchRecipes';
 import { MAX_BOARDS_PER_ROOM, boardKindOf, countBoards } from './boardDoc';
-import { MAX_PLAN, MOST_PIECES, asBlueprint, boxAround, movedTo, piecesOn, planBox, spotOf, turnedBox, type Blueprint, type PlanBox, type PlanRow, type PlanSpot } from './blueprints';
+import { MAX_PLAN, MOST_PIECES, asBlueprint, boxAround, movedTo, piecesOn, planBox, spotOf, turnedBox, type Blueprint, type PlanBox, type PlanPiece, type PlanRow, type PlanSpot } from './blueprints';
 import { MAX_CHALKBOARDS_PER_ROOM, countChalkboards, isChalkboardKind } from './chalkDoc';
 import { me } from './cratesHere';
 import { roomStateHere } from './croupier';
@@ -21,7 +21,7 @@ import { roomHalfExtents } from './floorPlanDoc';
 import { FURNITURE, FURNITURE_DEFS, footprintAabb, isRoomAnchoredKind, isWallMounted, wallMountBox, type FurnitureItem, type FurnitureKind, type RoomTheme } from './furniture';
 import { keepDraft, keptDraft, keptWords } from './keptDraft';
 import { buildRoomId } from './moduleBuildDoc';
-import { addAsOne, stampRoomTheme } from './roomTemplates';
+import { PLANNED, addAsOne, stampRoomTheme } from './roomTemplates';
 
 /** What main.ts does for it. */
 export interface PlanDeps {
@@ -43,10 +43,12 @@ export const mayEditHere = (): boolean => deps?.edits() === true;
 // ── What is on one ───────────────────────────────────────────────────────────
 
 /** Parts of the room itself, 📦 what has somebody's name on it, and 🧬 vats. */
+const ROOM_ITSELF: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>(['fireplace-wall', 'bar-corner', 'wall-computer']);
 const NOT_ON_IT: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
-  'fireplace-wall', 'bar-corner', 'wall-computer', 'cargo-crate', 'gas-can', 'gift-sack', 'paper-plane', 'swap-mat', 'knit-rug', 'poster', 'banner', 'guest-book', 'pallet-jack', 'vat-site', 'clone-vat',
+  ...ROOM_ITSELF, 'cargo-crate', 'gas-can', 'gift-sack', 'paper-plane', 'swap-mat', 'knit-rug', 'poster', 'banner', 'guest-book', 'pallet-jack', 'vat-site', 'clone-vat',
 ]);
-const isOnOne = (kind: FurnitureKind): boolean => !NOT_ON_IT.has(kind) && (FURNITURE_DEFS[kind].mount ?? 'interior') === 'interior' && recipeFor(kind)?.outside !== true;
+const isOutside = (kind: FurnitureKind): boolean => (FURNITURE_DEFS[kind].mount ?? 'interior') !== 'interior' || recipeFor(kind)?.outside === true;
+const isOnOne = (kind: FurnitureKind): boolean => !NOT_ON_IT.has(kind) && !isOutside(kind);
 /** …🛠️ and is it for whoever builds the room to make? */
 export const isToMake = (kind: string): boolean => recipeFor(kind) !== undefined;
 const isKind = (kind: string): kind is FurnitureKind => Object.prototype.hasOwnProperty.call(FURNITURE_DEFS, kind);
@@ -129,6 +131,12 @@ export interface Fitted {
 const isWater = (kind: FurnitureKind): boolean => FURNITURE_DEFS[kind].footprint === null && FURNITURE_DEFS[kind].obstacleBoxes !== undefined;
 const areaOf = (box: PlanBox | null): number => (box ? (box.x1 - box.x0) * (box.z1 - box.z0) : 0);
 const overlap = (a: PlanBox | null, b: PlanBox | null): boolean => a !== null && b !== null && a.x0 < b.x1 && a.x1 > b.x0 && a.z0 < b.z1 && a.z1 > b.z0;
+/** What one took up over there: as this game has that kind, if it does. The sheet is another player's word. */
+const boxOver = (was: PlanPiece): PlanBox | null => {
+  const { kind, x, z, rot } = was;
+  if (!isKind(kind) || isWater(kind)) return boxAround(was);
+  return isWallMounted(kind) ? wallMountBox(kind, { x, z }, rot) : footprintAabb(kind, { x, z }, rot);
+};
 /** How near one of the same kind has to be to be that one, m. */
 const SAME = 0.05;
 
@@ -142,7 +150,7 @@ export function fitHere(plan: Blueprint): Fitted {
   const before = [...FURNITURE];
   const isOpen = deps!.gate(!sameSize);
   // (What is biggest first: in a smaller room the rest finds its place around that, or none. 🌉 But a bridge before its river, or that cuts the room in two.)
-  const all = piecesOn(plan).map((was) => ({ was, is: movedTo(was, plan.half, half), box: boxAround(was) })).sort((a, b) => Number(b.is.kind === 'plank-bridge') - Number(a.is.kind === 'plank-bridge') || areaOf(b.box) - areaOf(a.box));
+  const all = piecesOn(plan).map((was) => ({ was, is: movedTo(was, plan.half, half), box: boxOver(was) })).sort((a, b) => Number(b.is.kind === 'plank-bridge') - Number(a.is.kind === 'plank-bridge') || areaOf(b.box) - areaOf(a.box));
   /** All in the room that is on the blueprint, and where it stood over there. */
   const stand = new Map<FurnitureItem, PlanBox | null>();
   const standing = all.map(({ is: { kind, x, z, rot }, box }) => {
@@ -164,7 +172,7 @@ export function fitHere(plan: Blueprint): Fitted {
         else toMake.set(kind, (toMake.get(kind) ?? 0) + 1);
       }
       else {
-        const item: FurnitureItem = { id: `plan-${kind}-${out.items.length}`, kind, pos: { x, z }, rot, movable: true };
+        const item: FurnitureItem = { id: `${PLANNED}${kind}-${out.items.length}`, kind, pos: { x, z }, rot, movable: true };
         // What stood in one another over there may do so here: a stool under a counter. But not in water, whose box is one around all of it, dry sand as well.
         FURNITURE.splice(0, FURNITURE.length, ...room.filter((one) => isWater(one.kind) || isWater(kind) || !overlap(stand.get(one) ?? null, box)));
         const isFull = (boardKindOf(kind) && countBoards(room) >= MAX_BOARDS_PER_ROOM) || (isChalkboardKind(kind) && countChalkboards(room) >= MAX_CHALKBOARDS_PER_ROOM);
@@ -187,8 +195,8 @@ export function fitHere(plan: Blueprint): Fitted {
 export function buildHere(plan: Blueprint): Fitted | 'not yours' | 'coming' {
   if (!deps || !roomStateHere()) return 'coming';
   if (!deps.edits()) return 'not yours';
-  // A room with nothing in it but its parts gets the look of the one on the blueprint, too.
-  const isBare = !FURNITURE.some(({ kind }) => isOnOne(kind));
+  // A room with nothing in it but its parts gets the look of the one on the blueprint, too. (🧶 One with a rug in it has its own.)
+  const isBare = FURNITURE.every(({ kind }) => ROOM_ITSELF.has(kind) || isOutside(kind));
   const fitted = fitHere(plan);
   if (fitted.items.length === 0) return fitted;
   addAsOne(fitted.items);

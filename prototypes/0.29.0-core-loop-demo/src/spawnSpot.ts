@@ -15,7 +15,7 @@ import { FURNITURE, FURNITURE_DEFS, buildSeatList, deviceFrontFor, footprintAabb
 import type { Box, FurnitureItem, Rot } from './furniture';
 import { RUG_SIZE } from './knitting';
 import { OBSTACLES } from './obstacles';
-import { GRID_SIZE, computeReachable, worldToCol, worldToRow } from './pathfinding';
+import { GRID_SIZE, computeReachable, walksAround, worldToCol, worldToRow } from './pathfinding';
 import { fliesClear, solidAhead } from './planeBuild';
 import { FARTHEST, NEAREST } from './planes';
 import { PLAYER_R } from './player';
@@ -210,8 +210,8 @@ export function findSpawnSpot(world: World, item: FurnitureItem, passes = ANYWHE
 }
 
 /** 📐 Could each of these be put where it says, one after the other? By the rules that the drop gate has for a piece in EDIT ROOM, as the room and who is in it
- *  are now, and the room's control panel makes way. Where they come into another room than they were arranged in (`anew`), somebody has to get to each that
- *  was put down before, as well. Whoever asks puts down what it says yes to. */
+ *  are now, and the room's control panel makes way. Where they come into another room than they were arranged in (`anew`), somebody has to get to each seat and
+ *  machine of theirs, too, and goes on getting there: to one seat of a sofa, at least. Whoever asks puts down what it says yes to. */
 export function placementGate(world: World, anew: boolean): (piece: FurnitureItem) => boolean {
   const player = world.getPlayer();
   const { x, z } = player.getPosition();
@@ -230,10 +230,15 @@ export function placementGate(world: World, anew: boolean): (piece: FurnitureIte
     const { seats, device } = FURNITURE_DEFS[kind];
     if (anew && (seats || device)) {
       const all = [...FURNITURE, piece];
-      const isReachable = reachableFrom(from, all.flatMap((item) => itemAabb(item) ?? FURNITURE_DEFS[item.kind].obstacleBoxes?.(item, all) ?? []));
-      const front = deviceFrontFor(kind, pos, rot, footprintAabb(kind, pos, rot), (ax, az) => isReachable({ x: ax, z: az }));
-      const fronts = [...buildSeatList([piece], (ax, az) => isReachable({ x: ax, z: az })).map((seat) => seat.front), ...(front ? [front] : [])];
-      needed.push(...fronts.filter(isReachable).map((at) => ({ x: at.x, z: at.z })));
+      const boxes = all.flatMap((item) => itemAabb(item) ?? FURNITURE_DEFS[item.kind].obstacleBoxes?.(item, all) ?? []);
+      const [isReachable, { canEndAt, isFree }] = [reachableFrom(from, boxes), walksAround(boxes)];
+      // (As seats.ts and devices.ts have them, once it all stands. 🏊 The way to a hot tub is over the bridge of the pool that it is in.)
+      const seatsOf = buildSeatList([...FURNITURE.filter((item) => item.kind === 'lazy-pool'), piece], canEndAt).filter(({ id }) => id.startsWith(`${piece.id}:`));
+      const front = deviceFrontFor(kind, pos, rot, footprintAabb(kind, pos, rot), isFree);
+      const fronts = [...seatsOf.map((seat) => seat.front), ...(front ? [front] : [])];
+      const open = fronts.filter((at) => canEndAt(at.x, at.z) && isReachable(at));
+      if (fronts.length > 0 && open.length === 0) return false;
+      needed.push(...open.map((at) => ({ x: at.x, z: at.z })));
     }
     return true;
   };

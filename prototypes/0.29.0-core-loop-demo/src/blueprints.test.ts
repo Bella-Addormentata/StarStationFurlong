@@ -30,7 +30,7 @@ import { playerFitsAt, rebuildObstacles } from './obstacles';
 import { rebakeWalkableGrid, walkCanEndAt } from './pathfinding';
 import { paintPlan, planScale } from './planPaint';
 import { buildRefusal, builtWords, fitLines, planAsks } from './planPanel';
-import { ROOM_TEMPLATES, setRoomThemeWriter, templateItemsFor } from './roomTemplates';
+import { ROOM_TEMPLATES, reconcileConcurrentAdds, setRoomThemeWriter, templateItemsFor } from './roomTemplates';
 import { SEATS, rebuildSeats } from './seats';
 import { SHEET } from './sheetKit';
 import { placementGate } from './spawnSpot';
@@ -42,6 +42,7 @@ let fox = { x: 0, z: 5 };
 const world = { getPlayer: () => ({ getSeatedSeatId: () => null, getPosition: () => fox, getFacing: () => 0 }), getRemotePlayerPositions: () => [] } as unknown as World;
 let built = 0;
 
+let here: Y.Doc;
 /** As the room is drawn. */
 function follow(): void {
   FURNITURE.splice(0, FURNITURE.length, ...[...readAllFurniture()].map(([id, { kind, x, z, rot, movable, mountParent }]): FurnitureItem => ({ id, kind, pos: { x, z }, rot, movable, ...(mountParent !== undefined && { mountParent }) })));
@@ -55,7 +56,7 @@ const piece = (kind: FurnitureKind, x = 0, z = 0, rot: FurnitureItem['rot'] = 0)
 const COMPUTER: FurnitureItem = { id: 'wall-computer', kind: 'wall-computer', pos: { x: 1.8, z: 5.97 }, rot: 2, movable: true };
 /** Another room, with a door in its west wall, its computer and these. */
 function room(items: readonly FurnitureItem[] = [], id = 'room', door = 0): void {
-  const doc = new Y.Doc();
+  const doc = here = new Y.Doc();
   bindFloorPlan(doc);
   bindDoorLayoutDoc(doc);
   bindFurnitureDoc(doc);
@@ -274,6 +275,47 @@ describe('building from one', () => {
     expect([kinds(), [...is.toMake], is.there]).toEqual([['armchair-left', 'storage-trunk'], [['storage-trunk', 1], ['bookshelf', 1]], 1]);
     expect(isToMake('storage-trunk') && !isToMake('armchair-left') && !isToMake('toString')).toBe(true);
   });
+  it('goes by what this game knows of a kind, whatever the sheet says that it takes up', () => {
+    // Apart in a room of 30 m, and in one another here: no box of theirs makes that right.
+    const box = { x0: -40, z0: -40, x1: 40, z1: 40 };
+    const is = fitted({ ...some, half: [15, 15], rows: [{ kind: 'game-table', box, at: [[13, 0, 0]] }, { kind: 'casino-booth', box, at: [[4, 0, 0]] }] });
+    expect([is.items.length, is.noRoom]).toEqual([1, 1]);
+  });
+  it('puts nothing where nobody gets to', () => {
+    // A corner of this room is shut off by what stands there.
+    const wall = [[2.5, -5.5], [2.5, -4.5], [2.5, -3.5], [2.5, -2.5], [3.5, -2.5], [4.5, -2.5], [5.5, -2.5]].map(([x, z]) => piece('lamp-table', x, z));
+    const from: Blueprint = { ...some, half: [9, 9], rows: [{ kind: 'casino-booth', at: [[7.5, -7.5, 0]] }, { kind: 'cherry-tree', at: [[7, -7, 0]] }] };
+    room(wall);
+    expect([fitted(from).noRoom, kinds().filter((kind) => kind !== 'lamp-table')]).toEqual([1, ['cherry-tree']]);
+    room(wall.slice(1));
+    expect([fitted(from).noRoom, kinds().filter((kind) => kind !== 'lamp-table')]).toEqual([0, ['casino-booth', 'cherry-tree']]);
+  });
+  it('once, where two press it at the same moment, if it is a single piece, too', () => {
+    const tree = { kind: 'cherry-tree', at: [[4, 4, 0]] as const };
+    for (const rows of [[...some.rows], [...some.rows, tree]]) {
+      room();
+      const [mine, theirs] = [new Y.Doc(), new Y.Doc()];
+      for (const doc of [mine, theirs]) Y.applyUpdate(doc, Y.encodeStateAsUpdate(here));
+      const press = (doc: Y.Doc, what: Blueprint['rows']): void => {
+        for (const bind of [bindFloorPlan, bindDoorLayoutDoc, bindFurnitureDoc]) bind(doc);
+        follow();
+        expect(buildHere({ ...some, rows: what })).toMatchObject({ noRoom: 0 });
+      };
+      press(mine, some.rows);
+      press(theirs, rows);
+      Y.applyUpdate(mine, Y.encodeStateAsUpdate(theirs));
+      Y.applyUpdate(theirs, Y.encodeStateAsUpdate(mine));
+      const left = [mine, theirs].map((doc) => {
+        bindFurnitureDoc(doc);
+        expect(reconcileConcurrentAdds()).toHaveLength(1);
+        expect(reconcileConcurrentAdds()).toEqual([]);
+        follow();
+        return layout();
+      });
+      expect(left[0]).toEqual(left[1]);
+      expect(left[0]).toEqual(['armchair-left 0 0 0', ...(rows.length > 1 ? ['cherry-tree 4 4 0'] : [])]);
+    }
+  });
   it('hangs no more boards than a room may have', () => {
     const at = [[-3, -6], [3, -6], [6, -3], [6, 3]].map(([x, z]) => snapInteriorWall('chalkboard', x, z)!).map((wall) => [Math.round(wall.x * 100) / 100, Math.round(wall.z * 100) / 100, wall.rot] as const);
     const is = fitted({ ...some, rows: [{ kind: 'chalkboard', box: { x0: -6, z0: -6, x1: 6, z1: 6 }, at }] });
@@ -287,9 +329,12 @@ describe('building from one', () => {
   it('gives a bare room the look of the one on it, and leaves that of any other', () => {
     fitted({ ...some, theme: 'casino' });
     expect(theme).toBe('casino');
-    room([piece('cherry-tree', 4, 4)]);
-    fitted({ ...some, theme: 'casino' });
-    expect(theme).toBe('interior');
+    // (🧶 With a rug in it, it isn't bare, though that is on no blueprint.)
+    for (const kind of ['cherry-tree', 'knit-rug'] as const) {
+      room([piece(kind, 4, 4)]);
+      fitted({ ...some, theme: 'casino' });
+      expect([kind, theme, kinds().includes('armchair-left')]).toEqual([kind, 'interior', true]);
+    }
   });
   it('fits into a larger and a smaller room, by the walls that it stood by', () => {
     room([piece('armchair-left', 5, 0), piece('armchair-left', -4.5, -5, 2), piece('game-table', 0, 0), piece('armchair-right', 0, 5)]);
