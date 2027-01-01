@@ -18,6 +18,7 @@
 import * as ed from '@noble/ed25519';
 import { hkdf } from '@noble/hashes/hkdf';
 import { sha512 } from '@noble/hashes/sha512';
+import { openSealed } from './sealTo';
 
 // Enable @noble's synchronous API (sign/verify/getPublicKey) by wiring the hash
 // once — the self-cert write below is simpler synchronous. Async variants exist.
@@ -107,6 +108,15 @@ export function signIdentity(bytes: Uint8Array): string {
 export function identitySecret(purpose: string): Uint8Array {
   return hkdf(sha512, getSeed(), 'ssf-identity-secret:v1', purpose, 32);
 }
+
+/**
+ * What somebody sealed to our public identity key (sealTo.ts), or null where it
+ * is for somebody else. The same key signs: that this is safe where a hash of
+ * all that is exchanged makes the keys, as sealTo does it, is shown for the
+ * same curve by E. Thormarker, "On using the same key pair for Ed25519 and an
+ * X25519 based KEM" (IACR ePrint 2021/509).
+ */
+export const openedByIdentity = (sealed: string, about: string): string | null => openSealed(getSeed(), sealed, about);
 
 /** Verify a base64url signature over bytes against a base64url public key.
  *  Refuses what verifyIdentityStrict refuses about the points: a small-order

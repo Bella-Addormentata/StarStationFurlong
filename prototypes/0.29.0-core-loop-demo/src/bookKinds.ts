@@ -49,6 +49,10 @@ export function callSheet(kind: PrintKind, one: 'poster' | 'calendar' | 'newspap
   const named = title ? ` “${plainWords(title)}”` : '';
   infos.set(kind, { kind, name: `${one}${named}`, many: `${one}s${named}`, color, css: cssFor(color) });
 }
+/** ✉️ …or anything else that is a page of its own: what one is called, and more of them. */
+export function callSlip(kind: PrintKind, name: string, many: string, color: number): void {
+  infos.set(kind, { kind, name: plainWords(name), many: plainWords(many), color, css: cssFor(color) });
+}
 /** Words in the colour of a dark cover could not be read on a panel, so they are lighter than that. */
 function cssFor(color: number): string {
   const parts = [16, 8, 0].map((shift) => (color >> shift) & 255);

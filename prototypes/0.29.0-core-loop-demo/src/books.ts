@@ -14,6 +14,9 @@
  *
  * 🖼️ A poster (posters.ts) is printed and told of in the same way, though there is nothing to bind.
  *
+ * ✉️ So is what is for somebody's pack alone, and no wall: a sealed letter (letters.ts). What a later version of the game prints this one takes
+ * along, for those who know what it is.
+ *
  * 📒 And there are recipe books, of what the author found or drew themselves (recipeBook.ts): whoever has read one can make that, too.
  *
  * A skill is each player's own word, so nobody can prove how good an author was: a book may help to learn,
@@ -22,11 +25,12 @@
  * Pure: no DOM, no docs. Pinned by books.test.ts.
  */
 
-import { callSheet, callPrint, isBook, isPages, type BookKind, type PageKind } from './bookKinds';
+import { callSheet, callPrint, callSlip, isBook, isPages, type BookKind, type PageKind } from './bookKinds';
 import { asNamed, type Named } from './crates';
 import { hash53 } from './hash53';
 import { asKnit, type Knit } from './knit';
 import { laborMsFor } from './labor';
+import { asLetter, type Letter } from './letters';
 import { printsIn, type OreCount } from './ore';
 import { peerName } from './peerName';
 import { asNews, type News } from './news';
@@ -84,6 +88,8 @@ export const MAX_TITLE = 32;
 export const plainTitle = (book: Pick<SkillBook, 'what' | 'skill' | 'vol'> | Pick<RecipeBook, 'what'>): string => (book.what === 'skill' ? `${nameOfSkill(book.skill)} ${book.vol}` : 'RECIPE BOOK');
 export const nameOfSkill = (skill: Skill): string => SKILLS.find((one) => one.skill === skill)!.name;
 
+/** ✉️ The seal on a letter. */
+const WAX = 0xa8322a;
 /** What card covers look like, by the skill. */
 export const CARD: Readonly<Record<Skill, number>> = { metalwork: 0xa8431f, assembly: 0x2f5f8f, tailoring: 0x7a3b78, electronics: 0x2f7350 };
 /** …and that of a recipe book. */
@@ -113,22 +119,40 @@ export function asBook(value: unknown): Book | null {
 // ── Books as goods ───────────────────────────────────────────────────────────
 
 /** All that comes out of the printer with something on it. */
-export type Print = Book | Sheet;
+export type Print = Book | Single;
+/** …if it is a page of its own, and there is nothing to bind: 🖼️ something for a wall, ✉️ or not. */
+export type Single = Sheet | Slip;
+/** ✉️ What nobody hangs up. */
+export type Slip = Letter;
 /** 🖼️ What is a page of its own, and goes on a wall: a poster, 📰 or a newspaper. */
 export type Sheet = Poster | News;
 export const isSheet = (print: Print): print is Sheet => print.what === 'poster' || print.what === 'news';
-const asPrint = (value: unknown): Print | null => asPoster(value) ?? asNews(value) ?? asBook(value);
+export const isSlip = (print: Print): print is Slip => print.what === 'letter';
+export const isSingle = (print: Print): print is Single => isSheet(print) || isSlip(print);
+const asPrint = (value: unknown): Print | null => asPoster(value) ?? asNews(value) ?? asLetter(value) ?? asBook(value);
 
 const known = new Map<BookKind | PageKind, Print>();
 
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
+/** Twelve letters out of all that. */
+function wordFor(text: string): string {
+  let [left, word] = [Number.parseInt(hash53(text), 16), ''];
+  for (let i = 0; i < 12; i++) [left, word] = [Math.floor(left / 26), LETTERS[left % 26] + word];
+  return word;
+}
+/** What any record is called that has come to be one since there are letters: by all that is in it, in the order of the alphabet. So who doesn't
+ *  know what it is can still tell that it is the one of that name. */
+const nameOfAny = (record: object): PageKind => `page${wordFor(JSON.stringify(inOrder(record)))}`;
+const inOrder = (value: unknown): unknown => (Array.isArray(value) ? value.map(inOrder)
+  : typeof value === 'object' && value !== null ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, is]) => [name, inOrder(is)])) : value);
+
 function nameFor(print: Print): BookKind | PageKind {
+  if (isSlip(print)) return nameOfAny(print);
   const { what, title, by } = print;
   const cover = isSheet(print) ? undefined : print.cover;
   const about = print.what === 'skill' ? [print.skill, print.vol, print.to] : print.what === 'recipes' ? [print.things] : print.what === 'news' ? [print.head, print.story, print.picture, print.day, print.market, print.jobs]
     : [print.line, print.ink, print.look, print.picture, ...(print.month === undefined ? [] : [print.month])];
-  let [left, word] = [Number.parseInt(hash53(JSON.stringify([what, ...about, title, by.key, by.name, ...(cover ? [cover === 'card' ? cover : rollOf(cover)] : [])])), 16), ''];
-  for (let i = 0; i < 12; i++) [left, word] = [Math.floor(left / 26), LETTERS[left % 26] + word];
+  const word = wordFor(JSON.stringify([what, ...about, title, by.key, by.name, ...(cover ? [cover === 'card' ? cover : rollOf(cover)] : [])]));
   return cover ? `book${word}` : `page${word}`;
 }
 
@@ -145,25 +169,46 @@ function learn(kind: BookKind | PageKind, print: Print): void {
   known.set(kind, print);
   if (print.what === 'poster') callSheet(kind, print.month === undefined ? 'poster' : 'calendar', print.title || print.line || '', dyeOf(print.ink).colors.normal);
   else if (print.what === 'news') callSheet(kind, 'newspaper', print.title, dyeOf('black').colors.pale);
+  else if (print.what === 'letter') callSlip(kind, `letter for ${print.to.name}`, `letters for ${print.to.name}`, WAX);
   else callPrint(kind, print.title, coverColors(print)[0]);
 }
 
 /** Somebody has written down that this is what is in it. Whether it is. */
 export function learnPrint(kind: unknown, value: unknown): kind is BookKind | PageKind {
   if (!isBook(kind) && !isPages(kind)) return false;
-  if (known.has(kind)) return true;
+  if (toldOf(kind)) return true;
   const print = asPrint(value);
-  if (!print || nameFor(print) !== kind) return false;
+  if (!print) return learnLater(kind, value);
+  if (nameFor(print) !== kind) return false;
   learn(kind, print);
   return true;
 }
+
+/** What this version of the game doesn't know, and a later one does: it is told of as it is, and nothing else comes of it. */
+const later = new Map<BookKind | PageKind, object>();
+const WHATS: ReadonlyArray<Print['what']> = ['skill', 'recipes', 'poster', 'news', 'letter'];
+/** As long as the record of one may be. */
+const MOST_LATER = 8_000;
+function learnLater(kind: BookKind | PageKind, value: unknown): boolean {
+  const what = (value as { what?: unknown } | null | undefined)?.what;
+  if (typeof what !== 'string' || (WHATS as readonly string[]).includes(what) || JSON.stringify(value).length > MOST_LATER || nameOfAny(value as object) !== kind) return false;
+  later.set(kind, value as object);
+  return true;
+}
+/** All that there is to tell others of one. */
+export const toldOf = (kind: BookKind | PageKind): object | null => known.get(kind) ?? later.get(kind) ?? null;
 
 /** What is on one, or null for one that nobody has told this game of… */
 export const printIn = (kind: BookKind | PageKind): Print | null => known.get(kind) ?? null;
 /** …what is in one, if it is a book… */
 export function bookIn(kind: BookKind | PageKind): Book | null {
   const print = printIn(kind);
-  return print && isSheet(print) ? null : print;
+  return print && isSingle(print) ? null : print;
+}
+/** …✉️ whether it is known to be a page of its own, which nobody binds… */
+export function isSingleIn(kind: BookKind | PageKind): boolean {
+  const print = printIn(kind);
+  return print !== null && isSingle(print);
 }
 /** …🖼️ and what is on one, if it is a poster or a newspaper. */
 export function sheetIn(kind: BookKind | PageKind): Sheet | null {

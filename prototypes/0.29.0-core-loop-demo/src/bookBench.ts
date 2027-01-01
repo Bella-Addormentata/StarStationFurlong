@@ -7,7 +7,7 @@
  */
 
 import { PAPER, isPages, type BookKind, type PageKind } from './bookKinds';
-import { bookIn, helpsWords, kindOfPrint, plainTitle, sheetIn, type Cover } from './books';
+import { bookIn, helpsWords, isSingleIn, kindOfPrint, plainTitle, type Cover } from './books';
 import { coverImage } from './coverPaint';
 import { escapeHtml as esc } from './htmlEscape';
 import { FABRIC_TAKES } from './knit';
@@ -54,8 +54,8 @@ export function copiesFor(pages: PageKind, cover: CoverOf, pack: OreCount): numb
 const copiesWords = (n: number): string => (n === 1 ? 'A COPY' : `${n} COPIES`);
 /** What a WORKBENCH has to say of it. `said`: what came of the last button, and whether that is bad news. */
 export function bookBenchHtml(pack: OreCount, said: { text: string; bad: boolean } | null): string {
-  // (🖼️ A poster is hung up as it is.)
-  const [cotton, paper, pages, rolls] = [pack.cotton, pack[PAPER] ?? 0, printsIn(pack).filter(isPages).filter((kind) => !sheetIn(kind)), rollsIn(pack).filter((kind) => knitOn(kind) !== null)];
+  // (🖼️ A poster is hung up as it is, ✉️ and a letter given away.)
+  const [cotton, paper, pages, rolls] = [pack.cotton, pack[PAPER] ?? 0, printsIn(pack).filter(isPages).filter((kind) => !isSingleIn(kind)), rollsIn(pack).filter((kind) => knitOn(kind) !== null)];
   const box = (...parts: string[]): string => `<div style="padding:9px 10px; border:1px solid rgba(212,168,75,0.35); border-radius:6px; background:rgba(212,168,75,0.07); display:flex; flex-direction:column; gap:5px;">${parts.join('')}</div>`;
   return [
     said ? panelLine(esc(said.text), said.bad ? PANEL_BAD : 'color:#2fe6a0;') : '',

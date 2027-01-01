@@ -14,7 +14,8 @@
  * this room comes back from here, and it says where else something of theirs waits (leftBehind.ts).
  *
  * Shown by showLive (machinePanel.ts), like a machine's panel; by keyboard: phoneKeys.ts.
- * 📈 The player's skills are on it, too (skills.ts), 📖 and the books in their pack, to read them (readingHere.ts).
+ * 📈 The player's skills are on it, too (skills.ts), 📖 and the books in their pack, to read them (readingHere.ts), ✉️ and their letters
+ * (lettersHere.ts).
  * What it says is pinned by packApp.test.ts.
  */
 
@@ -25,6 +26,7 @@ import { waitsThere } from './cloneTrip';
 import { CRATE_LIMIT, isCan, isCrate, isLeftBy, isSack, isShared, isShelf, mayOpen, nameOf } from './crates';
 import type { Crate, Named } from './crates';
 import { allowanceOf } from './companyStores';
+import { getContact } from './contacts';
 import { crates, subscribeCrates } from './cratesDoc';
 import { change, clothes, inHand, pack, putOnFromHand, type Clothing } from './closetHere';
 import { closetPart, notOnWords } from './closetPanel';
@@ -50,6 +52,8 @@ import { isMade, listed, noOre, oreList, oreName, oreTotal, printsIn, rollsIn, s
 import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT, inArms, packRoom, readPack } from './orePack';
 import type { Waiting } from './orePack';
+import { lettersPart, postRefusal, type OwnLetter } from './letterPanel';
+import { crateFor, letterIn, openLetter, ownLetters } from './lettersHere';
 import { earned, takePay } from './payHere';
 import { fetchPaid, paidHere } from './dealHere';
 import { phoneIsUp } from './phoneDock';
@@ -128,6 +132,9 @@ export interface PackPage {
   books: readonly OwnBook[];
   /** 🖼️ */
   posters: OwnPosters;
+  /** ✉️ Their letters, and why one isn't in a crate. */
+  letters: readonly OwnLetter[];
+  notPosted: string;
   /** 📈 How many pieces they made, of each skill, 📖 and up to which level those count twice just now. */
   pieces: Pieces;
   twice: Partial<Record<Skill, number>>;
@@ -304,10 +311,11 @@ export function packPageHtml(page: PackPage): string {
   const drawers = page.drawers.filter(({ stands, ore, owes }) => stands || oreTotal(ore) + oreTotal(owes) > 0);
   return `<div style="display:flex; flex-direction:column; gap:10px; padding:12px 14px 16px; font-family:monospace; color:#d4a84b;">${[
     panelBar('YOUR PACK', `${held} / ${PACK_LIMIT}`, held / PACK_LIMIT, '#2fe6a0'),
-    ...kindsIn(pack).filter(({ kind }) => pack[kind] > 0 && !isBook(kind) && !page.posters.own.some((one) => one.kind === kind)).map((info) => panelLine(`◆ ${pack[info.kind]} ${oreName(info, pack[info.kind])}`, `color:${info.css};`)),
+    ...kindsIn(pack).filter(({ kind }) => pack[kind] > 0 && !isBook(kind) && ![...page.posters.own, ...page.letters].some((one) => one.kind === kind)).map((info) => panelLine(`◆ ${pack[info.kind]} ${oreName(info, pack[info.kind])}`, `color:${info.css};`)),
     yarnPart(page),
     rollPart(page),
     booksPart(page),
+    lettersPart(page.letters, page.notPosted),
     postersPart(page.posters),
     held > 0 ? '' : panelLine(`It is empty. Ore is dug ${whereToDig()}.`),
     ...left.map((crate) => leftCard(crate, page)),
@@ -379,10 +387,13 @@ let deps: PackAppDeps;
 let refused = '';
 let notGiven = '';
 let noMat = '';
+let notPosted = '';
 /** 🧶 The roll that they pressed once to unravel. */
 let ravels = '';
 /** 📰 The poster or newspaper that they look at from close by. */
 let looks: PageKind | '' = '';
+/** ✉️ The letter that lies open. */
+let open: PageKind | '' = '';
 let amount: Amount = 10;
 /** The key of whom the player gives something to. */
 let to: string | null = null;
@@ -414,6 +425,18 @@ function posters(): OwnPosters {
   return { own: known(ownPosters().map((kind) => ({ kind, copies: pack[kind] }))), down: known(takenDown()), hangs: deps.hangsPosters(), looks, now: Date.now() };
 }
 
+function letters(people: readonly Named[]): OwnLetter[] {
+  const [pack, own] = [readPack(), getIdentityPub()];
+  return ownLetters().map((kind) => {
+    const letter = letterIn(kind)!;
+    const { to, by } = letter;
+    return {
+      kind, letter, copies: pack[kind], mine: to.key === own, ...(open === kind && { open: { is: openLetter(kind) } }), known: by.key === own || getContact(by.key) !== undefined,
+      here: people.some(({ key }) => key === to.key),
+    };
+  });
+}
+
 function page(): PackPage {
   const [people, room] = [deps.people(), deps.left()];
   const whom = friend(people);
@@ -421,7 +444,7 @@ function page(): PackPage {
     pack: readPack(), paws: inPaws(), ravels: ravels !== '' && ravels === inPaws(), lays: deps.laysRugs(), arms: inArms(), people, to: whom, amount, gives: (kind) => (whom ? givable(whom.key, kind, () => room) : 0), left: room,
     swaps: swaps().filter(({ out, lie, waits }) => out || [lie, waits].some(({ a, b }) => oreTotal(a) + oreTotal(b) > 0)), noMat,
     crates: crates(), bays: bayNumbers(), along: takenAlong().map((one) => freightWords({ kind: 'took', ...one }, getIdentityPub())), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), share: deps.editsRoom() ? roomsShare().ore : noOre(), earned: earned(), paid: paidHere(),
-    clothes: clothes(), hand: inHand(), waits: waitingHere(), elsewhere: waitElsewhere(), books: ownBooks(), posters: posters(), twice: Object.fromEntries(SKILLS.flatMap(({ skill }) => { const at = twiceAt(skill, levelOf(piecesOf(skill))); return at ? [[skill, at.to]] : []; })),
+    clothes: clothes(), hand: inHand(), waits: waitingHere(), elsewhere: waitElsewhere(), books: ownBooks(), posters: posters(), letters: letters(people), notPosted, twice: Object.fromEntries(SKILLS.flatMap(({ skill }) => { const at = twiceAt(skill, levelOf(piecesOf(skill))); return at ? [[skill, at.to]] : []; })),
     pieces: { metalwork: piecesOf('metalwork'), assembly: piecesOf('assembly'), tailoring: piecesOf('tailoring'), electronics: piecesOf('electronics') }, me: getIdentityPub(), mayTake: (crate) => allowanceOf(crate).day > 0, mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
   };
 }
@@ -429,7 +452,7 @@ function page(): PackPage {
 async function press(what: string): Promise<void> {
   const [verb, of] = [what.slice(0, what.indexOf(':')), what.slice(what.indexOf(':') + 1)];
   const wasRavels = ravels;
-  refused = notGiven = noMat = ravels = '';
+  refused = notGiven = noMat = notPosted = ravels = '';
   if (verb === 'hold') takeInPaws(isMade(of) ? of : null);
   else if (verb === 'read' && isBook(of)) {
     readBook(of);
@@ -451,6 +474,18 @@ async function press(what: string): Promise<void> {
     else deps.done(HUNG);
   }
   else if (verb === 'look' && isPages(of)) looks = looks === of ? '' : of;
+  else if (verb === 'open' && isPages(of)) open = open === of ? '' : of;
+  else if (verb === 'hand' && isPages(of)) {
+    const whom = deps.people().find(({ key }) => key === letterIn(of)?.to.key);
+    const given = whom ? await give(whom, of, 1, () => deps.left(), deps.findFor(whom)) : 0;
+    if (typeof given === 'string') notPosted = given === 'unsaved' ? moveRefusal(given) : outRefusal(given, 'sack');
+    else if (given < 1) notPosted = whom ? `Your sack for ${esc(whom.name)} is full.` : 'They are not here any more.';
+  }
+  else if (verb === 'post' && isPages(of)) {
+    const put = await crateFor(of, deps.find, deps.left);
+    if (typeof put === 'string') notPosted = postRefusal(put);
+    else deps.toCrate(put.id);
+  }
   else if (verb === 'unhang') {
     const out = await takeAll(of, isMine);
     if (typeof out === 'string') refused = moveRefusal(out);
@@ -507,8 +542,8 @@ async function press(what: string): Promise<void> {
 export function renderPackApp(host: HTMLElement, by: PackAppDeps, whom: string | null = null): void {
   deps = by;
   to = whom;
-  looks = '';
-  refused = notGiven = noMat = '';
+  looks = open = '';
+  refused = notGiven = noMat = notPosted = '';
   if (show) {
     show();
     return;
