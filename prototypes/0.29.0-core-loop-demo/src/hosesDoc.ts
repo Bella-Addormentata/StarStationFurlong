@@ -56,7 +56,12 @@ export function hoseNewsIn(doc: Y.Doc, room: string): HoseWord[] {
     const to = door.paired ? roomOf(door.connectedRoomAddress) : '';
     return to ? [doorHoseId(room, to)] : [];
   });
-  return hoseNews(hoseRecordsIn(doc), new Set(beside));
+  // (That one of these isn't there is read by its name, however much else is down.)
+  const bare = new Map(beside.flatMap((id) => {
+    const record = asHoseRecord(doc.getMap('hoses').get(id));
+    return record?.id === id ? [[id, record] as const] : [];
+  }));
+  return hoseNews([...bare.values(), ...hoseRecordsIn(doc).filter(({ id }) => !bare.has(id))], new Set(beside));
 }
 /** Those that are on it: `room` is what it is called. */
 export const hosesOn = (room: string, doc: Y.Doc | null = boundDoc): Hose[] => hangingOf(hoseRecordsIn(doc)).filter((hose) => endOn(hose, room) !== null);

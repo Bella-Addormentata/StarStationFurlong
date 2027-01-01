@@ -8,7 +8,7 @@ import { airAndPowerAt } from './stationAir';
 import type { AtlasDoor, AtlasEntry } from './stationAtlas';
 import { gridPowerAt } from './stationPower';
 import { owedToOthers, shareWater, type WaterNews } from './water';
-import { waterBeside, waterOwed } from './waterHere';
+import { waterBeside, waterMoved, waterOwed } from './waterHere';
 
 const SMALL = { cols: 1, rows: 1 };
 
@@ -78,7 +78,7 @@ describe('which modules have hoses between them', () => {
 describe('what goes only there', () => {
   const water = (brought: number, needs = 0, owes = 0): Partial<AtlasEntry> => ({ power: { use: 0, make: 0, water: { brought, pools: needs ? [{ needs, at: 1 }] : [], ...(owes && { owes }) } } as PowerNews });
   const waterAt = (atlas: Record<string, AtlasEntry>, id: string) =>
-    shareWater([...waterBeside(atlas, id), { roomId: id, water: (atlas[id].power as PowerNews).water! }], id, waterOwed(atlas, id));
+    shareWater([...waterBeside(atlas, id), { roomId: id, water: (atlas[id].power as PowerNews).water! }], id, waterOwed(atlas, id), waterMoved(atlas, id));
   it('is the water', () => {
     const more = { hub: water(10), lab: water(3, 30), den: water(0) };
     expect(waterAt(row({}, more), 'lab')).toMatchObject({ modules: 3, brought: 13, has: [13] });
@@ -96,6 +96,8 @@ describe('what goes only there', () => {
     const wet = (news: Partial<WaterNews>): Partial<AtlasEntry> => ({ power: { use: 0, make: 0, water: { brought: 0, pools: [], ...news } } as PowerNews });
     const left = (lab: Partial<WaterNews>, hoses: HoseWord[] = [BARE]): number[] => {
       const atlas = row({ hub: hoses }, { hub: wet({ brought: 10 }), lab: wet(lab), den: wet({}) });
+      // (All of its own can be taken out again in either.)
+      if (hoses.length > 0) for (const id of ['hub', 'lab']) expect(waterAt(atlas, id)).toMatchObject({ own: waterAt(atlas, id).left, elsewhere: [] });
       return ['hub', 'lab'].map((id) => waterAt(atlas, id).left);
     };
     // A clone in the lab took 4 while the hose was open…

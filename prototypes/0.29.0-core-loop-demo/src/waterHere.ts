@@ -15,12 +15,13 @@ import { drawIce, drawnFor, meltedFor, packRoom, readPack, spendIce, splitFor, w
 import { cleanPower } from './power';
 import { pipedGroups } from './pipes';
 import { atlasComponent, ownValue, type AtlasEntry } from './stationAtlas';
-import { lentBy, owedToOthers, shareWater, type ModuleWater, type WaterHere } from './water';
+import { lentBy, movedIn, owedToOthers, shareWater, type ModuleWater, type WaterHere } from './water';
 import { fuelledOf, meltedOf, noteFuelled, noteMelted, noteSown, noteTook, ownWater, tookOf, type OwnWater } from './waterDoc';
 
 let others: readonly ModuleWater[] = [];
 let owed = 0;
-let last: { own: OwnWater; others: readonly ModuleWater[]; owed: number; is: WaterHere } | null = null;
+let moved: ReadonlyMap<string, number> = new Map();
+let last: { own: OwnWater; others: readonly ModuleWater[]; owed: number; moved: ReadonlyMap<string, number>; is: WaterHere } | null = null;
 
 const groupsOf = (atlas: Record<string, AtlasEntry>, roomId: string): ModuleWater[][] => pipedGroups(atlas, atlasComponent(atlas, roomId), 'water')
   .map((group) => group.map((id) => ({ roomId: id, name: ownValue(atlas, id)?.name, water: cleanPower(ownValue(atlas, id)?.power)?.water ?? { brought: 0, pools: [] } })));
@@ -34,6 +35,9 @@ export const waterBeside = (atlas: Record<string, AtlasEntry>, roomId: string): 
  *  hose goes now (water.ts owedToOthers). */
 export const waterOwed = (atlas: Record<string, AtlasEntry>, roomId: string): number => owedToOthers(groupsOf(atlas, roomId), roomId);
 
+/** …and how much more or less of its own each module of the station has than it says (water.ts movedIn). */
+export const waterMoved = (atlas: Record<string, AtlasEntry>, roomId: string): Map<string, number> => movedIn(groupsOf(atlas, roomId).flat());
+
 /** 🪢 So much is taken out here, of what there is where hoses go to from that module: how much of it came from which
  *  other one (water.ts lentBy). */
 export function lentHere(atlas: Record<string, AtlasEntry>, from: string, units: number): Record<string, number> {
@@ -44,16 +48,17 @@ export function lentHere(atlas: Record<string, AtlasEntry>, from: string, units:
 }
 
 /** …as last read; none out of a room. */
-export function setWaterBeside(next: readonly ModuleWater[], nextOwed = 0): void {
+export function setWaterBeside(next: readonly ModuleWater[], nextOwed = 0, nextMoved: ReadonlyMap<string, number> = new Map()): void {
   if (JSON.stringify(next) !== JSON.stringify(others)) others = next;
   owed = nextOwed;
+  if (JSON.stringify([...nextMoved]) !== JSON.stringify([...moved])) moved = nextMoved;
 }
 
 export function waterHere(): WaterHere {
   const own = ownWater();
-  if (last?.own !== own || last.others !== others || last.owed !== owed) {
+  if (last?.own !== own || last.others !== others || last.owed !== owed || last.moved !== moved) {
     const roomId = buildRoomId();
-    last = { own, others, owed, is: shareWater([...others, { roomId, water: own }], roomId, owed) };
+    last = { own, others, owed, moved, is: shareWater([...others, { roomId, water: own }], roomId, owed, moved) };
   }
   return last.is;
 }

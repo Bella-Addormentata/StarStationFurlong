@@ -367,6 +367,33 @@ describe('the station', () => {
     expect([fuel(), line.wanted]).toEqual([150, []]);
   });
 
+  it('🪢 gets none through a module in between whose hose was shut after it gave', async () => {
+    moduleOf(ann, 'gate', 2, 150);
+    moduleOf(ann, 'depot', 2, 150);
+    moduleOf(ann, 'cellar', 9, 700);
+    for (const id of ['cellar', 'depot', 'gate']) look(id);
+    const on = (id: string, ...to: string[]) => harvestIntoAtlas({ roomId: id, name: id, doors: to.map((one) => ({ doorId: `d:${one}`, targetSeed: passTo(one), farDoor: `d:${id}` })) });
+    on('gate', 'depot');
+    on('depot', 'gate', 'cellar');
+    on('cellar', 'depot');
+    switchOn('gate', 'south');
+    const none = bareDoor('gate', 'depot', 5);
+    const hose = { id: 'hose-1', at: 9, by: ann, ends: [{ room: 'gate', port: 0 }, { room: 'depot', port: 1 }], carries: 'all' } as const;
+    for (const id of ['gate', 'depot']) noteHoses(docOf(id), [none, { ...hose, to: 0 }]);
+    goTo('ship');
+    writeFuelLevel(0, 300);
+    line.mute.add('cellar');
+    dock(500);
+    await seconds(5);
+    const was = fuel();
+    expect([was < 300, line.calls]).toEqual([true, expect.arrayContaining(['gate', 'depot', 'cellar'])]);
+    // (Only the one in between has heard of that.)
+    noteHoses(docOf('depot'), [{ ...hose, at: 10, to: null }]);
+    line.mute.clear();
+    await seconds(5);
+    expect([fuel(), line.wanted]).toEqual([was, []]);
+  });
+
   it('is done with where none of its modules has any, though some don’t answer', async () => {
     moduleOf(ann, 'gate', 1);
     look('gate');

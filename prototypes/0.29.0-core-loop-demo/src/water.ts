@@ -122,8 +122,9 @@ export interface ModuleWater {
 
 /** The water of these modules, which are joined for good and have hoses between
  *  them, and of them the one with this id. `owed`: so much less than they say they
- *  have, as others took it from them that no hose goes to now (owedToOthers). */
-export function shareWater(modules: readonly ModuleWater[], roomId: string, owed = 0): WaterHere {
+ *  have, as others took it from them that no hose goes to now (owedToOthers). `moved`:
+ *  how much more, or less, each of them has of its own than it says (movedIn). */
+export function shareWater(modules: readonly ModuleWater[], roomId: string, owed = 0, moved: ReadonlyMap<string, number> = new Map()): WaterHere {
   const sum = (of: (water: WaterNews) => number): number => modules.reduce((all, { water }) => all + of(water), 0);
   // Where two took the same out at once, the next ice that comes makes it good.
   const all = sum(({ brought, owes = 0 }) => brought - owes) - owed;
@@ -143,24 +144,30 @@ export function shareWater(modules: readonly ModuleWater[], roomId: string, owed
   const needs = pools.reduce((total, pool) => total + pool.needs, 0);
   const plants = pools.reduce((total, pool) => total + (pool.first ? pool.needs : 0), 0);
   const tanks = sum((water) => water.tanks ?? 0);
-  const own = Math.min(left, modules.find((m) => m.roomId === roomId)?.water.brought ?? 0);
-  const elsewhere = own < left ? modules.filter((m) => m.roomId !== roomId && m.water.brought > 0).map(({ name }) => name || 'Module') : [];
+  const hasOwn = new Map(modules.map(({ roomId: id, water: { brought: melted, owes = 0 } }) => [id, melted - owes + (moved.get(id) ?? 0)]));
+  const own = Math.min(left, Math.max(0, hasOwn.get(roomId) ?? 0));
+  const elsewhere = own < left ? modules.filter((m) => m.roomId !== roomId && hasOwn.get(m.roomId)! > 0).map(({ name }) => name || 'Module') : [];
   return { modules: modules.length, brought, needs, lacks: missing, left, tanks, room: missing + Math.max(0, tanks - left), forClones: Math.max(0, all - plants), own, elsewhere, has, wants };
 }
 
-/** What each of these modules, which are joined for good, has of its own: what melted there, less what was taken
- *  out, and that counts for the one that it came from. (If that one has left the station, or never had so much, it
- *  counts for the one that took it.) */
-function ownOf(modules: ReadonlyArray<Pick<ModuleWater, 'roomId' | 'water'>>): Map<string, number> {
-  const own = new Map(modules.map(({ roomId, water: { brought, owes = 0 } }) => [roomId, brought - owes]));
+/** How much more, or less where that is below 0, each of these modules, which are all that are joined for good, has of
+ *  its own than what melted there less what was taken out there: that counts for the one whose water it was. (If that
+ *  one has left the station, it counts for the one that took it.) */
+export function movedIn(modules: ReadonlyArray<Pick<ModuleWater, 'roomId' | 'water'>>): Map<string, number> {
+  const moved = new Map(modules.map(({ roomId }) => [roomId, 0]));
   for (const { roomId, water: { lent = {} } } of modules) {
     for (const [from, units] of Object.entries(lent)) {
-      if (from === roomId || !own.has(from)) continue;
-      own.set(from, own.get(from)! - units);
-      own.set(roomId, own.get(roomId)! + units);
+      if (from === roomId || !moved.has(from)) continue;
+      moved.set(from, moved.get(from)! - units);
+      moved.set(roomId, moved.get(roomId)! + units);
     }
   }
-  return own;
+  return moved;
+}
+/** …and what each has of its own by that. */
+function ownOf(modules: ReadonlyArray<Pick<ModuleWater, 'roomId' | 'water'>>): Map<string, number> {
+  const moved = movedIn(modules);
+  return new Map(modules.map(({ roomId, water: { brought, owes = 0 } }) => [roomId, brought - owes + moved.get(roomId)!]));
 }
 
 /** How much less, or more where that is below 0, one of these groups of modules has than it says, each with hoses

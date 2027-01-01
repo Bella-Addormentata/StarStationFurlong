@@ -177,6 +177,30 @@ describe('another station', () => {
     expect(cloneStoresOf(copyOf({}, ...modules), 'den', NOW)).toEqual({ vats: 1, full: 0, ice: 7, co2: 4, hydrogen: 3500 });
   });
 
+  it('🪢 has the ice that just melted in the room itself, also where it is the vat next door that it goes by', () => {
+    const wet = [bareDoor('den', 'lab', 5), { id: 'hose-1', at: 6, ends: [{ room: 'den', port: 0 }, { room: 'lab', port: 1 }], carries: 'water', to: 1 }] as AtlasEntry['hoses'];
+    const doc = copyOf({},
+      module('den', { ...FULL, water: { brought: 1, pools: [] } }, { hoses: wet }, 'lab'),
+      module('lab', { ...FULL, vats: 1, water: { brought: 2, pools: [] } }, gas(word(9_000, 48_000), word(6000, 10_000)), 'den'));
+    doc.getMap('water').set('pack:start', 4);
+    expect(cloneStoresOf(doc, 'den', NOW)).toEqual({ vats: 1, full: 0, ice: 6, co2: 9, hydrogen: 6000 });
+  });
+
+  it('🪢 is read with where its modules stand, by a game that was never there: a hose that is too short brings nothing', () => {
+    /** The lab is on the den's east side, and the hose goes between their far ends. */
+    const at = (cols: number): Y.Doc => {
+      const joined = (one: string, other: string, wall: string, more: Partial<AtlasEntry>): AtlasEntry => ({
+        ...module(one, { ...FULL, vats: one === 'lab' ? 1 : 0, water: { brought: 3, pools: [] } }, more), dims: { cols, rows: 1 },
+        doors: { d: { targetRoomId: other, targetSeed: '', farDoor: 'd', wall, lateral: 0 } } as unknown as AtlasEntry['doors'],
+      });
+      const hoses = [bareDoor('den', 'lab', 5), { id: 'hose-1', at: 6, ends: [{ room: 'den', port: 0 }, { room: 'lab', port: 2 }], carries: 'water', to: 1 }] as AtlasEntry['hoses'];
+      const doc = copyOf({}, joined('den', 'lab', 'x+', { hoses }), joined('lab', 'den', 'x-', {}));
+      doc.getMap('water').set('pack:start', 3);
+      return doc;
+    };
+    expect([1, 3].map((cols) => cloneStoresOf(at(cols), 'den', NOW).ice)).toEqual([6, 3]);
+  });
+
   it('has what its tanks hold by now, and what its plants leave', () => {
     const doc = copyOf({ rack: 'plant-rack', vat: 'clone-vat' }, module('den', FULL, gas(word(0, 48_000), word(1000, 10_000, 500))));
     doc.getMap('water').set('pack:start', 40);

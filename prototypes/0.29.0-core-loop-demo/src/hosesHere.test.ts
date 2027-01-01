@@ -96,6 +96,12 @@ describe('fitting one', () => {
     writeDoorRecordTo(docOf('ferry'), 'north', buildDoorPairing(passTo('shuttle'), { farDoor: 'south' }));
     const news = hoseNewsIn(docOf('ferry'), 'ferry');
     expect([news[0], news.length < 60]).toEqual([bareDoor('shuttle', 'ferry', T), true]);
+    // …more than are ever read, and that one the last of them.
+    const full = new Y.Doc();
+    for (let i = 0; i < 400; i++) full.getMap('hoses').set(bareDoor('ferry', `was-${i}`, 1).id, bareDoor('ferry', `was-${i}`, 1));
+    full.getMap('hoses').set(bareDoor('ferry', 'shuttle', T).id, bareDoor('ferry', 'shuttle', T));
+    writeDoorRecordTo(full, 'north', buildDoorPairing(passTo('shuttle'), { farDoor: 'south' }));
+    expect(hoseNewsIn(full, 'ferry')[0]).toEqual(bareDoor('shuttle', 'ferry', T));
   });
   it('counts what came out of the crate also where this game was cut off right after it was written down', async () => {
     const copy = new Y.Doc();

@@ -63,11 +63,14 @@ export function cloneStoresOf(doc: Y.Doc, roomId: string, now = Date.now()): Clo
   const from = suppliesOf(atlas, roomId, vats.length);
   // (How big the room is, and who is in it, matters for its air, not for what is in the tanks.)
   const { air, power } = airAndPowerAt(atlas, from, { cols: 2, rows: 2 }, 0, now);
-  const water = from === roomId ? waterOf(doc) : cleanPower(ownValue(atlas, from)?.power)?.water ?? { brought: 0, pools: [] };
+  // (Of this room's own water its records know more than what the station last heard of it.)
+  const here = ownValue(atlas, roomId) ?? { roomId, name: '', doors: {}, lastSeen: 0 };
+  const wet = { ...atlas, [roomId]: { ...here, power: { use: 0, make: 0, ...cleanPower(here.power), water: waterOf(doc) } } };
+  const water = cleanPower(ownValue(wet, from)?.power)?.water ?? { brought: 0, pools: [] };
   return {
     vats: vats.length + beside.reduce((sum, id) => sum + (cleanPower(atlas[id]?.power)?.vats ?? 0), 0),
     full: full.length,
-    ice: shareWater([...waterBeside(atlas, from), { roomId: from, water }], from, waterOwed(atlas, from)).forClones,
+    ice: shareWater([...waterBeside(wet, from), { roomId: from, water }], from, waterOwed(wet, from)).forClones,
     co2: air?.co2?.hold ? wholeCo2(air.co2.held) : 0,
     hydrogen: power?.hydrogen?.hold ? power.hydrogen.held : 0,
   };

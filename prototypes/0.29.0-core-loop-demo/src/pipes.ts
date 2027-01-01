@@ -14,17 +14,26 @@
 
 import { moduleHalves } from './doorMatch';
 import { PIPED, doorHoseId, hangingOf, isBare, kindsOf, links, placed, portsOf, reaches, type HoseEnd, type HoseOn, type HoseWord, type Piped, type PortAt } from './hoseLine';
-import { atlasAdjacency, atlasComponent, atlasPoses, ownValue, type AtlasEntry } from './stationAtlas';
+import { atlasAdjacency, atlasComponent, atlasPoses, ownValue, type AtlasEntry, type AtlasPose } from './stationAtlas';
 
 type Atlas = Record<string, AtlasEntry>;
 
 const wordsOf = (atlas: Atlas, rooms: readonly string[]): HoseWord[] => rooms.flatMap((room): readonly HoseWord[] => ownValue(atlas, room)?.hoses ?? []);
 
+/** Where the modules stand around that one. (Somebody else's station may say what makes no sense: then nobody knows.) */
+function around(atlas: Atlas, room: string): AtlasPose[] {
+  try {
+    return atlasPoses(atlas, room, { reverse: true });
+  } catch {
+    return [];
+  }
+}
+
 /** Those that are on, but for the ones whose ends have come too far apart since, as a module got longer. (Where nobody knows where the two stand,
  *  whoever fitted it did.) */
 function hanging(atlas: Atlas, words: readonly HoseWord[]): HoseOn[] {
   return hangingOf(words).filter(({ ends: [a, b] }) => {
-    const poses = atlasPoses(atlas, a.room, { reverse: true });
+    const poses = around(atlas, a.room);
     const port = ({ room, port: no }: HoseEnd): PortAt | undefined => {
       const pose = poses.find(({ roomId }) => roomId === room);
       return pose && placed(portsOf(moduleHalves(pose.dims), pose.cupola)[no], pose);

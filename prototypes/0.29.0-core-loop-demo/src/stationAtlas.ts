@@ -1239,6 +1239,7 @@ export function withSharedAtlasOf(
           targetRoomId: door.targetRoomId,
           segments: door.segments,
           farDoor: door.farDoor,
+          ...doorGeometry(door, out[rid]?.doors[d]),
           ...(typeof door.transient === 'boolean' ? { transient: door.transient } : {}),
         };
         kept++;
@@ -1255,6 +1256,9 @@ export function withSharedAtlasOf(
           ...(gates ? { gates } : value.gatesUnknown === true ? { gatesUnknown: true as const } : {}),
           ...laterWords(value),
           ...hosesSpread(value.hoses),
+          // (Which of those reach goes by where the modules stand, and how big they are.)
+          ...(value.dims && { dims: value.dims }),
+          ...cupolaSpread(value.cupola && cleanCupola(value.cupola)),
           lastSeen: value.updatedAt,
         };
       } else {
@@ -1277,6 +1281,8 @@ export function withSharedAtlasOf(
           ...laterWords(prior, value),
           // 🪢 What of it hoses let through goes by these (pipes.ts).
           ...hosesSpread(newer ? value.hoses ?? prior.hoses : prior.hoses ?? value.hoses),
+          dims: newer ? value.dims ?? prior.dims : prior.dims ?? value.dims,
+          ...cupolaSpread(newer ? (value.cupola && cleanCupola(value.cupola)) ?? prior.cupola : prior.cupola ?? (value.cupola && cleanCupola(value.cupola))),
           // (As new as what it took in: of several docs read one after
           // another, an older one's copy does not undo a newer one's.)
           lastSeen: Math.max(prior.lastSeen, value.updatedAt),
@@ -2071,6 +2077,26 @@ function isGossipTime(t: unknown): t is number {
   return typeof t === 'number' && Number.isFinite(t) && t >= 0 && t <= Date.now() + MAX_GOSSIP_SKEW_MS;
 }
 
+/** 🧭 Wall/lateral drive GEOMETRY straight into the exterior renderer, 🪢 and into
+ *  which hoses reach (pipes.ts), and arrive from a peer — exact wall names and a
+ *  finite lateral or they are dropped to "unknown" (the renderer's honest
+ *  fallback). Same discipline as dims. Preserved from `prior` on a miss so gossip
+ *  from an OLD client cannot erase geometry a NEW one already published.
+ *  Either vocabulary in, axis labels out — this was compass-only after
+ *  the axis rename, so gossiped door geometry was being dropped. */
+function doorGeometry(door: SharedAtlasEntry['doors'][string], prior?: AtlasDoor): Pick<AtlasDoor, 'farWall' | 'farLateral' | 'farDims' | 'wall' | 'lateral'> {
+  // Bounded like dims (F7): |lateral| ≤ 32 covers the largest room's wall run;
+  // outside it, keep what we knew.
+  const okLateral = (v: unknown): number | undefined => (Number.isFinite(v) && Math.abs(v as number) <= 32 ? (v as number) : undefined);
+  return {
+    farWall: normalizeWall(door.farWall) ?? prior?.farWall,
+    farLateral: okLateral(door.farLateral) ?? prior?.farLateral,
+    ...(isRoomDims(door.farDims) && { farDims: door.farDims }),
+    wall: normalizeWall(door.wall) ?? prior?.wall,
+    lateral: okLateral(door.lateral) ?? prior?.lateral,
+  };
+}
+
 /** `{ owner }` when the owner is known (an owner or null), else nothing. */
 function ownerSpread(owner: AtlasOwner | null | undefined): { owner?: AtlasOwner | null } {
   return owner !== undefined ? { owner } : {};
@@ -2375,31 +2401,13 @@ function pullSharedAtlas(): void {
       // deterministically, in entry order.
       if (kept >= MAX_DOORS_PER_ENTRY) break;
       if (!door || typeof door.targetRoomId !== 'string' || !door.targetRoomId) continue;
-      // 🧭 Wall/lateral drive GEOMETRY straight into the exterior renderer and
-      // arrive from a peer — exact wall names and a finite lateral or they are
-      // dropped to "unknown" (the renderer's honest fallback). Same discipline
-      // as dims. Preserved from prior on a miss so gossip from an OLD client
-      // cannot erase geometry a NEW one already published.
-      // Either vocabulary in, axis labels out — this was compass-only after
-      // the axis rename, so gossiped door geometry was being dropped.
-      const okWall = (w: unknown): DoorWall | undefined => normalizeWall(w);
       doors[d] = {
         targetSeed: door.targetSeed ?? prior?.doors[d]?.targetSeed ?? '',
         targetRoomId: door.targetRoomId,
         segments: door.segments,
         farDoor: door.farDoor,
-        farWall: okWall(door.farWall) ?? prior?.doors[d]?.farWall,
-        farLateral: Number.isFinite(door.farLateral) && Math.abs(door.farLateral as number) <= 32
-          ? (door.farLateral as number)
-          : prior?.doors[d]?.farLateral,
-        ...(isRoomDims(door.farDims) && { farDims: door.farDims }),
+        ...doorGeometry(door, prior?.doors[d]),
         farYawDeg: door.farYawDeg,
-        wall: okWall(door.wall) ?? prior?.doors[d]?.wall,
-        // Bounded like dims and farLateral (F7): |lateral| ≤ 32 covers the
-        // largest room's wall run; outside it, keep what we knew.
-        lateral: Number.isFinite(door.lateral) && Math.abs(door.lateral as number) <= 32
-          ? (door.lateral as number)
-          : prior?.doors[d]?.lateral,
         // A berth flag is exactly true or false. Anything else is an older
         // client's silence, and silence must not erase what we knew: keep the
         // prior value while the door still leads to the same room (review of

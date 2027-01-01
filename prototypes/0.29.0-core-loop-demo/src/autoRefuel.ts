@@ -39,7 +39,8 @@ import { ferryDoorsIn, roomOf, shipReadyIn } from './ferryDoc';
 import { tanksFor } from './gasCanHere';
 import type { GateLink, GateRoom } from './gateLink';
 import { bringOver, isOnItsWay, type FarSide } from './hoseHere';
-import { hoseNewsIn, hoseRecordsIn } from './hosesDoc';
+import type { HoseWord } from './hoseLine';
+import { hoseNewsIn } from './hosesDoc';
 import { engineTanks } from './hullTank';
 import { refuelsTo } from './iceFuel';
 import { listed, noOre } from './ore';
@@ -109,6 +110,8 @@ interface Filling {
   known: Map<string, () => boolean>;
   /** …and those that it still gets something out of; the first one is the one it is at… */
   modules: GateRoom[];
+  /** 🪢 Those that it is done with stay on the line behind them, as far as there is room for that: hoses go on from there. */
+  past: GateRoom[];
   /** …since then. Not before then with the first of all. */
   since: number;
   /** Has that one given what it had to spare? */
@@ -217,7 +220,7 @@ export function createAutoRefuel({ ship, me, passFor, link, tell, waits = WAITS 
       noteFilledAt(dock.doorId, dock);
       return null;
     }
-    return { visit, ship: here.roomId, owner, mine, dock, known: new Map([here.roomId, dock.roomId].map((roomId) => [roomId, () => true])), modules: [dock], since: now + waits(mine) };
+    return { visit, ship: here.roomId, owner, mine, dock, known: new Map([here.roomId, dock.roomId].map((roomId) => [roomId, () => true])), modules: [dock], past: [], since: now + waits(mine) };
   };
   /** Is the player still aboard, and the ship at that dock, and was no other game first? */
   const holds = ({ visit, ship: roomId, mine, dock, got }: Filling): boolean =>
@@ -233,7 +236,8 @@ export function createAutoRefuel({ ship, me, passFor, link, tell, waits = WAITS 
   };
   /** On to the next module, if there is one and room for more. */
   const next = (one: Filling, now: number): void => {
-    one.modules.shift();
+    const done = one.modules.shift();
+    if (done && one.gave) one.past.unshift(done);
     Object.assign(one, { since: now, gave: false });
     const more = holds(one) ? room() : null;
     if (more !== null && more >= 1 && one.modules.length > 0) return;
@@ -252,6 +256,11 @@ export function createAutoRefuel({ ship, me, passFor, link, tell, waits = WAITS 
     if (!isOnItsWay(far) || now - one.since > OTHERS_MS) next(one, now);
   };
 
+  /** 🪢 What the records of that one have of its hoses, while it is on the line. */
+  const newsOf = (roomId: string): HoseWord[] | null => {
+    const doc = link.doc(roomId);
+    return doc && hoseNewsIn(doc, roomId);
+  };
   /** Fill it up out of the tanks of the module it is at, as far as that has some to spare; at the
    *  gate as far as it goes for free before that. */
   const take = async (one: Filling, now: number): Promise<void> => {
@@ -260,7 +269,10 @@ export function createAutoRefuel({ ship, me, passFor, link, tell, waits = WAITS 
       const doc = link.doc(from.roomId);
       if (!doc || !holds(one)) return null;
       // (🪢 Somebody may have shut a hose, or taken it off, since it heard of this one.)
-      noteHosesInAtlas(from.roomId, hoseNewsIn(doc, from.roomId));
+      for (const roomId of one.known.keys()) {
+        const news = newsOf(roomId);
+        if (news) noteHosesInAtlas(roomId, news);
+      }
       if (!one.known.get(from.roomId)?.()) return { free: 0, station: 0 };
       const add = (other: GateRoom, goes: () => boolean): void => {
         if (!other.roomId || one.known.has(other.roomId) || !mayBeOf(one.owner, other) || !goes()) return;
@@ -269,7 +281,7 @@ export function createAutoRefuel({ ship, me, passFor, link, tell, waits = WAITS 
       };
       if (!one.got) for (const other of othersAt(one, passFor)) add(other, () => pipedWith(readAtlas(), one.dock.roomId, 'fuel').includes(other.roomId));
       for (const other of joinedTo(doc, one)) {
-        add(other, () => one.known.get(from.roomId)!() && isPiped(readAtlas(), from.roomId, other.roomId, 'fuel', [from, other].flatMap(({ roomId }) => hoseRecordsIn(link.doc(roomId)))));
+        add(other, () => one.known.get(from.roomId)!() && isPiped(readAtlas(), from.roomId, other.roomId, 'fuel', [from, other].flatMap(({ roomId }) => newsOf(roomId) ?? [])));
       }
       const capacity = capacityOf(shipTanks());
       const [was, free] = [readFuelLevel(capacity), refuelsTo(capacity)];
@@ -310,7 +322,7 @@ export function createAutoRefuel({ ship, me, passFor, link, tell, waits = WAITS 
     const one = filling;
     const [at] = one.modules;
     // (The others are called all at once, as some may not answer; but not for a ship that is full.)
-    link.want(room() < 1 ? [at] : one.modules);
+    link.want(room() < 1 ? [at] : [...one.modules, ...one.past]);
     if (one.gave) return goOn(one, now);
     const [doc, waited] = [link.doc(at.roomId), now - one.since];
     if (one.got) {
