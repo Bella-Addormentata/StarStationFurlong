@@ -8549,6 +8549,7 @@ ${err.toString()}`);
 
   // src/hoseLine.ts
   var CARRIES = [
+    { kind: "all", icon: "\u{1FAA2}", name: "fuel, water and CO\u2082", color: 15331058 },
     { kind: "fuel", icon: "\u26FD", name: "fuel", color: 16751164 },
     { kind: "water", icon: "\u{1F4A7}", name: "water", color: 4169215 },
     { kind: "carbondioxide", icon: "\u{1F32B}\uFE0F", name: "CO\u2082", color: 13021951 }
@@ -8966,6 +8967,7 @@ ${err.toString()}`);
             doors,
             ...gates ? { gates } : value.gatesUnknown === true ? { gatesUnknown: true } : {},
             ...laterWords(value),
+            ...hosesSpread(value.hoses),
             lastSeen: value.updatedAt
           };
         } else {
@@ -8981,6 +8983,8 @@ ${err.toString()}`);
             // ⚡🔋 The later word on its power and its gases, whichever copy
             // brings it.
             ...laterWords(prior, value),
+            // 🪢 What of it hoses let through goes by these (pipes.ts).
+            ...hosesSpread(newer2 ? value.hoses ?? prior.hoses : prior.hoses ?? value.hoses),
             // (As new as what it took in: of several docs read one after
             // another, an older one's copy does not undo a newer one's.)
             lastSeen: Math.max(prior.lastSeen, value.updatedAt)

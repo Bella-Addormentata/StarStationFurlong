@@ -69,6 +69,23 @@ it('hangs at a door with something behind it, for who may take out of the tanks 
   expect(want).not.toHaveBeenCalled();
 });
 
+it('🪢 is not there where no hose goes to the module next door yet, and says so', async () => {
+  behind = { ...ferry, joined: true, noHose: 'none' };
+  const { ui, words, buttons } = hose();
+  expect([words(), buttons()]).toEqual(['🪢 No hose goes to Ferry yet: fit one outside, in a space suit.', []]);
+  behind = { ...behind, noHose: 'shut' };
+  expect([words(), buttons()]).toEqual(['🪢 The hose to Ferry is shut: its red wheel is outside.', []]);
+  await ui.press('open');
+  ui.tend();
+  expect(want).not.toHaveBeenCalled();
+  // One that comes off while somebody has it in hand.
+  behind = { ...ferry, joined: true };
+  await ui.press('open');
+  behind = { ...behind, noHose: 'none' };
+  ui.tend();
+  expect(want).toHaveBeenLastCalledWith([]);
+});
+
 it('has a line to the other room for as long as somebody holds it', async () => {
   const { ui, words, buttons, wants } = hose();
   ui.tend();

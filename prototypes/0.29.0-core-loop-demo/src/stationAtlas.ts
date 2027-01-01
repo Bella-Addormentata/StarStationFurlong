@@ -1254,6 +1254,7 @@ export function withSharedAtlasOf(
           doors,
           ...(gates ? { gates } : value.gatesUnknown === true ? { gatesUnknown: true as const } : {}),
           ...laterWords(value),
+          ...hosesSpread(value.hoses),
           lastSeen: value.updatedAt,
         };
       } else {
@@ -1274,6 +1275,8 @@ export function withSharedAtlasOf(
           // ⚡🔋 The later word on its power and its gases, whichever copy
           // brings it.
           ...laterWords(prior, value),
+          // 🪢 What of it hoses let through goes by these (pipes.ts).
+          ...hosesSpread(newer ? value.hoses ?? prior.hoses : prior.hoses ?? value.hoses),
           // (As new as what it took in: of several docs read one after
           // another, an older one's copy does not undo a newer one's.)
           lastSeen: Math.max(prior.lastSeen, value.updatedAt),
@@ -1497,7 +1500,8 @@ export function berthsIn(atlas: Record<string, AtlasEntry>): Berth[] {
   return out;
 }
 
-function atlasAdjacency(atlas: Record<string, AtlasEntry>): Map<string, Set<string>> {
+/** Which modules each of them is joined to for good, door to door: no docked ships. */
+export function atlasAdjacency(atlas: Record<string, AtlasEntry>): Map<string, Set<string>> {
   const adjacent = new Map<string, Set<string>>();
   const link = (a: string, b: string) => {
     if (!adjacent.has(a)) adjacent.set(a, new Set());

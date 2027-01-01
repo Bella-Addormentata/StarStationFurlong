@@ -28,6 +28,7 @@ import { setGridHere } from './powerState';
 import { TESTNET11 } from './chiaNetwork';
 import { DEFAULT_STATION } from './defaultStation';
 import type { GasWord } from './gasWords';
+import { bareDoor } from './hoseLine';
 import { getIdentityPub, importRecoveryKey } from './keypair';
 import { setPayLane } from './pay';
 import type { PowerNews } from './power';
@@ -163,6 +164,19 @@ describe('another station', () => {
     expect(cloneStoresOf(doc, 'den', NOW)).toEqual({ vats: 3, full: 1, ice: 11, co2: 13, hydrogen: 5500 });
   });
 
+  it('🪢 has nothing out of a module that no hose goes to, but a vat there gives what it has to who comes out next door', () => {
+    const none = { hoses: [bareDoor('den', 'lab', 5)] };
+    const modules = [
+      module('den', FULL, { ...gas(word(9_500, 48_000), word(2000, 10_000)), ...none }, 'lab'),
+      module('lab', { ...FULL, vats: 1, water: { brought: 7, pools: [] } }, gas(word(4_000, 48_000), word(3500, 10_000)), 'den'),
+    ];
+    const own = copyOf({ new: 'clone-vat' }, ...modules);
+    own.getMap('water').set('pack:start', 4);
+    own.getMap('water').set('pool:new', 5);
+    expect(cloneStoresOf(own, 'den', NOW)).toEqual({ vats: 2, full: 0, ice: 4, co2: 9, hydrogen: 2000 });
+    expect(cloneStoresOf(copyOf({}, ...modules), 'den', NOW)).toEqual({ vats: 1, full: 0, ice: 7, co2: 4, hydrogen: 3500 });
+  });
+
   it('has what its tanks hold by now, and what its plants leave', () => {
     const doc = copyOf({ rack: 'plant-rack', vat: 'clone-vat' }, module('den', FULL, gas(word(0, 48_000), word(1000, 10_000, 500))));
     doc.getMap('water').set('pack:start', 40);
@@ -278,6 +292,27 @@ describe('the clone that the player is now', () => {
     leaveAir();
     expect(await payForClone('spa', 'new')).toBeNull();
     expect(doc.getMap('water').size).toBe(1); // (the vat's own place in the line for water)
+  });
+
+  it('🪢 is made at the vat next door where no hose goes there, and out of its tanks', async () => {
+    doc = enter();
+    const none = { hoses: [bareDoor('spa', 'den', 5)] };
+    packs.set('ssf-station-atlas', JSON.stringify({
+      spa: module('spa', {}, none, 'den'),
+      den: module('den', { ...FULL, vats: 1, water: { brought: 9, pools: [] } }, gas(word(20_000, 48_000), word(9000, 10_000)), 'spa'),
+    }));
+    const look = (): void => {
+      const { air: airIn, power } = airAndPowerAt(readAtlas(), 'spa', { cols: 2, rows: 2 }, 1, Date.now());
+      setAirHere(airIn);
+      setGridHere(power);
+    };
+    setAirLook(look);
+    look();
+    expect(left()).toMatchObject({ vats: 0, ice: 0, co2: 0, hydrogen: 0 });
+    expect(await payForClone('spa', null)).toEqual({ ice: 5, co2: 8, hydrogen: 5000 });
+    const { co2, hydrogen } = readAtlas().den;
+    expect([co2!.held, Math.round(hydrogen!.held)]).toEqual([12_000, 4000]);
+    expect(waterOf(doc)).toMatchObject({ owes: 5 });
   });
 
   it('comes back within ten minutes for nothing', async () => {

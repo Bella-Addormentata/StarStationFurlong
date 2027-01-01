@@ -20,16 +20,17 @@ import { roomStateHere } from './croupier';
 import { isOfficialRoom } from './defaultStation';
 import { hydrogenHere, takeHydrogen } from './hydrogenHere';
 import { getIdentityPub } from './keypair';
-import { buildRoomId } from './moduleBuildDoc';
+import { buildDoc, buildRoomId } from './moduleBuildDoc';
 import { keepPack, withPack } from './orePack';
+import { pipedWith } from './pipes';
 import { cleanPower } from './power';
 import { feeOf } from './purchases';
 import { airAndPowerAt } from './stationAir';
-import { atlasComponent, readAtlas, withSharedAtlasOf } from './stationAtlas';
+import { atlasComponent, ownValue, readAtlas, withSharedAtlasOf, type AtlasEntry } from './stationAtlas';
 import { clonePaidAt, noteClonePaid } from './vatHistory';
 import { shareWater } from './water';
 import { noteEmptied, noteTook, tookOf, vatsHere, vatsIn, waterOf } from './waterDoc';
-import { waterBeside, waterHere } from './waterHere';
+import { waterBeside, waterHere, waterOwed } from './waterHere';
 
 /** Null while the room, its air or its power is not known yet. (`vats`: those in it. Whoever
  *  asks stands at one, or came out here.) */
@@ -40,17 +41,27 @@ export function cloneStoresHere(): CloneStores | null {
   return { vats: vats.length, full: full.length, ice: waterHere().forClones, co2: co2 ?? 0, hydrogen: hydrogen ?? 0 };
 }
 
+/** 🪢 Which module's tanks a clone in that room gets what it takes from: its own, or those of a vat
+ *  of the station where there is none that any hose goes to from there (pipes.ts). */
+function suppliesOf(atlas: Record<string, AtlasEntry>, roomId: string, ownVats: number): string {
+  const vatsAt = (id: string): number => (id === roomId ? ownVats : cleanPower(ownValue(atlas, id)?.power)?.vats ?? 0);
+  if (pipedWith(atlas, roomId, 'water').some((id) => vatsAt(id) > 0)) return roomId;
+  return [...atlasComponent(atlas, roomId)].sort().find((id) => vatsAt(id) > 0) ?? roomId;
+}
+
 /** The same for the station around the room that `doc` is a copy of, where the player isn't. */
 export function cloneStoresOf(doc: Y.Doc, roomId: string, now = Date.now()): CloneStores {
   const atlas = withSharedAtlasOf(doc, readAtlas(), roomId);
   const beside = [...atlasComponent(atlas, roomId)].filter((id) => id !== roomId);
   const { vats, full } = vatsIn(doc);
+  const from = suppliesOf(atlas, roomId, vats.length);
   // (How big the room is, and who is in it, matters for its air, not for what is in the tanks.)
-  const { air, power } = airAndPowerAt(atlas, roomId, { cols: 2, rows: 2 }, 0, now);
+  const { air, power } = airAndPowerAt(atlas, from, { cols: 2, rows: 2 }, 0, now);
+  const water = from === roomId ? waterOf(doc) : cleanPower(ownValue(atlas, from)?.power)?.water ?? { brought: 0, pools: [] };
   return {
     vats: vats.length + beside.reduce((sum, id) => sum + (cleanPower(atlas[id]?.power)?.vats ?? 0), 0),
     full: full.length,
-    ice: shareWater([...waterBeside(atlas, roomId), { roomId, water: waterOf(doc) }], roomId).forClones,
+    ice: shareWater([...waterBeside(atlas, from), { roomId: from, water }], from, waterOwed(atlas, from)).forClones,
     co2: air?.co2?.hold ? wholeCo2(air.co2.held) : 0,
     hydrogen: power?.hydrogen?.hold ? power.hydrogen.held : 0,
   };
@@ -84,8 +95,11 @@ export interface CloneTook {
  */
 export function payForClone(roomId: string, vat: string | null, now = Date.now()): Promise<CloneTook | null> {
   return withPack(() => {
-    const has = buildRoomId() === roomId ? cloneStoresHere() : null;
-    if (!has) return null;
+    const here = buildRoomId() === roomId ? cloneStoresHere() : null;
+    if (!here) return null;
+    // (🪢 What the tanks of this one don't have, as no hose goes there, comes out of the vat's.)
+    const apart = suppliesOf(readAtlas(), roomId, here.vats) !== roomId;
+    const has = apart ? cloneStoresOf(buildDoc(), roomId, now) : here;
     noteClonePaid(getIdentityPub(), roomId, now);
     const { full } = vatsHere();
     if (full.length > 0) {
@@ -96,7 +110,7 @@ export function payForClone(roomId: string, vat: string | null, now = Date.now()
     // (A pack that can't be kept has another name each time, which counts as well.)
     const name = `${keepPack() ?? getIdentityPub().slice(0, 16)}.vat`;
     if (ice > 0) noteTook(name, tookOf(name) + ice);
-    const some = (take: (amount: number) => boolean, amount: number): number => (amount > 0 && take(amount) ? amount : 0);
+    const some = (take: (amount: number, at: number, apart: boolean) => boolean, amount: number): number => (amount > 0 && take(amount, now, apart) ? amount : 0);
     return {
       ice,
       co2: some(takeCo2, Math.min(CLONE_TAKES.co2, has.co2)),

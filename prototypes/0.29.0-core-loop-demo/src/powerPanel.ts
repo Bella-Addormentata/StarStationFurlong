@@ -110,7 +110,7 @@ export interface ScreenLine {
 export function screenPower(grid: GridPower | null, low: boolean): ScreenLine | undefined {
   if (!grid) return undefined;
   const percent = grid.hydrogen && hydrogenSays(grid.hydrogen, grid.short).percent;
-  const got = grid.make + Math.max(0, grid.comes) + (grid.hydrogen?.gives ?? 0);
+  const got = grid.make + Math.max(0, grid.comes) + [grid.hydrogen, ...(grid.apart ?? [])].reduce((sum, one) => sum + (one?.gives ?? 0), 0);
   return {
     low, text: low ? `${kw(grid.short)} MORE NEEDED` : `${kw(grid.use)} OF ${kw(got)}`,
     ...(typeof percent === 'number' && { hydrogen: `HYDROGEN ${percent}%` }),

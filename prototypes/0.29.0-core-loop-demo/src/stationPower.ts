@@ -15,7 +15,9 @@
  * (hydrogen.ts). They start only where that is enough to keep the lights on:
  * short is short, and the hydrogen would be used up for nothing. Hydrogen
  * stays where it is: it goes over no dock, and none is made for the other
- * side.
+ * side. 🪢 And from one module to the next it only gets through a hose
+ * (pipes.ts): where there is none yet, each side has its own tanks and fuel
+ * cells, and the power still goes to both.
  *
  * It is worked out from the station atlas, where each module says what it uses
  * and makes (power.ts PowerNews), and every game with the same atlas gets the
@@ -27,6 +29,7 @@
 
 import { cleanWord } from './gasWords';
 import { GIVES_BACK, inTank, type HydrogenWord, type Tank } from './hydrogen';
+import { pipedGroups } from './pipes';
 import { cleanPower, type PowerNews } from './power';
 import { atlasComponents, berthsIn, type AtlasEntry, type BerthEnd } from './stationAtlas';
 
@@ -62,6 +65,9 @@ export interface GridPower {
   short: number;
   /** 🔋 Its hydrogen; absent where it has no tank and no fuel cell. */
   hydrogen?: GridHydrogen;
+  /** …and that of those of its modules that no hose goes to from the one that
+   *  was asked about; absent where there is none. */
+  apart?: GridHydrogen[];
   /** …and that of the others at its docks, and at theirs, except where fuel
    *  cells are at work: with nobody there, nobody else sees that this grid
    *  draws what their tanks were filling with. Those that empty are left to
@@ -174,41 +180,56 @@ export function gridPowerAt(
   const modules = mine.rooms.map((id) => ({ roomId: id, name: nameOf(id), news: newsOf(id) }))
     .sort((a, b) => a.name.localeCompare(b.name) || (a.roomId < b.roomId ? -1 : 1));
   const wordOf = (id: string): HydrogenWord | undefined => cleanWord(own(atlas, id)?.hydrogen);
-  const hydrogen = hydrogenOf(modules, mine.left, wordOf, now);
+  const hydrogenIn = ({ rooms, left }: Grid): Array<{ rooms: string[]; is: GridHydrogen }> =>
+    hydrogenOf(pipedGroups(atlas, rooms, 'fuel').map((group) => group.map((id) => ({ roomId: id, news: newsOf(id) }))), left, wordOf, now);
+  const stores = hydrogenIn(mine);
+  const hydrogen = stores.find(({ rooms }) => rooms.includes(roomId))?.is;
+  const apart = stores.flatMap(({ is }) => (is === hydrogen ? [] : [is]));
   const linked = new Set([mine]);
   for (let before = 0; before < linked.size;) {
     before = linked.size;
     for (const { grids: pair } of flows) if (pair.some((grid) => linked.has(grid))) for (const grid of pair) linked.add(grid);
   }
   const docked = [...linked].filter((grid) => grid !== mine)
-    .flatMap(({ rooms, left }) => hydrogenOf(rooms.map((id) => ({ roomId: id, news: newsOf(id) })), left, wordOf, now) ?? [])
+    .flatMap((grid) => hydrogenIn(grid).map(({ is }) => is))
     .filter(({ gives, tanks }) => gives === 0 && tanks.length > 0);
   return {
     modules,
     use: mine.use, make: mine.make,
     shore: shore.sort((a, b) => (keyOf(a.here) < keyOf(b.here) ? -1 : 1)),
     comes: shore.reduce((sum, { comes }) => sum + comes, 0),
-    short: Math.max(0, -mine.left - (hydrogen?.gives ?? 0)),
+    short: Math.max(0, -mine.left - stores.reduce((sum, { is }) => sum + is.gives, 0)),
     ...(hydrogen && { hydrogen }),
+    ...(apart.length > 0 && { apart }),
     ...(docked.length > 0 && { docked }),
   };
 }
 
 /** 🔋 What a grid does with its hydrogen, with so many watts left over (less
- *  than nothing: lacking). */
+ *  than nothing: lacking): in those of its modules that have hoses between
+ *  them, for each such group that has any, one after the other. */
 function hydrogenOf(
-  modules: ReadonlyArray<Omit<PoweredModule, 'name'>>, left: number, wordOf: (roomId: string) => HydrogenWord | undefined, now: number,
-): GridHydrogen | undefined {
-  // (A module not heard from may have tanks: what was said of them stands.)
-  const heard = modules.flatMap(({ roomId, news }) => (news ? [{ roomId, news, word: wordOf(roomId) }] : []));
-  const tanks: Tank[] = heard.filter(({ news, word }) => news.tank || word?.hold)
-    .map(({ roomId, news, word }) => ({ roomId, hold: news.tank ?? 0, ...(word && { word }) }));
-  const most = heard.reduce((sum, { news }) => sum + (news.fuelCells ?? 0), 0);
-  if (tanks.length === 0 && most === 0) return undefined;
-  const held = tanks.reduce((sum, tank) => sum + inTank(tank, now), 0);
-  const hold = tanks.reduce((sum, tank) => sum + tank.hold, 0);
-  const split = heard.reduce((sum, { news }) => sum + (news.split ?? 0), 0);
-  const gives = left < 0 && held > 0 && most >= -left ? -left : 0;
-  const takes = left > 0 && held < hold ? Math.min(left, split) : 0;
-  return { held, hold, gives, most, takes, rate: gives > 0 ? -gives : Math.floor(takes * GIVES_BACK), tanks };
+  groups: ReadonlyArray<ReadonlyArray<Omit<PoweredModule, 'name'>>>, left: number, wordOf: (roomId: string) => HydrogenWord | undefined, now: number,
+): Array<{ rooms: string[]; is: GridHydrogen }> {
+  const all = groups.flatMap((modules) => {
+    // (A module not heard from may have tanks: what was said of them stands.)
+    const heard = modules.flatMap(({ roomId, news }) => (news ? [{ roomId, news, word: wordOf(roomId) }] : []));
+    const tanks: Tank[] = heard.filter(({ news, word }) => news.tank || word?.hold)
+      .map(({ roomId, news, word }) => ({ roomId, hold: news.tank ?? 0, ...(word && { word }) }));
+    const most = heard.reduce((sum, { news }) => sum + (news.fuelCells ?? 0), 0);
+    if (tanks.length === 0 && most === 0) return [];
+    const held = tanks.reduce((sum, tank) => sum + inTank(tank, now), 0);
+    const hold = tanks.reduce((sum, tank) => sum + tank.hold, 0);
+    const split = heard.reduce((sum, { news }) => sum + (news.split ?? 0), 0);
+    return [{ rooms: modules.map(({ roomId }) => roomId), tanks, most, held, hold, split }];
+  });
+  const could = all.reduce((sum, { held, most }) => sum + (held > 0 ? most : 0), 0);
+  let [lacks, spare] = [could >= -left ? Math.max(0, -left) : 0, Math.max(0, left)];
+  return all.map(({ rooms, tanks, most, held, hold, split }) => {
+    const gives = held > 0 ? Math.min(lacks, most) : 0;
+    const takes = held < hold ? Math.min(spare, split) : 0;
+    lacks -= gives;
+    spare -= takes;
+    return { rooms, is: { held, hold, gives, most, takes, rate: gives > 0 ? -gives : Math.floor(takes * GIVES_BACK), tanks } };
+  });
 }

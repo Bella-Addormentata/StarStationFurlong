@@ -7,8 +7,8 @@
  *
  * Water comes to a module as ice, which is dug at the Silent Ring (oreRocks.ts)
  * and melts there. One unit of ice is a cubic metre of it. Nobody pours it from
- * one place into another: all that was ever brought to the modules of a station
- * is one lot, and it stands in their pools, the one that was put in first
+ * one place into another: all that was ever brought to the modules of a station,
+ * as far as hoses go between them (pipes.ts), is one lot, and it stands in their pools, the one that was put in first
  * filled first. What is over is in the water tanks outside (hullTank.ts). Only
  * plants come before every pool: they make air (plants.ts), and life support
  * "gets first priority". 🧬 Clone vats come next, once a clone takes anything
@@ -117,12 +117,13 @@ export interface ModuleWater {
   water: WaterNews;
 }
 
-/** The water of these modules, which are joined for good, and of them the one
- *  with this id. */
-export function shareWater(modules: readonly ModuleWater[], roomId: string): WaterHere {
+/** The water of these modules, which are joined for good and have hoses between
+ *  them, and of them the one with this id. `owed`: so much less than they say they
+ *  have, as others took it from them that no hose goes to now (owedToOthers). */
+export function shareWater(modules: readonly ModuleWater[], roomId: string, owed = 0): WaterHere {
   const sum = (of: (water: WaterNews) => number): number => modules.reduce((all, { water }) => all + of(water), 0);
   // Where two took the same out at once, the next ice that comes makes it good.
-  const all = sum(({ brought, owes = 0 }) => brought - owes);
+  const all = sum(({ brought, owes = 0 }) => brought - owes) - owed;
   const brought = Math.max(0, all);
   const pools = modules.flatMap(({ roomId: id, water }) => water.pools.map((pool, index) => ({ ...pool, id, index })))
     .sort((a, b) => turnOf(a) - turnOf(b) || a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : a.index - b.index));
@@ -142,6 +143,20 @@ export function shareWater(modules: readonly ModuleWater[], roomId: string): Wat
   const own = Math.min(left, modules.find((m) => m.roomId === roomId)?.water.brought ?? 0);
   const elsewhere = own < left ? modules.filter((m) => m.roomId !== roomId && m.water.brought > 0).map(({ name }) => name || 'Module') : [];
   return { modules: modules.length, brought, needs, lacks: missing, left, tanks, room: missing + Math.max(0, tanks - left), forClones: Math.max(0, all - plants), own, elsewhere, has, wants };
+}
+
+/** What one of these groups of modules, each with hoses between its own, has to do without
+ *  since others of the same station took more than they ever brought, and nothing goes there
+ *  any more: a hose that is shut makes no water. They stand in for each other in this order. */
+export function owedToOthers(groups: ReadonlyArray<ReadonlyArray<Pick<ModuleWater, 'roomId' | 'water'>>>, roomId: string): number {
+  const has = groups.map((group) => ({ group, all: group.reduce((sum, { water: { brought, owes = 0 } }) => sum + brought - owes, 0) }));
+  let lacks = has.reduce((sum, { all }) => sum + Math.max(0, -all), 0);
+  for (const { group, all } of has) {
+    const gives = Math.min(lacks, Math.max(0, all));
+    if (group.some((one) => one.roomId === roomId)) return gives;
+    lacks -= gives;
+  }
+  return 0;
 }
 
 /** More than there ever is in one module: 450 racks, wall to wall, in the biggest,

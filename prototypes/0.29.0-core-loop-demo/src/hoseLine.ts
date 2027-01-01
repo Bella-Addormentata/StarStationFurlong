@@ -4,8 +4,14 @@
  * into allowing players to install them while on a space walk? What about crafting hoses?"
  *
  * Every module has four hose ports, always in the same places: where the walls meet the roof, two near either end. A hose goes from any port to any
- * port of another module that is no further than HOSE_REACH from it, whether there is a door between the two or not. It carries one thing at a time,
- * fuel, water or CO₂, and has a valve at both ends: the one that is open is where it comes out of (hoseFlow.ts lets it flow).
+ * port of another module that is no further than HOSE_REACH from it, whether there is a door between the two or not. It carries fuel, water and CO₂,
+ * or only one of them, and has a valve at both ends: the one that is open is where it comes out of (hoseFlow.ts lets it flow).
+ *
+ * 🔗 Two modules that are joined for good have their water and their CO₂ together, and ships fill up out of both, as far as hoses go between them
+ * (pipes.ts). Dorkmo, 2027-01-01: "Let's need it for every transfer [...] Running hoses between permanent parts of a station will be a normal part of
+ * station building now." Robots run one along the tube to a module as they build it, and every module from before that has such a one, too: nothing is
+ * written down of those. Only where players built a module all by hand is there none yet, and that is down in its place (`bareDoor`): they fit one.
+ * At a docking port is one that couples by itself (doorHoseLook.ts).
  *
  * What there is of it is in the records of both modules, as whoever changed it last had it. (Two who do that at the same moment without having
  * heard of each other: the later one stands, on both sides.) One that was taken off is kept for a while as just that, so that no older copy brings
@@ -25,12 +31,17 @@ export interface V3 { x: number; y: number; z: number }
 /** How long a hose is, m. */
 export const HOSE_REACH = 20;
 
-/** What goes through one: ⛽ hydrogen and as much oxygen, 💧 water, or 🌫️ CO₂. */
-export type Carries = 'fuel' | 'water' | 'carbondioxide';
+/** What goes through one: ⛽ hydrogen and as much oxygen, 💧 water, 🌫️ CO₂… */
+export type Piped = 'fuel' | 'water' | 'carbondioxide';
+/** …or all three, each in a line of its own. */
+export type Carries = Piped | 'all';
 export const CARRIES: ReadonlyArray<{ kind: Carries; icon: string; name: string; color: number }> = [
+  { kind: 'all', icon: '🪢', name: 'fuel, water and CO₂', color: 0xe9eef2 },
   { kind: 'fuel', icon: '⛽', name: 'fuel', color: 0xff9a3c }, { kind: 'water', icon: '💧', name: 'water', color: 0x3f9dff }, { kind: 'carbondioxide', icon: '🌫️', name: 'CO₂', color: 0xc6b2ff },
 ];
 export const carriesInfo = (kind: Carries): (typeof CARRIES)[number] => CARRIES.find((one) => one.kind === kind)!;
+export const PIPED: readonly Piped[] = ['fuel', 'water', 'carbondioxide'];
+export const kindsOf = (carries: Carries): readonly Piped[] => (carries === 'all' ? PIPED : [carries]);
 /** What comes after that, as somebody turns the collar. */
 export const nextCarried = (kind: Carries): Carries => CARRIES[(CARRIES.findIndex((one) => one.kind === kind) + 1) % CARRIES.length].kind;
 
@@ -57,6 +68,35 @@ export type HoseWord = HoseOn | HoseOff;
 export type Hose = HoseOn & { by: { key: string; name: string } };
 export type HoseRecord = Hose | HoseOff;
 export const isOff = (word: HoseWord): word is HoseOff => 'off' in word;
+
+/** Of an open one between these two, what goes through bit by bit, the way that its valve sends it: to a docked ship all that it carries. Modules that
+ *  are joined for good have water and CO₂ together over it (pipes.ts), and fuel is there for the ships that fill up: only a hose for nothing but
+ *  fuel pumps that over. */
+export const pumped = (carries: Carries, joined: boolean): readonly Piped[] => (!joined ? kindsOf(carries) : carries === 'fuel' ? [carries] : []);
+
+// ── Along the tubes ──────────────────────────────────────────────────────────
+
+/** Two numbers out of a text, the same in every game. */
+function marksOf(text: string): string {
+  let [a, b] = [0x811c9dc5, 0x1b873593];
+  for (let i = 0; i < text.length; i++) {
+    a = Math.imul(a ^ text.charCodeAt(i), 0x01000193);
+    b = Math.imul(b ^ text.charCodeAt(i), 0x5bd1e995) ^ (b >>> 13);
+  }
+  return [a, b].map((n) => (n >>> 0).toString(36)).join('');
+}
+const ALONG = 'door-';
+/** What the hose along the tube between these two is called, whichever of them is first. */
+export const doorHoseId = (a: string, b: string): string => `${ALONG}${marksOf(JSON.stringify([a, b].sort()))}`;
+/** What is written down where there is none: as of one that was taken off, but for good. */
+export const bareDoor = (a: string, b: string, at: number): HoseOff => ({ id: doorHoseId(a, b), at, off: true });
+export const isBare = (word: HoseWord): word is HoseOff => isOff(word) && word.id.startsWith(ALONG);
+/** By what is down in the records of one of them: does that go between these two, which are joined for good? */
+export const isPiped = (words: readonly HoseWord[], a: string, b: string, kind: Piped): boolean =>
+  !words.some((word) => isBare(word) && word.id === doorHoseId(a, b)) || links(hangingOf(words), kind).some((ends) => ends.includes(a) && ends.includes(b));
+/** The modules that open hoses for that go between. */
+export const links = (hoses: readonly HoseOn[], kind: Piped): Array<readonly [string, string]> =>
+  hoses.flatMap(({ ends, carries, to }) => (to !== null && kindsOf(carries).includes(kind) ? [[ends[0].room, ends[1].room] as const] : []));
 
 // ── Where they go ────────────────────────────────────────────────────────────
 
@@ -142,8 +182,9 @@ const CLEAR = 0.15;
 
 /** Most of them that one module's records are read for: four can be on it, and the others were taken off. */
 const MOST = 32;
-/** One that was taken off is forgotten after so long, ms. */
+/** One that was taken off is forgotten after so long, ms. (But never that a tube has none along it.) */
 export const FORGET_MS = 30 * 24 * 3_600_000;
+export const isForgotten = (word: HoseWord, now: number): word is HoseOff => isOff(word) && now - word.at > FORGET_MS && !word.id.startsWith(ALONG);
 const MAX_NAME = 24;
 
 const isId = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{1,64}$/.test(v);
@@ -175,7 +216,8 @@ export function asHoseRecord(v: unknown): HoseRecord | null {
 
 /** What the rest of the station hears of those in a module's records: without whose they are, and those that were taken off last. */
 export function hoseNews(all: readonly HoseRecord[]): HoseWord[] {
-  return [...all].sort((a, b) => Number(isOff(a)) - Number(isOff(b)) || b.at - a.at).slice(0, MOST).map((one): HoseWord => (isOff(one) ? one : { id: one.id, at: one.at, ends: one.ends, carries: one.carries, to: one.to }));
+  const last = (one: HoseRecord): number => Number(isOff(one) && !isBare(one));
+  return [...all].sort((a, b) => last(a) - last(b) || b.at - a.at).slice(0, MOST).map((one): HoseWord => (isOff(one) ? one : { id: one.id, at: one.at, ends: one.ends, carries: one.carries, to: one.to }));
 }
 /** …as it is read. */
 export const cleanHoses = (v: unknown): HoseWord[] => (Array.isArray(v) ? v.slice(0, MOST).flatMap((one) => asHoseWord(one) ?? []) : []);

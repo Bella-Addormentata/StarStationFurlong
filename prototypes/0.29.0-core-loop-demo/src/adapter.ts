@@ -40,6 +40,10 @@ export interface TubeAnchor {
   half?: { halfX: number; halfZ: number };
 }
 
+/** Where the tube at a door starts, and which way it goes: as the builders below have it. */
+export const tubePose = (doorId: VestibuleDoorId, at?: TubeAnchor): { x: number; z: number; outwardYaw: number } =>
+  (at ? poseFromWall(at.wall, at.lateral, at.lateral, at.half) : physicalDoorPose(doorId));
+
 // ── Palette (matches the lobby's gunmetal / dark-fabric / cyan / amber read)
 const COL_FRAME = 0x2a3444; // gunmetal ring + portal frames
 const COL_FABRIC = 0x1c2630; // dark concertina fabric panels

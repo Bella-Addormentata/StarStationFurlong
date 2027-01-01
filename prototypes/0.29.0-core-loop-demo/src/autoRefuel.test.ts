@@ -23,6 +23,8 @@ import { tanksFor } from './gasCanHere';
 import { ann, bo, build, dockIn, each, enter, game, passTo, piece, play, playTanks, rooms } from './gasCanTestKit';
 import type { GateRoom } from './gateLink';
 import { sendOver } from './hoseHere';
+import { bareDoor } from './hoseLine';
+import { noteHoses } from './hosesDoc';
 import { noteIceFuel } from './iceFuelDoc';
 import { noOre } from './ore';
 import { PROPELLANTS, ofEach } from './propellants';
@@ -311,6 +313,30 @@ describe('the station', () => {
     expect(each()).toEqual([550, 550]);
     goTo('lodge');
     expect(each()).toEqual([700, 700]);
+  });
+
+  it('🪢 gives none out of a module that no hose goes to yet, until one does', async () => {
+    moduleOf(ann, 'gate', 2, 150);
+    moduleOf(ann, 'depot', 9, 700);
+    look('depot');
+    look('gate');
+    const doors = [{ doorId: 'd:depot', targetSeed: passTo('depot'), farDoor: 'd:gate' }];
+    const none = bareDoor('gate', 'depot', 5);
+    // (It is down in the gate's own records as well, for whoever has never heard of the other.)
+    writeDoorRecordTo(docOf('gate'), 'd:depot', buildDoorPairing(passTo('depot'), { farDoor: 'd:gate' }));
+    noteHoses(docOf('gate'), [none]);
+    harvestIntoAtlas({ roomId: 'gate', name: 'gate', doors, hoses: [none] });
+    switchOn('gate', 'south');
+    goTo('ship');
+    dock(500);
+    await seconds(8);
+    expect([fuel(), line.calls]).toEqual([150, ['gate']]);
+    const hose = { id: 'hose-1', at: 9, by: ann, ends: [{ room: 'gate', port: 0 }, { room: 'depot', port: 1 }], carries: 'all', to: 0 } as const;
+    noteHoses(docOf('gate'), [hose]);
+    harvestIntoAtlas({ roomId: 'gate', name: 'gate', doors, hoses: [none, hose] });
+    dock(900);
+    await seconds(8);
+    expect([fuel(), line.calls.includes('depot')]).toEqual([300, true]);
   });
 
   it('is done with where none of its modules has any, though some don’t answer', async () => {

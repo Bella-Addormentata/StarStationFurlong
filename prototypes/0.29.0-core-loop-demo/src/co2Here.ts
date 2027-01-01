@@ -23,7 +23,7 @@ const byRoom = (words: Record<string, GasWord>): Record<string, { co2: GasWord }
 /** What to put in the atlas now, by room, as notePowerInAtlas takes it; null:
  *  nothing. */
 export function co2ToTell(air: AirHere | null, now?: number, clock?: number): Record<string, { co2: GasWord }> | null {
-  const words = tell(air?.co2 ? [air.co2] : [], now, clock);
+  const words = tell(air ? [...(air.co2 ? [air.co2] : []), ...(air.co2Apart ?? [])] : [], now, clock);
   return words && byRoom(words);
 }
 
@@ -85,14 +85,15 @@ function putThere(words: Record<string, GasWord>): void {
   airNow();
 }
 
-/** Take so many units out of them: all of that, or none (false). */
-export function takeCo2(units: number, now = Date.now()): boolean {
+/** Take so many units out of them: all of that, or none (false). `apart`: out of those of the
+ *  station that no hose goes to, if need be. */
+export function takeCo2(units: number, now = Date.now(), apart = false): boolean {
   // Somebody else may have been first since that was last worked out, or have taken a
   // tank off. (And working it out can put a new word on a tank.)
   const air = airNow();
   const atlas = readAtlas();
-  const tanks = air?.co2?.tanks.map((tank) => asOfNow(tank, atlas)) ?? [];
-  const words = co2Out(tanks, units, now);
+  const words = [air?.co2, ...(apart ? air?.co2Apart ?? [] : [])]
+    .reduce<ReturnType<typeof co2Out>>((found, store) => found ?? co2Out(store?.tanks.map((tank) => asOfNow(tank, atlas)) ?? [], units, now), null);
   if (!words) return false;
   putThere(words);
   return true;

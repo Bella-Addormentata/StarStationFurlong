@@ -85,7 +85,7 @@ import { bindHosesDoc, hoseRecordsIn, subscribeHoses } from "./hosesDoc";
 import { createHoseFlow } from "./hoseFlow";
 import { hosesHere } from "./hosesHere";
 import { settleIceFuel } from "./iceFuelHere";
-import { setWaterBeside, settleWater, waterBeside } from "./waterHere";
+import { setWaterBeside, settleWater, waterBeside, waterOwed } from "./waterHere";
 import type { World } from "./world";
 import type { InputManager } from "./input";
 import { isFormFieldTarget } from "./typingFocus";
@@ -3593,7 +3593,7 @@ function tendPower(atOnce = false): void {
     const { air, power } = airAndPowerAt(atlas, roomId, readRoomDims(), playersHere(said), Date.now());
     setAirHere(air);
     setGridHere(power);
-    setWaterBeside(waterBeside(atlas, roomId));
+    setWaterBeside(waterBeside(atlas, roomId), waterOwed(atlas, roomId));
     for (const gas of [hydrogenToTell(power), co2ToTell(air)]) if (gas) notePowerInAtlas(gas);
     // (What the docks' panels show of it.)
     if (JSON.stringify(gridHere()?.shore) !== before) world?.dockingSystem?.refreshPolicyUI();
