@@ -15,7 +15,7 @@ vi.mock('./pixelFont', async (original) => {
   const font = await original<typeof import('./pixelFont')>();
   return { ...font, fitPixelText: (text: string, cols: number): string => {
     const fits = font.fitPixelText(text, cols);
-    if (fits !== text) cut.push(text);
+    if (fits.endsWith('…')) cut.push(text);
     return fits;
   } };
 });
@@ -99,8 +99,9 @@ it('what the player makes is there again the next time', () => {
 });
 
 it('their pictures stay on the sheet, however long their words are, with all of them on it', () => {
-  const [long, wide] = [(n: number): string => 'W'.repeat(n), (n: number): string => 'WWWW '.repeat(n).slice(0, n).trim()];
-  const all: Single[] = [long, wide].flatMap((fill): Single[] => [
+  // (One long word, and words of a length that fills the lines badly.)
+  const fills = [99, 4, 6, 7, 9, 12].map((word) => (n: number): string => `${'W'.repeat(word)} `.repeat(n).slice(0, n).trim());
+  const all: Single[] = fills.flatMap((fill): Single[] => [
     ...PICTOS.map(({ picto }): Single => ({ ...sign, title: fill(MAX_SIGN), line: fill(MAX_SIGN_LINE), picto })), { ...sign, title: 'A', line: undefined, picto: undefined, look: 'dark' },
     ...BANNER_LOOKS.flatMap(({ look }): Single[] => [{ ...banner, look, title: fill(MAX_BANNER) }, { ...banner, look, title: 'O' }]),
     ...[1, MOST_DISHES].map((n): Single => ({ ...menu, title: fill(20), dishes: Array.from({ length: n }, () => ({ name: fill(MAX_DISH), price: fill(MAX_PRICE) })) })), { ...menu, dishes: [{ name: 'Tea' }] },
