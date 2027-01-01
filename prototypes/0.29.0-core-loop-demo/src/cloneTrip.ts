@@ -94,12 +94,14 @@ const paidOf = ({ amount, net }: Purchase): string => coinsOf(amount, networkOfI
 
 // ── What stays behind (leftBehind.ts) ────────────────────────────────────────
 
-/** "12 ice", "a sofa" and so on. */
-const partsOf = ({ ore, held }: Things): string[] => [...orePiles(ore), ...held.map(armsWords)];
+/** "12 ice", "a sofa" and so on, 🧵 and "your clothes". */
+const partsOf = ({ ore, held, clothes }: Things): string[] => [...orePiles(ore), ...held.map(armsWords), ...(clothes ? [CLOTHES] : [])];
+const CLOTHES = 'your clothes';
+const isOne = (parts: readonly string[]): boolean => parts.length === 1 && parts[0] !== CLOTHES;
 /** "12 ice and a sofa stay here", with a `verb` for one thing, and another for more. */
 function thingsSay(things: Things, one: string, more: string, rest: string): string {
   const parts = partsOf(things);
-  return parts.length === 0 ? '' : `${upper(listed(parts))} ${parts.length > 1 ? more : one} ${rest}.`;
+  return parts.length === 0 ? '' : `${upper(listed(parts))} ${isOne(parts) ? one : more} ${rest}.`;
 }
 
 /** What the player hears of that before they beam out, or '' where they carry nothing… */
@@ -113,7 +115,7 @@ export const waitsThere = (things: Things, room: string): string => thingsSay(th
 /** …and as they come back. */
 export function waitsHere(things: Things): string {
   const parts = partsOf(things);
-  return `You left ${listed(parts)} here. Take ${parts.length > 1 ? 'them' : 'it'} back on the PACK page of your phone.`;
+  return `You left ${listed(parts)} here. Take ${isOne(parts) ? 'it' : 'them'} back on the PACK page of your phone.`;
 }
 
 // ── The other vats ───────────────────────────────────────────────────────────
