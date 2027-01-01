@@ -8,12 +8,11 @@
 import { isPages, type PageKind } from './bookKinds';
 import { printIn } from './books';
 import { MAX_TAG, MAX_TAG_LINE, asTagWords } from './crateTag';
-import { isCrate, isPile, type Crate } from './crates';
+import { isCrate, isPile, type Crate, type CrateLabel } from './crates';
 import { crateOf, writeCrate } from './cratesDoc';
-import { inTurn, isMine, me } from './cratesHere';
-import { roomStateHere } from './croupier';
+import { inTurn, isMine, me, writeMove } from './cratesHere';
 import { keepDraft, keptDraft, keptWords } from './keptDraft';
-import { printsIn } from './ore';
+import { noOre, printsIn } from './ore';
 import { readPack, turnInto } from './orePack';
 import { LOOKS } from './posters';
 import {
@@ -92,16 +91,19 @@ export function ownTags(): OwnTag[] {
 export const takesTag = (crate: Crate): boolean => isCrate(crate.id) && crate.stands && isMine(crate) && !isPile(crate);
 
 /** Stick one on a crate of theirs, over what is there. Why not, or null. */
-export const stickOn = (id: string, kind: PageKind): Promise<'coming' | 'gone' | null> => inTurn(() => {
+export const stickOn = (id: string, kind: PageKind): Promise<'coming' | 'gone' | 'unsaved' | null> => inTurn(() => {
   const [crate, tag] = [crateOf(id), tagIn(kind)];
-  if (!crate || !tag || !takesTag(crate) || !turnInto({ [kind]: 1 }, {})) return 'gone';
-  writeCrate(id, { ...crate.label, tag: asTagWords(tag)! });
+  if (!crate || !tag || !takesTag(crate) || (readPack()[kind] ?? 0) < 1) return 'gone';
+  if (!relabel(id, { ...crate.label, tag: asTagWords(tag)! })) return 'unsaved';
+  turnInto({ [kind]: 1 }, {});
   return null;
 });
 /** …and take it off again: it is of no more use then. */
-export function peelOff(id: string): void {
+export const peelOff = (id: string): Promise<'coming' | 'unsaved' | null> => inTurn(() => {
   const crate = crateOf(id);
-  if (!crate?.label.tag || !isMine(crate) || !roomStateHere()) return;
+  if (!crate?.label.tag || !isMine(crate)) return null;
   const { tag: _, ...label } = crate.label;
-  writeCrate(id, label);
-}
+  return relabel(id, label) ? null : 'unsaved';
+});
+/** (Their pack is to know it as well, or it would be as before again should this room lose its records.) */
+const relabel = (id: string, label: CrateLabel): boolean => writeMove({ id, label }, 'out', noOre(), { also: () => writeCrate(id, label) });

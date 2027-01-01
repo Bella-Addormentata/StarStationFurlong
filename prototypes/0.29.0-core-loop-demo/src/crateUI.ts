@@ -175,10 +175,14 @@ export function createCrateUI({ itemId, left, people, stops, find, editsRoom, st
       }
       if (verb === 'stick' && isPages(of)) {
         const why = await stickOn(itemId, of);
-        shut = why === 'coming' ? moveRefusal(why) : why ? 'That label is not in your pack any more.' : '';
+        shut = why === 'gone' ? 'That label is not in your pack any more.' : why ? moveRefusal(why) : '';
         return;
       }
-      if (what === 'peel') return peelOff(itemId);
+      if (what === 'peel') {
+        const why = await peelOff(itemId);
+        shut = why ? moveRefusal(why) : '';
+        return;
+      }
       if (what === 'wear') {
         const why = await putOn(() => !gone);
         shut = why ? notOnWords(why) : '';

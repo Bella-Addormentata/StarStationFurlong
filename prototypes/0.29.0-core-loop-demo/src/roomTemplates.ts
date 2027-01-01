@@ -28,7 +28,7 @@
 import type { Box, FurnitureItem, FurnitureKind, RoomTheme, Rot } from "./furniture";
 import {
   DEFAULT_LOBBY_FURNITURE, OUTDOOR_FURNITURE, CASINO_FURNITURE, FURNITURE, buildObstacleList, wallMountHalfWidth,
-  seaCorner, roomDoorPoints, itemOccupancyBox, itemAabb, rotXZ, isPoolKind, authoredFootprint, POOL_DECK_SLIDE,
+  seaCorner, roomDoorPoints, hangsAbove, itemOccupancyBox, itemAabb, rotXZ, isPoolKind, authoredFootprint, POOL_DECK_SLIDE,
 } from "./furniture";
 import { replaceAllFurniture, readAllFurniture, addFurniture, deleteFurnitureItems, peerIdTag } from "./furnitureDoc";
 import { clonesCost } from "./cloneCost";
@@ -159,7 +159,7 @@ const OVERLAY_MARGIN = 0.3; // a pad may lie closer to a wall than a chair, but 
 export function roomOccupancy(items: readonly FurnitureItem[]): Box[] {
   const slabs: Box[] = [];
   for (const it of items) {
-    if (itemAabb(it)) continue; // on the floor: buildObstacleList has it
+    if (itemAabb(it) || hangsAbove(it.kind)) continue; // on the floor: buildObstacleList has it; 🎉 and there is room under a banner
     const slab = itemOccupancyBox(it);
     if (slab) slabs.push(slab);
   }

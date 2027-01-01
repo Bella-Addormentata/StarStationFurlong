@@ -14,7 +14,7 @@ import { DOOR_OPENING_WIDTH } from './doorLayout';
 import { bindDoorLayoutDoc } from './doorLayoutDoc';
 import { currentDoorOpenings, validatePlacement, validateWindowPlacement } from './editMode';
 import { bindFloorPlan } from './floorPlanDoc';
-import { FURNITURE } from './furniture';
+import { FURNITURE, buildDeviceList } from './furniture';
 import type { FurnitureItem, FurnitureKind } from './furniture';
 import { OBSTACLES, rebuildObstacles } from './obstacles';
 import { rebakeWalkableGrid } from './pathfinding';
@@ -174,6 +174,17 @@ it('🎉 a banner goes over the posters, screens and shelves at a wall, beside o
   };
   const [under, before] = [verdict('banner'), verdict('wall-computer')];
   expect([under, before]).toEqual([{ ok: true }, { ok: false, reason: 'in front of hangs on the wall' }]);
+  // It goes over what reaches far into the room, too, and is looked at from where there is floor to stand on.
+  const over = (...on: FurnitureItem[]) => {
+    furnish(...on);
+    return validatePlacement(piece('new', 'banner'), hung[0].pos, 1, ctx);
+  };
+  const open = { x: -4.47, z: hung[0].pos.z };
+  const table = piece('table', 'lamp-table', open.x, open.z);
+  expect(over(table)).toEqual({ ok: true });
+  const [{ front }] = buildDeviceList([table, west('hangs', 'banner', open.z)], (x, z) => Math.hypot(x - table.pos.x, z - table.pos.z) > 0.6).filter(({ id }) => id === 'hangs');
+  expect([Math.hypot(front.x - table.pos.x, front.z - table.pos.z) > 0.6, Math.abs(front.z - open.z) <= 1, front.x < 0]).toEqual([true, true, true]);
+  expect(over(...[-1, 0, 1].flatMap((z) => Array.from({ length: 6 }, (_, i) => piece(`full${z}${i}`, 'lamp-table', -4.47 + i / 2, open.z + z))))).toMatchObject({ ok: false });
   const pane = (kind: FurnitureKind, middle: number) => {
     furnish(west('hangs', kind, hung[0].pos.z));
     return validateWindowPlacement('wall-neg', hung[0].pos.z, middle, 1, 1).ok;

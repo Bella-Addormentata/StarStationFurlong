@@ -166,6 +166,11 @@ describe('a piece of furniture', () => {
     expect([toPickUp(room()), whyStays('sack-a', room()), whyStays('mat-a', room())]).toEqual([[id], 'fixed', 'fixed']);
     deleteFurnitureItem('stool');
     expect([toPickUp(room()), whyStays(id, room())]).toEqual([[], 'last']);
+    // 🖼️ A poster and 🎉 a banner come down as crates are put away.
+    writeFurnitureItem(piece('stool', 'tiki-bar-stool'));
+    writeFurnitureItem(piece('a-banner', 'banner'));
+    writeFurnitureItem(piece('a-poster', 'poster'));
+    expect(whyStays('stool', room())).toBe('last');
   });
 
   it.each([false, true])('is not the last to leave, though two players take one each before they hear of each other (computer on the wall: %s)', async (computer) => {

@@ -9,6 +9,17 @@ const player = vi.hoisted(() => ({ me: { key: 'ann-key', name: 'Ann' } }));
 vi.mock('./identity', () => ({ getPlayerId: () => player.me.name, getPlayerName: () => player.me.name }));
 vi.mock('./keypair', () => ({ getIdentityPub: () => player.me.key, hasStoredIdentity: () => true }));
 
+/** What had to be cut to have room for it. */
+const cut = vi.hoisted((): string[] => []);
+vi.mock('./pixelFont', async (original) => {
+  const font = await original<typeof import('./pixelFont')>();
+  return { ...font, fitPixelText: (text: string, cols: number): string => {
+    const fits = font.fitPixelText(text, cols);
+    if (fits !== text) cut.push(text);
+    return fits;
+  } };
+});
+
 import { printInfo, type PageKind } from './bookKinds';
 import { isSingleIn, kindOfPrint, learnPrint, nameOfSingle, sheetIn, type Single } from './books';
 import { asTagWords } from './crateTag';
@@ -20,7 +31,7 @@ import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { noOre, type SomeOre } from './ore';
-import { readPack } from './orePack';
+import { cratedAll, readPack } from './orePack';
 import { posterPanelHtml, sheetLines } from './posterPanel';
 import { paintSheet, sizeOf } from './posterPaint';
 import { hangAgain, hangUp, takeDown, takenDown } from './postersHere';
@@ -87,7 +98,7 @@ it('what the player makes is there again the next time', () => {
   expect([signDraft(), menuDraft(), bannerDraft(), tagDraft()]).toEqual([NEW_SIGN, NEW_MENU, NEW_BANNER, NEW_TAG]);
 });
 
-it('their pictures stay on the sheet, however long their words are, and have some ink on them', () => {
+it('their pictures stay on the sheet, however long their words are, with all of them on it', () => {
   const [long, wide] = [(n: number): string => 'W'.repeat(n), (n: number): string => 'WWWW '.repeat(n).slice(0, n).trim()];
   const all: Single[] = [long, wide].flatMap((fill): Single[] => [
     ...PICTOS.map(({ picto }): Single => ({ ...sign, title: fill(MAX_SIGN), line: fill(MAX_SIGN_LINE), picto })), { ...sign, title: 'A', line: undefined, picto: undefined, look: 'dark' },
@@ -101,6 +112,7 @@ it('their pictures stay on the sheet, however long their words are, and have som
     const { w, h } = sizeOf(is);
     expect(c2d.fillRect.mock.calls.filter(([x, y, wide_, high]) => x < 0 || y < 0 || x + wide_ > w || y + high > h), JSON.stringify(is)).toEqual([]);
     expect(c2d.fillRect.mock.calls.length).toBeGreaterThan(5);
+    expect(cut.splice(0), JSON.stringify(is)).toEqual([]);
   }
   for (const rows of Object.values(PICTO_STAMPS)) expect([rows.length, ...rows.map((row) => row.length)]).toEqual(Array.from({ length: 10 }, () => 9));
   expect([PICTO_STAMPS.left[4], PICTO_STAMPS.right[4], PICTO_STAMPS.left.map((row) => row[0]).join(''), PICTO_STAMPS.right.map((row) => row[8]).join('')]).toEqual(['#########', '#########', '....#....', '....#....']);
@@ -170,8 +182,10 @@ describe('🏷️ a label', () => {
     play(ann, { [ice]: 1 });
     expect([await stickOn(id, ice), crateOf(id)!.label.tag, ownTags()]).toEqual([null, { title: 'Ice', ink: 'blue' }, []]);
     expect(await stickOn(id, ice)).toBe('gone');
-    peelOff(id);
-    expect([crateOf(id)!.label, ownTags()]).toEqual([{ by: ann, at: 5, opens: [] }, []]);
+    // (Their pack knows it, too: a room that loses its records has it from there again.)
+    const kept = () => cratedAll().crates.get(id)?.label.tag;
+    expect(kept()).toEqual({ title: 'Ice', ink: 'blue' });
+    expect([await peelOff(id), crateOf(id)!.label, ownTags(), kept()]).toEqual([null, { by: ann, at: 5, opens: [] }, [], undefined]);
   });
   it('goes on nobody else’s, nor on what is no crate, and stays in the pack then', async () => {
     play(ann, {});
@@ -180,8 +194,7 @@ describe('🏷️ a label', () => {
     play(bo, { [kind]: 1 });
     expect([await stickOn(id, kind), await stickOn('crate-none', kind), readPack()[kind], crateOf(id)!.label.tag]).toEqual(['gone', 'gone', 1, undefined]);
     writeCrate(id, { ...crateOf(id)!.label, tag: asTagWords(tag)! });
-    peelOff(id);
-    expect(crateOf(id)!.label.tag).toBeDefined();
+    expect([await peelOff(id), crateOf(id)!.label.tag !== undefined]).toEqual([null, true]);
     const poster = kindOfPrint(banner) as PageKind;
     play(ann, { [poster]: 1 });
     expect(await stickOn(id, poster)).toBe('gone');

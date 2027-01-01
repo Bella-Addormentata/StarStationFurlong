@@ -15344,12 +15344,21 @@ export function deviceFrontFor(
   return computeFront({ x: pos.x + fr.x, z: pos.z + fr.z }, aabb, isWalkable);
 }
 
+/** 🎉 From where a banner is looked at: as near as there is floor to stand on beside whatever stands under it. */
+const OVER_IT = [1.5, 2, 2.5, 3, 3.5, 4].flatMap((z) => [0, -1, 1].map((x) => ({ x, z })));
 /** 🔌 A device's template, for one that can be used from either side the other
  *  way round where there is no floor to stand on at the first. */
 function deviceSide(
   kind: FurnitureKind, pos: { x: number; z: number }, rot: Rot, isWalkable: (x: number, z: number) => boolean,
 ): DeviceTemplate | undefined {
   const t = FURNITURE_DEFS[kind].device;
+  if (t && hangsAbove(kind)) {
+    const at = OVER_IT.find(({ x, z }) => {
+      const fr = rotXZ(x, z, rot);
+      return isWalkable(pos.x + fr.x, pos.z + fr.z);
+    });
+    return at ? { ...t, front: at } : t;
+  }
   if (!t?.mirrored) return t;
   const there = (x: number): boolean => {
     const fr = rotXZ(x, t.front.z, rot);

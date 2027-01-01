@@ -799,6 +799,8 @@ describe('what + ADD keeps off', () => {
     expect(buildObstacleList([terminal])).toHaveLength(0);
     const occ = roomOccupancy([terminal]);
     expect(occ).toHaveLength(1);
+    // (🎉 There is room under a banner.)
+    expect(roomOccupancy([{ ...terminal, kind: 'banner' }])).toEqual([]);
     expect(occ[0].x0).toBeLessThan(-4.72); expect(occ[0].x1).toBeGreaterThan(-4.72);
     // The hedge wants a plant at (-4.72, -5.72) — the slot the terminal hangs over.
     const fresh = layout();

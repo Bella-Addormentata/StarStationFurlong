@@ -48,9 +48,10 @@ export function paintSign(c2d: PixelSurface, sign: Sign, colours: Colours = colo
   const beside = picto ? 9 * DOT + 12 : 0;
   if (picto) stamp(pen, PICTO_STAMPS[picto], letters, edge, Math.round((SIGN.h - 9 * DOT) / 2), DOT);
   const [x, wide, high] = [edge + beside, SIGN.w - 2 * edge - beside, SIGN.h - 2 * edge];
-  const small = line ? setIn(line, wide, 2 * PIXEL_LINE, 2) : null;
+  // (All of it is there to read, however long it is: as small as that takes.)
+  const small = line ? setIn(line, wide, 3 * PIXEL_LINE, 2) : null;
   const under = small ? heightOf(small) + 6 : 0;
-  const big = setIn(title, wide, high - under, 9, 2);
+  const big = setIn(title, wide, high - under, 9);
   const y = pen.set(big, letters, x, edge + Math.max(0, Math.floor((high - under - heightOf(big)) / 2)), wide);
   if (small) pen.set(small, letters, x, y + 6, wide);
 }
@@ -96,7 +97,7 @@ export function paintMenu(c2d: PixelSurface, menu: Menu, { paper, ink }: Colours
   const wide = w - 2 * edge;
   pen.fill(ink, 6, 6, w - 12, 2);
   pen.fill(ink, 6, h - 8, w - 12, 2);
-  let y = pen.set(setIn(title, wide, 56, 5, 2), ink, edge, 16, wide) + 4;
+  let y = pen.set(setIn(title, wide, 56, 5), ink, edge, 16, wide) + 4;
   pen.fill(ink, edge, y, wide, 2);
   pen.fill(ink, edge, y + 4, wide, 1);
   y += 12;
@@ -134,7 +135,7 @@ export function paintTag(c2d: PixelSurface, tag: TagWords, colours: Colours = co
   const [edge, top, end] = [14, 20, h - 12];
   const small = line ? setIn(line, w - 2 * edge, 2 * PIXEL_LINE * 2, 2) : null;
   const under = small ? heightOf(small) + 4 : 0;
-  const big = setIn(title, w - 2 * edge, end - top - under, 8, 2);
+  const big = setIn(title, w - 2 * edge, end - top - under, 8);
   const y = pen.set(big, ink, edge, top + Math.max(0, Math.floor((end - top - under - heightOf(big)) / 2)), w - 2 * edge);
   if (small) pen.set(small, ink, edge, y + 4, w - 2 * edge);
 }
