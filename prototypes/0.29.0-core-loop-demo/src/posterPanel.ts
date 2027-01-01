@@ -60,6 +60,7 @@ export function sheetLines(sheet: Sheet, now: number, signed?: Signed): string[]
     return [strong(title), panelLine(esc(dateOf(day))), strong(head), ...(story ? [panelLine(esc(story))] : []), ...(market.length + jobs.length > 0 ? [...box(MARKET_HEAD, market), ...box(JOBS_HEAD, jobs)] : [panelLine(NO_NEWS)])];
   }
   if (sheet.what === 'banner') return [strong(sheet.title)];
+  if (sheet.what === 'guests') return [strong(sheet.title), panelLine(`A guest book, begun on ${esc(dateOf(sheet.day))}. Hang it up, and everybody who comes by can write in it.`)];
   if (sheet.what === 'sign') return [strong(sheet.title), ...(sheet.line ? [panelLine(esc(sheet.line))] : [])];
   if (sheet.what === 'menu') return [strong(sheet.title), list(sheet.dishes.map(({ name, price }) => `${name}${price ? `: ${price}` : ''}`))];
   const { title, line, month } = sheet;
@@ -70,7 +71,7 @@ export function sheetLines(sheet: Sheet, now: number, signed?: Signed): string[]
     ...(rare.length > 0 ? [panelLine('Rare rocks, by your clock:'), list(rare.map((one) => `🌟 ${one[0].toUpperCase()}${one.slice(1)}`))] : [panelLine('No more rare rocks come this month.')]),
   ];
 }
-const TITLES: Readonly<Record<Sheet['what'], string>> = { poster: '🖼️ POSTER', news: '📰 NEWSPAPER', diploma: '📜 DIPLOMA', sign: '🪧 SIGN', menu: '🍹 MENU', banner: '🎉 BANNER' };
+const TITLES: Readonly<Record<Sheet['what'], string>> = { poster: '🖼️ POSTER', news: '📰 NEWSPAPER', diploma: '📜 DIPLOMA', sign: '🪧 SIGN', menu: '🍹 MENU', banner: '🎉 BANNER', guests: '📒 GUEST BOOK' };
 const titleOf = (sheet: Sheet | null): string => (sheet?.what === 'poster' && sheet.month !== undefined ? '🗓️ CALENDAR' : TITLES[sheet?.what ?? 'poster']);
 
 export function posterPanelHtml({ crate, poster, signed, image = '', me, edits, refused, now }: PosterState): string {

@@ -152,7 +152,7 @@ import { trunkAwayWords } from './trunks';
 import { BOOKSHELF, shelfAt } from './shelfHere';
 import { shelfAwayWords } from './shelfPanel';
 import { posterAwayWords } from './posterPanel';
-import { BANNER, POSTER } from './postersHere';
+import { ON_WALLS } from './postersHere';
 import { matAwayWords } from './swapsHere';
 import { ownInTrunk, trunkAt } from './trunksHere';
 import { whoseWords } from './sacks';
@@ -2843,7 +2843,7 @@ class RoomEditController {
     // (🧶 A rug is rolled up, and put away as that, 🖼️ and so is a poster.)
     const crate = crateOf(itemId);
     const crated = oreTotal(crate?.ore ?? noOre());
-    if (crate && crated > 0 && isMine(crate) && item.kind !== RUG && item.kind !== POSTER && item.kind !== BANNER) {
+    if (crate && crated > 0 && isMine(crate) && item.kind !== RUG && !ON_WALLS.includes(item.kind)) {
       showHint(`CAN'T REMOVE — there is something in your ${nameOf(itemId)}. ${isSack(itemId) ? 'Take that back' : isCan(itemId) ? 'Walk up to it and empty it' : 'Walk up to it and take that out'} first.`, 3200);
       return;
     }
@@ -2946,7 +2946,7 @@ class RoomEditController {
 
     // 5. Stow in the per-room furniture inventory. 📦 Not a crate: that has its owner's
     // name on it, and comes from the PACK page of a phone. (🛢️ So does a gas can, 🎁 a sack, 🤝 a mat, 🖼️ or a poster.)
-    const own = !['cargo-crate', 'gas-can', 'gift-sack', 'swap-mat', RUG, POSTER, BANNER].includes(item.kind);
+    const own = !['cargo-crate', 'gas-can', 'gift-sack', 'swap-mat', RUG, ...ON_WALLS].includes(item.kind);
     if (own) addToRoomInventory(activeRoomId(), item, isEmptyDock(item));
 
     // 6. The exact commit rebake pipeline (commitCarry's order — seats,
@@ -2979,7 +2979,7 @@ class RoomEditController {
     forgetLogs(itemId);
 
     if (!own) {
-      showHint(item.kind === 'swap-mat' ? matAwayWords(itemId) : item.kind === RUG ? '🧶 The rug is rolled up and put away. It comes out again, as a roll in its box, from the PACK page of your phone.' : item.kind === POSTER || item.kind === BANNER ? posterAwayWords(crate && !isMine(crate) ? crate.label.by.name : null) : crate && crated > 0
+      showHint(item.kind === 'swap-mat' ? matAwayWords(itemId) : item.kind === RUG ? '🧶 The rug is rolled up and put away. It comes out again, as a roll in its box, from the PACK page of your phone.' : ON_WALLS.includes(item.kind) ? posterAwayWords(crate && !isMine(crate) ? crate.label.by.name : null) : crate && crated > 0
         ? `Put ${whoseWords(crate)} away, with ${contentsOf(crate)} in it. It comes out again from the PACK page of your phone, or theirs.`
         : `The empty ${nameOf(itemId)} is gone.`, 4200);
       return;

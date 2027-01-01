@@ -70,7 +70,10 @@ import { isWalkTick, ownWalk, readWalkTick, walkTick } from "./walkTick";
 import { tendSpinning } from "./spinningHere";
 import { bindSewingDoc } from "./sewingDoc";
 import { tendPiles } from "./pilesHere";
-import { tendPosters } from "./postersHere";
+import { ON_WALLS, tendPosters } from "./postersHere";
+import { bindGuestsDoc } from "./guestsDoc";
+import { tendGuests } from "./guestsHere";
+import { newGuestsWords } from "./guestsPanel";
 import { tendSewing } from "./sewingHere";
 import { stockSaid, type Stock } from "./machining";
 import { bindMachiningDoc } from "./machiningDoc";
@@ -3517,7 +3520,7 @@ function tellWhatIsNew(): void {
     own && `🧬 ${waitsHere(own)}`,
     left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())), ...tendMakes(), ...tendSpinning(), ...tendKnitting(beside), ...tendSkills(),
     taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), shelf && shelfNews(shelf), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
-    came && tanksNews(came), paid && paidNews(paid), ...tendAsks(isSoldHere).map(askWords), ...tendJobs().map(jobWords), ...ridesNews(), ...hearOfTickets(ticketsSaid()).map(handedInWords),
+    came && tanksNews(came), paid && paidNews(paid), ...tendAsks(isSoldHere).map(askWords), ...tendJobs().map(jobWords), ...ridesNews(), ...hearOfTickets(ticketsSaid()).map(handedInWords), ...tendGuests().map(newGuestsWords),
     ...newsToTell().map(({ text }) => text),
   ].filter((words) => typeof words === "string");
   tellNews(news.map((says) => ({ says })));
@@ -4277,6 +4280,7 @@ async function joinRoomAtEpoch(
   bindSpinningDoc(sync.doc); // 🧵 …and what its spinning machines spin
   bindLoadsDoc(sync.doc); // 🧺 …and what players put into both
   bindWarehouseDoc(sync.doc); // 🏬 …and what holds for its racks
+  bindGuestsDoc(sync.doc, boot.roomId); // 📒 …and what guests wrote in it
   bindLoaderHere(sync.doc, boot.roomId); // 🤖📦 …and what the robots do that load ferries
   bindSwapsDoc(sync.doc); // 🤝 …and what players say who swap something
 
@@ -12224,7 +12228,7 @@ function setupSpacePhoneOverlay() {
       const view = document.getElementById("phone-app-pack");
       if (view) {
         renderPackApp(view, {
-          find: (item) => world && (item.kind === "poster" || item.kind === "banner" ? spotOnWall(world, item, window.gameRenderer?.camera.getWorldDirection(new THREE.Vector3())) : (item.kind === "knit-rug" ? spotForRug : spotFacingPlayer)(world, item)),
+          find: (item) => world && (ON_WALLS.includes(item.kind) ? spotOnWall(world, item, window.gameRenderer?.camera.getWorldDirection(new THREE.Vector3())) : (item.kind === "knit-rug" ? spotForRug : spotFacingPlayer)(world, item)),
           editsRoom: () => canEditRoom().ok,
           laysRugs: () => canEditRoom().ok && !world.around.barred("knit-rug"),
           hangsPosters: () => canEditRoom().ok,

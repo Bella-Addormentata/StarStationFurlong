@@ -11940,6 +11940,7 @@ ${err.toString()}`);
   var isShelf = (id2) => id2.startsWith("shelf-");
   var isPoster = (id2) => id2.startsWith("poster-");
   var isBanner = (id2) => id2.startsWith("poster-wide_");
+  var isGuestBook = (id2) => id2.startsWith("poster-book_");
   var isShared = (id2) => isTrunk(id2) || isShelf(id2);
   var isShare = (id2) => id2.startsWith("share-");
   var isPay = (id2) => id2.startsWith("pay-");
@@ -18344,6 +18345,16 @@ ${err.toString()}`);
     return { what, to: whom, skill: on, level: is, by: who, of, ink: inked, day, sig };
   }
 
+  // src/guestBook.ts
+  var MAX_GUESTS = 24;
+  var PLAIN_GUESTS = "GUEST BOOK";
+  function asGuestBook(value) {
+    const { what, title, ink, day, by } = value ?? {};
+    if (what !== "guests") return null;
+    const [who, inked] = [asNamed(by), INKS.find((one) => one === ink)];
+    return who && inked && isPrintDay(day) ? { what, title: peerName(title, MAX_GUESTS, PLAIN_GUESTS), ink: inked, day, by: who } : null;
+  }
+
   // src/letters.ts
   var SEALED = /^[\w-]{80,4200}$/;
   function asLetter(value) {
@@ -18535,9 +18546,9 @@ ${err.toString()}`);
     if (!Number.isInteger(to) || to < volume.from + LEAST_LEVELS || to > volume.to) return null;
     return { what, skill: on, vol: volume.vol, to, title: asTitle(title, { what, skill: on, vol: volume.vol }), by: who, ...bound && { cover: bound } };
   }
-  var SHEETS = ["poster", "news", "diploma", "sign", "menu", "banner"];
+  var SHEETS = ["poster", "news", "diploma", "sign", "menu", "banner", "guests"];
   var SLIPS = ["letter", "ticket", "bizcard", "tag"];
-  var asPrint = (value) => [asPoster, asNews, asLetter, asTicket, asDiploma, asCard, asSign, asMenu, asBanner, asTag, asBook].reduce((is, as) => is ?? as(value), null);
+  var asPrint = (value) => [asPoster, asNews, asLetter, asTicket, asDiploma, asCard, asSign, asMenu, asBanner, asTag, asGuestBook, asBook].reduce((is, as) => is ?? as(value), null);
   var known3 = /* @__PURE__ */ new Map();
   var LETTERS3 = "abcdefghijklmnopqrstuvwxyz";
   function wordFor(text3) {
@@ -18568,6 +18579,7 @@ ${err.toString()}`);
       callSlip(kind, `${is} \u201C${print2.title}\u201D`, `${is}s \u201C${print2.title}\u201D`, dyeOf(print2.ink).colors.normal);
     } else if (print2.what === "diploma") callSlip(kind, `diploma for ${print2.to.name}`, `diplomas for ${print2.to.name}`, dyeOf(print2.ink).colors.normal);
     else if (print2.what === "sign" || print2.what === "menu" || print2.what === "banner") callSheet(kind, print2.what, print2.title, dyeOf(print2.ink).colors.normal);
+    else if (print2.what === "guests") callSheet(kind, "guest book", print2.title, dyeOf(print2.ink).colors.normal);
     else if (print2.what === "tag") callSheet(kind, "label", print2.title, dyeOf(print2.ink).colors.normal);
     else if (print2.what === "bizcard") callSlip(kind, `card of ${print2.by.name}`, `cards of ${print2.by.name}`, dyeOf(print2.ink).colors.normal);
     else callPrint(kind, print2.title, coverColors(print2)[0]);
@@ -18780,7 +18792,7 @@ ${err.toString()}`);
     }));
     return { crates: all2, countsOf: countsOf2, turnAt };
   }
-  var crateKind = (id2) => isCan(id2) ? "gas-can" : isSack(id2) ? "gift-sack" : isTrunk(id2) ? "storage-trunk" : isShelf(id2) ? "bookshelf" : isBanner(id2) ? "banner" : isPoster(id2) ? "poster" : isMat(id2) ? "swap-mat" : "cargo-crate";
+  var crateKind = (id2) => isCan(id2) ? "gas-can" : isSack(id2) ? "gift-sack" : isTrunk(id2) ? "storage-trunk" : isShelf(id2) ? "bookshelf" : isBanner(id2) ? "banner" : isGuestBook(id2) ? "guest-book" : isPoster(id2) ? "poster" : isMat(id2) ? "swap-mat" : "cargo-crate";
   var hasBerth = (berth, doc3 = boundDoc10) => doc3 !== null && placedFurnitureIn(doc3, bunkOf(berth))?.kind === "bunk-bed";
   var cratesIn = (doc3) => doc3 === boundDoc10 ? crates() : recordsIn(doc3).crates;
   var allInCrates = (doc3 = boundDoc10) => cratesIn(doc3).reduce((sum, { id: id2, ore }) => isCan(id2) || isFare(id2) ? sum : moreOre(sum, withoutFluids(ore)), noOre());

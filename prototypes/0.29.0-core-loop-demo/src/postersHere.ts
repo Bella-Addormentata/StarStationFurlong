@@ -24,6 +24,10 @@ import { packRoom, readPack } from './orePack';
 export const POSTER: FurnitureKind = 'poster';
 /** 🎉 A wide one, over all that is on the wall. */
 export const BANNER: FurnitureKind = 'banner';
+/** 📒 A guest book on its ledge. */
+export const GUEST_BOOK: FurnitureKind = 'guest-book';
+/** All that is hung up here, and stays whose it is. */
+export const ON_WALLS: readonly FurnitureKind[] = [POSTER, BANNER, GUEST_BOOK];
 
 /** Why it doesn't hang there: why nothing is put out, it is not there any more, the ship can carry no more, or the pack can't be kept. */
 export type NotHung = NotOut | 'gone' | 'heavy' | 'unsaved';
@@ -37,7 +41,7 @@ export const hangUp = (kind: PageKind, find: FindSpot, left: () => number, now =
   const sheet = sheetIn(kind);
   if ((readPack()[kind] ?? 0) < 1 || !sheet) return 'gone';
   if (left() < 1) return 'heavy';
-  const id = newName(sheet.what === 'banner' ? 'poster-wide_' : 'poster');
+  const id = newName(sheet.what === 'banner' ? 'poster-wide_' : sheet.what === 'guests' ? 'poster-book_' : 'poster');
   const item = whereToStand(id, find);
   if (typeof item === 'string') return item;
   const label: CrateLabel = { by: me(), at: now, opens: [] };

@@ -149,6 +149,7 @@ import { buildCrate } from "./crateBuild";
 import { buildGasCan } from "./gasCanBuild";
 import { buildRack } from "./rackBuild";
 import { buildBookshelf } from "./bookshelfBuild";
+import { GUESTS_SIZE, GUESTS_Y, buildGuestBook } from "./guestBookBuild";
 import { BANNER_SIZE, BANNER_Y, POSTER_SIZE, POSTER_Y, buildBanner, buildPoster } from "./posterBuild";
 import { asBay, highOf } from "./racks";
 import { buildMachineRack } from "./machineRackBuild";
@@ -288,6 +289,7 @@ export type FurnitureKind =
   | "poster"
   // 🎉 …and a banner, over all that is there.
   | "banner"
+  | "guest-book"
   | "gift-sack"
   | "swap-mat"
   | "pallet-jack"
@@ -5899,6 +5901,21 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       faceAngle: Math.PI,
       eye: { x: -0.7, y: 2.3, z: 3.2 },
       anchor: { x: -0.7, y: BANNER_Y - 0.1, z: 0 },
+    },
+  },
+  // 📒 And a guest book, on its ledge: whoever stands before it can write in it (guestBookUI.ts).
+  "guest-book": {
+    kind: "guest-book",
+    build: buildGuestBook,
+    footprint: null,
+    wallMount: { halfW: GUESTS_SIZE.w / 2 + 0.07 },
+    functions: ["poster"],
+    device: {
+      kind: "poster",
+      front: { x: 0, z: 0.85 },
+      faceAngle: Math.PI,
+      eye: { x: -0.3, y: 1.85, z: 0.95 },
+      anchor: { x: -0.3, y: GUESTS_Y, z: 0.16 },
     },
   },
   // 🎁 A sack with something in it for somebody (sacksHere.ts), and as little for the DEV menu.
