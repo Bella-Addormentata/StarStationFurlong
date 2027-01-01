@@ -8256,8 +8256,8 @@ function updateLocalPlayerEntry(): void {
   const name = getPlayerName();
   const savedLook = loadSavedLook();
   const held = arms?.shown();
-  const pack = ownPack();
   const tickets = handedIn();
+  const pack = ownPack();
   const entry: PlayerEntry = {
     name,
     joinedAt: typeof prev?.joinedAt === "number" ? prev.joinedAt : Date.now(),
