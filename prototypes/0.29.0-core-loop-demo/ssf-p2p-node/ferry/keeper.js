@@ -12268,14 +12268,14 @@ ${err.toString()}`);
     };
   }
   var stayName = ({ startedAt }, { legSeq }) => `${startedAt ?? 0}:${legSeq}`;
-  function comesOff(label, stop, isIn) {
+  function comesOff(label, stop, isIn2) {
     const order = unloadOf(stop);
     const to = goesTo(label);
-    return order === "all" || order === "pass" || order === "here" && to !== null && isIn(stop, to);
+    return order === "all" || order === "pass" || order === "here" && to !== null && isIn2(stop, to);
   }
-  function isWanted(label, next, isIn) {
+  function isWanted(label, next, isIn2) {
     const to = goesTo(label);
-    return next.some((stop) => stop.berth && (to ? unloadOf(stop) !== "none" && isIn(stop, to) : unloadOf(stop) === "all" || unloadOf(stop) === "pass"));
+    return next.some((stop) => stop.berth && (to ? unloadOf(stop) !== "none" && isIn2(stop, to) : unloadOf(stop) === "all" || unloadOf(stop) === "pass"));
   }
 
   // src/digSites.ts
@@ -18369,6 +18369,39 @@ ${err.toString()}`);
     return whom && who && typeof sealed === "string" && SEALED.test(sealed) ? { what, to: whom, sealed, by: who } : null;
   }
 
+  // src/blueprints.ts
+  var MAX_PLAN = 24;
+  var MOST_PIECES = 200;
+  var [NARROWEST, WIDEST] = [2, 60];
+  var THEMES = { interior: true, casino: true, "outdoor-deck": true, beach: true };
+  var hundredths = (value) => Math.round(value * 100) / 100 + 0;
+  var isIn = (value, least, most) => typeof value === "number" && value >= least && value <= most && hundredths(value) === value;
+  function asSpot(value) {
+    if (!Array.isArray(value) || value.length !== 3) return null;
+    const [x, z, rot] = value;
+    return isIn(x, -WIDEST, WIDEST) && isIn(z, -WIDEST, WIDEST) && (rot === 0 || rot === 1 || rot === 2 || rot === 3) ? [x, z, rot] : null;
+  }
+  function asBox(value) {
+    const { x0, z0, x1, z1 } = value ?? {};
+    return [x0, z0, x1, z1].every((side) => isIn(side, -2 * WIDEST, 2 * WIDEST)) && x0 < x1 && z0 < z1 ? { x0, z0, x1, z1 } : null;
+  }
+  function asRow(value) {
+    const { kind, box, at: at2 } = value ?? {};
+    if (typeof kind !== "string" || !/^[a-z0-9-]{1,32}$/.test(kind) || !Array.isArray(at2) || at2.length === 0 || at2.length > MOST_PIECES) return null;
+    const [spots, takes] = [at2.map(asSpot), box === void 0 ? void 0 : asBox(box)];
+    return takes === null || spots.includes(null) ? null : { kind, ...takes && { box: takes }, at: spots };
+  }
+  function asBlueprint(value) {
+    const { what, title, half, theme, rows, by } = value ?? {};
+    if (what !== "plan" || !Array.isArray(half) || half.length !== 2 || !half.every((one) => isIn(one, NARROWEST, WIDEST)) || !Array.isArray(rows) || rows.length === 0 || rows.length > MOST_PIECES) return null;
+    const [who, name, all2] = [asNamed(by), peerName(title, MAX_PLAN, ""), rows.map(asRow)];
+    if (!who || !name || all2.includes(null) || typeof theme !== "string" || !Object.keys(THEMES).includes(theme)) return null;
+    const sure = all2;
+    if (new Set(sure.map(({ kind }) => kind)).size < sure.length || countOf({ rows: sure }) > MOST_PIECES) return null;
+    return { what, title: name, half, theme, rows: sure, by: who };
+  }
+  var countOf = ({ rows }) => rows.reduce((sum, { at: at2 }) => sum + at2.length, 0);
+
   // src/signs.ts
   var PICTOS = [
     { picto: "left", name: "ARROW TO THE LEFT" },
@@ -18528,6 +18561,7 @@ ${err.toString()}`);
   var plainTitle = (book) => book.what === "skill" ? `${nameOfSkill(book.skill)} ${book.vol}` : book.what === "recipes" ? "RECIPE BOOK" : isAlbum(book.pages) ? "PHOTO ALBUM" : "STORY";
   var nameOfSkill = (skill) => SKILLS.find((one) => one.skill === skill).name;
   var WAX = 11022890;
+  var BLUE2 = 2051983;
   var CARD = { metalwork: 11027231, assembly: 3104655, tailoring: 8010616, electronics: 3109712 };
   var RECIPE_CARD = 9071135;
   var STORY_CARD = { story: 2060152, album: 4604495 };
@@ -18551,9 +18585,9 @@ ${err.toString()}`);
     if (!Number.isInteger(to) || to < volume.from + LEAST_LEVELS || to > volume.to) return null;
     return { what, skill: on, vol: volume.vol, to, title: asTitle(title, { what, skill: on, vol: volume.vol }), by: who, ...bound && { cover: bound } };
   }
-  var SHEETS = ["poster", "news", "diploma", "sign", "menu", "banner", "guests"];
+  var SHEETS = ["poster", "news", "diploma", "sign", "menu", "banner", "guests", "plan"];
   var SLIPS = ["letter", "ticket", "bizcard", "tag"];
-  var asPrint = (value) => [asPoster, asNews, asLetter, asTicket, asDiploma, asCard, asSign, asMenu, asBanner, asTag, asGuestBook, asBook].reduce((is, as) => is ?? as(value), null);
+  var asPrint = (value) => [asPoster, asNews, asLetter, asTicket, asDiploma, asCard, asSign, asMenu, asBanner, asTag, asGuestBook, asBlueprint, asBook].reduce((is, as) => is ?? as(value), null);
   var known3 = /* @__PURE__ */ new Map();
   var LETTERS3 = "abcdefghijklmnopqrstuvwxyz";
   function wordFor(text3) {
@@ -18585,6 +18619,7 @@ ${err.toString()}`);
     } else if (print2.what === "diploma") callSlip(kind, `diploma for ${print2.to.name}`, `diplomas for ${print2.to.name}`, dyeOf(print2.ink).colors.normal);
     else if (print2.what === "sign" || print2.what === "menu" || print2.what === "banner") callSheet(kind, print2.what, print2.title, dyeOf(print2.ink).colors.normal);
     else if (print2.what === "guests") callSheet(kind, "guest book", print2.title, dyeOf(print2.ink).colors.normal);
+    else if (print2.what === "plan") callSheet(kind, "blueprint", print2.title, BLUE2);
     else if (print2.what === "tag") callSheet(kind, "label", print2.title, dyeOf(print2.ink).colors.normal);
     else if (print2.what === "bizcard") callSlip(kind, `card of ${print2.by.name}`, `cards of ${print2.by.name}`, dyeOf(print2.ink).colors.normal);
     else callPrint(kind, print2.title, coverColors(print2)[0]);
@@ -19543,10 +19578,10 @@ ${err.toString()}`);
   var digsIn = (doc3) => robotsWorkingOn(doc3, "dig").size > 0;
   var isEmpty2 = ({ ore, label }) => oreTotal(ore) === 0 && !goesTo(label);
   var goesDigging = ({ next }) => next.some((stop) => loadOf(stop) === "dig");
-  function waitingFor({ here, ship, stay, next, isIn, before }, yard = yardIn(here), aboard = yardIn(ship)) {
+  function waitingFor({ here, ship, stay, next, isIn: isIn2, before }, yard = yardIn(here), aboard = yardIn(ship)) {
     if (!stay || loadOf(stay.stop) === "none") return [];
     const brought = new Set(haulsIn(ship.doc).filter((haul) => haul.stay === stay.name).map(({ as }) => as));
-    const goes = (lot, to) => (goesTo(lot.label) !== null || lot.out) && isWanted(lot.label, to, isIn);
+    const goes = (lot, to) => (goesTo(lot.label) !== null || lot.out) && isWanted(lot.label, to, isIn2);
     const isReady2 = digsIn(here.doc) ? (lot) => goesTo(lot.label) !== null || oreTotal(lot.ore) >= CRATE_LIMIT : () => true;
     const all2 = yard.lots.filter((lot) => !brought.has(lot.id) && isReady2(lot) && goes(lot, next) && !before.some((stops) => goes(lot, stops))).sort((a, b) => Number(!goesTo(a.label)) - Number(!goesTo(b.label)) || older(a, b));
     if (!goesDigging({ next }) || digsIn(here.doc)) return all2;
@@ -19561,7 +19596,7 @@ ${err.toString()}`);
     return rest;
   }
   function loaderLook(view) {
-    const { here, ship, stay, isIn, robots, now } = view;
+    const { here, ship, stay, isIn: isIn2, robots, now } = view;
     const sides = [{ in: "here", from: here, to: ship }, { in: "ship", from: ship, to: here }];
     const step = (where, what, write3) => ({ step: { in: where, what, write: write3 }, busy: true });
     let onWay = [];
@@ -19602,9 +19637,9 @@ ${err.toString()}`);
     const order = unloadOf(stay.stop);
     const keeps = goesDigging(view);
     const loaded = new Set(haulsIn(here.doc).filter((haul) => haul.to === ship.room && haul.stay === stay.name).map(({ as }) => as));
-    const off = aboard.lots.filter((lot) => !loaded.has(lot.id) && comesOff(lot.label, stay.stop, isIn) && !(keeps && isEmpty2(lot))).sort(older).map((lot) => {
+    const off = aboard.lots.filter((lot) => !loaded.has(lot.id) && comesOff(lot.label, stay.stop, isIn2) && !(keeps && isEmpty2(lot))).sort(older).map((lot) => {
       if (isEmpty2(lot) && digsIn(here.doc)) return { lot, racks: "any" };
-      const isHere = goesTo(lot.label) !== null && isIn(stay.stop, goesTo(lot.label));
+      const isHere = goesTo(lot.label) !== null && isIn2(stay.stop, goesTo(lot.label));
       return { lot, racks: order !== "pass" || isHere ? "in" : goesTo(lot.label) ? "any" : "out" };
     });
     const next = off.find(({ racks }) => freeFor(yard, racks) > toHere.length);
@@ -19630,7 +19665,7 @@ ${err.toString()}`);
     if (next && free > 0) {
       const { lot, racks } = next;
       const label = takenUp(lot.label);
-      if (!goesTo(label) || !isIn(stay.stop, goesTo(label))) return take2(ship, here, lot, { label, racks });
+      if (!goesTo(label) || !isIn2(stay.stop, goesTo(label))) return take2(ship, here, lot, { label, racks });
       const owner = ownerIn(ship.doc);
       const pay = owner ? paysTo(lot, owner.key) : noOre();
       const pays = owner && oreTotal(pay) > 0 && { to: owner, ore: pay };
@@ -19649,7 +19684,7 @@ ${err.toString()}`);
   }
   var noteMove = (doc3, id2, pack, n) => movesOf(doc3).set(id2, `${pack}:${n}:${doc3.clientID}`);
   var carried = (doc3, { id: id2, ore }) => lessOre(ore, cratesIn(doc3).find((crate) => crate.id === id2)?.owes ?? noOre());
-  var countOf = (doc3, id2, pack) => asCrateCount(cratesOf(doc3).get(`pack:${id2}:${pack}`)) ?? noCount();
+  var countOf2 = (doc3, id2, pack) => asCrateCount(cratesOf(doc3).get(`pack:${id2}:${pack}`)) ?? noCount();
   function takeAway(doc3, id2, at2) {
     doc3.transact(() => {
       doc3.getMap("furniture").set(id2, null);
@@ -19664,7 +19699,7 @@ ${err.toString()}`);
       const as = nextName(from2, id2);
       haulsOf(doc3).set(id2, { ...haul, to: to.room, as, ore, was: doc3.getMap("furniture").get(id2) });
       takeAway(doc3, id2, haul.at);
-      const { out } = countOf(doc3, id2, OUT);
+      const { out } = countOf2(doc3, id2, OUT);
       cratesOf(doc3).set(`pack:${id2}:${OUT}`, { in: noOre(), out: moreOre(out, ore), by: who.key });
       const sent = goesTo(was);
       if (sent) cratesOf(doc3).set(`took:${id2}`, { who, at: was.to.at });
@@ -19693,13 +19728,13 @@ ${err.toString()}`);
     });
   }
   function takeOut(doc3, id2, { ore }) {
-    const { out } = countOf(doc3, id2, OUT);
+    const { out } = countOf2(doc3, id2, OUT);
     if (oreTotal(lessOre(ore, out)) > 0) cratesOf(doc3).set(`pack:${id2}:${OUT}`, { in: noOre(), out: moreOre(out, lessOre(ore, out)), by: "" });
   }
   function isOnAgain(doc3, { id: id2, ore: had }) {
     if (lastMoveOf(doc3, id2)?.pack !== OUT || doc3.getMap("furniture").has(id2)) return false;
     const { ore, owes } = cratesIn(doc3).find((crate) => crate.id === id2) ?? { ore: noOre(), owes: noOre() };
-    return oreTotal(had) === 0 || oreTotal(leastOre(had, lessOre(moreOre(ore, countOf(doc3, id2, OUT).out), owes))) > 0;
+    return oreTotal(had) === 0 || oreTotal(leastOre(had, lessOre(moreOre(ore, countOf2(doc3, id2, OUT).out), owes))) > 0;
   }
   var goOn = (doc3, { id: id2, over: _over, ...haul }) => doc3.transact(() => {
     haulsOf(doc3).set(id2, haul);
@@ -19709,7 +19744,7 @@ ${err.toString()}`);
     doc3.transact(() => {
       haulsOf(doc3).set(id2, { ...haul, over });
       if (over === "there") return takeOut(doc3, id2, haul);
-      const { out } = countOf(doc3, id2, OUT);
+      const { out } = countOf2(doc3, id2, OUT);
       cratesOf(doc3).set(`pack:${id2}:${OUT}`, { in: noOre(), out: lessOre(out, haul.ore), by: "" });
       if (over === "off") return;
       for (const what of ["took", "there", "told"]) cratesOf(doc3).delete(`${what}:${id2}`);
@@ -19774,7 +19809,7 @@ ${err.toString()}`);
     }
     const stay = route ? stayOf(route, f, o.dockedAt) : null;
     const next = stay ? route.stops.filter((stop, i) => !f.goneStops.includes(i) && !sameStation2(stop, here.room)) : [];
-    const isIn = (stop, { station, room: room2 }) => {
+    const isIn2 = (stop, { station, room: room2 }) => {
       const at2 = stop;
       return at2.berth?.roomId === room2 || at2.stationId === station || sameStation2(at2, room2);
     };
@@ -19790,7 +19825,7 @@ ${err.toString()}`);
       ship: { room: ship.room, doc: ship.doc, who: { key: `ship-${hash53(ship.room)}`, name: ship.name } },
       stay,
       next,
-      isIn,
+      isIn: isIn2,
       before,
       robots: o.mayTake && inTime2 ? crew : 0,
       now
