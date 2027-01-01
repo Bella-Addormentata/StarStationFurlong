@@ -9,7 +9,7 @@
  */
 
 import { monthName, monthsFrom } from './almanac';
-import { isSheet, type Sheet, type Single } from './books';
+import { isSheet, type Single } from './books';
 import { button, el, nameInput, pane } from './crtCad';
 import { AMBER, type CrtScreenSurface } from './crtDeskScreen';
 import { mountPhotos, press } from './crtPhotos';
@@ -18,7 +18,7 @@ import { PIXEL_ADVANCE, drawPixelText } from './pixelFont';
 import { NEW, drafted, keepPoster, posterDraft, type PosterDraft } from './posterDraft';
 import { paintSheet, sheetCanvas, sizeOf } from './posterPaint';
 import { INKS, LOOKS, MAX_HEADLINE, MAX_LINE, nameOfSheet } from './posters';
-import { SHEET, type Colours } from './sheetKit';
+import type { Colours } from './sheetKit';
 import { dyeOf, type DyeId } from './yarn';
 
 /** Paper and ink as an amber screen has them. */
@@ -30,6 +30,9 @@ export function inkName(id: DyeId): string {
   return `${names.normal}${ores.length > 0 ? `: ${listed(ores.map((ore) => oreName(oreInfo(ore), 1)))}` : ''}`.toUpperCase();
 }
 export const EMPTY_SHEET = 'WRITE SOMETHING IN BIG LETTERS, OR PICK A PICTURE OR A MONTH.';
+
+/** What one of them is called. */
+export const nameOfSingle = (is: Single): string => (isSheet(is) ? nameOfSheet(is) : is.what === 'letter' ? `For ${is.to.name}` : is.title);
 
 let tube: { of: string; canvas: HTMLCanvasElement | null } | null = null;
 /** A page like that on the desk's tube in the room, in the middle of its window. */
@@ -43,14 +46,13 @@ export function paintSheetOnTube(ctx: CrtScreenSurface, rect: { x: number; y: nu
     ctx.drawImage(tube.canvas, rect.x + Math.round((rect.w - wide) / 2), rect.y + Math.round((rect.h - high) / 2), wide, high);
     return;
   }
-  drawPixelText(ctx, [...(!sheet ? 'A SHEET OF PAPER' : isSheet(sheet) ? nameOfSheet(sheet) : `FOR ${sheet.to.name}`).toUpperCase()].slice(0, Math.floor((rect.w - 8) / PIXEL_ADVANCE)).join(''), rect.x + 4, rect.y + 3, AMBER.white);
+  drawPixelText(ctx, [...(sheet ? nameOfSingle(sheet) : 'A SHEET OF PAPER').toUpperCase()].slice(0, Math.floor((rect.w - 8) / PIXEL_ADVANCE)).join(''), rect.x + 4, rect.y + 3, AMBER.white);
 }
 
 /** The sheet in the middle of the window, as it comes out of the printer. `empty`: what it says for as long as there is nothing on it. */
-export function mountSheet(empty = ''): { sheet: HTMLElement; show(is: Sheet | null): void } {
+export function mountSheet(empty = ''): { sheet: HTMLElement; show(is: Single | null): void } {
   const sheet = el('div', 'crtt-sheet');
   const [canvas, none] = [el('canvas'), el('span', 'crtd-dim', empty)];
-  [canvas.width, canvas.height] = [SHEET.w, SHEET.h];
   canvas.setAttribute('role', 'img');
   sheet.append(canvas, none);
   let painted = '';
@@ -64,8 +66,10 @@ export function mountSheet(empty = ''): { sheet: HTMLElement; show(is: Sheet | n
       none.style.display = is ? 'none' : '';
       const c2d = canvas.getContext('2d');
       if (!is || !c2d) return;
+      const { w, h } = sizeOf(is);
+      if (canvas.width !== w || canvas.height !== h) [canvas.width, canvas.height] = [w, h];
       paintSheet(c2d, is, ON_SCREEN);
-      canvas.setAttribute('aria-label', `How it is printed: ${nameOfSheet(is)}`);
+      canvas.setAttribute('aria-label', `How it is printed: ${nameOfSingle(is)}`);
     },
   };
 }

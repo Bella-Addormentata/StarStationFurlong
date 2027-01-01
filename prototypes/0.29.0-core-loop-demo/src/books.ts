@@ -14,7 +14,7 @@
  *
  * 🖼️ A poster (posters.ts) is printed and told of in the same way, though there is nothing to bind.
  *
- * ✉️ So is what is for somebody's pack alone, and no wall: a sealed letter (letters.ts). What a later version of the game prints this one takes
+ * ✉️ So is what is for somebody's pack alone, and no wall: a sealed letter (letters.ts) 🎟️ or a ticket (tickets.ts). What a later version of the game prints this one takes
  * along, for those who know what it is.
  *
  * 📒 And there are recipe books, of what the author found or drew themselves (recipeBook.ts): whoever has read one can make that, too.
@@ -38,6 +38,7 @@ import { asPoster, type Poster } from './posters';
 import { asThings, countWords, hoursFor, paperFor, thingsWords, type Thing } from './recipeBook';
 import { colorsOf, rollOf } from './rolls';
 import { SKILLS, TOP, type Skill } from './skills';
+import { asTicket, type Ticket } from './tickets';
 import { dyeOf } from './yarn';
 
 export type VolumeNo = 1 | 2 | 3 | 4;
@@ -123,13 +124,13 @@ export type Print = Book | Single;
 /** …if it is a page of its own, and there is nothing to bind: 🖼️ something for a wall, ✉️ or not. */
 export type Single = Sheet | Slip;
 /** ✉️ What nobody hangs up. */
-export type Slip = Letter;
+export type Slip = Letter | Ticket;
 /** 🖼️ What is a page of its own, and goes on a wall: a poster, 📰 or a newspaper. */
 export type Sheet = Poster | News;
 export const isSheet = (print: Print): print is Sheet => print.what === 'poster' || print.what === 'news';
-export const isSlip = (print: Print): print is Slip => print.what === 'letter';
+export const isSlip = (print: Print): print is Slip => print.what === 'letter' || print.what === 'ticket';
 export const isSingle = (print: Print): print is Single => isSheet(print) || isSlip(print);
-const asPrint = (value: unknown): Print | null => asPoster(value) ?? asNews(value) ?? asLetter(value) ?? asBook(value);
+const asPrint = (value: unknown): Print | null => asPoster(value) ?? asNews(value) ?? asLetter(value) ?? asTicket(value) ?? asBook(value);
 
 const known = new Map<BookKind | PageKind, Print>();
 
@@ -173,6 +174,10 @@ function learn(kind: BookKind | PageKind, print: Print): void {
   if (print.what === 'poster') callSheet(kind, print.month === undefined ? 'poster' : 'calendar', print.title || print.line || '', dyeOf(print.ink).colors.normal);
   else if (print.what === 'news') callSheet(kind, 'newspaper', print.title, dyeOf('black').colors.pale);
   else if (print.what === 'letter') callSlip(kind, `letter for ${print.to.name}`, `letters for ${print.to.name}`, WAX);
+  else if (print.what === 'ticket') {
+    const is = `${print.punched ? 'punched ' : ''}ticket`;
+    callSlip(kind, `${is} “${print.title}”`, `${is}s “${print.title}”`, dyeOf(print.ink).colors.normal);
+  }
   else callPrint(kind, print.title, coverColors(print)[0]);
 }
 
@@ -189,7 +194,7 @@ export function learnPrint(kind: unknown, value: unknown): kind is BookKind | Pa
 
 /** What this version of the game doesn't know, and a later one does: it is told of as it is, and nothing else comes of it. */
 const later = new Map<BookKind | PageKind, object>();
-const WHATS: ReadonlyArray<Print['what']> = ['skill', 'recipes', 'poster', 'news', 'letter'];
+const WHATS: ReadonlyArray<Print['what']> = ['skill', 'recipes', 'poster', 'news', 'letter', 'ticket'];
 /** As long as the record of one may be. */
 const MOST_LATER = 20_000;
 function learnLater(kind: BookKind | PageKind, value: unknown): boolean {

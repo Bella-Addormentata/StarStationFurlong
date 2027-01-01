@@ -18367,6 +18367,26 @@ ${err.toString()}`);
     return [0, 1, 2, 3].filter((no) => counts2[no] > 0).sort((a, b) => counts2[b] - counts2[a]).map((no) => yarnLook(knit.yarns[no]).color);
   }
 
+  // src/tickets.ts
+  var GOOD_FOR = [
+    { good: "party", name: "A PARTY", icon: "\u{1F389}", says: "ADMIT ONE" },
+    { good: "ride", name: "A RIDE", icon: "\u{1F680}", says: "GOOD FOR ONE RIDE" },
+    { good: "drink", name: "A DRINK", icon: "\u{1F964}", says: "GOOD FOR ONE DRINK" },
+    { good: "thing", name: "SOMETHING ELSE", icon: "\u{1F381}", says: "GOOD FOR ONE" }
+  ];
+  var MAX_TICKET = 26;
+  var MAX_TICKET_LINE = 48;
+  function asTicket(value) {
+    const { what, good, title, line, ink, day, by, sig, punched } = value ?? {};
+    if (what !== "ticket") return null;
+    const [who, is, inked, name, more] = [asNamed(by), GOOD_FOR.find((one) => one.good === good), INKS.find((one) => one === ink), peerName(title, MAX_TICKET, ""), peerName(line, MAX_TICKET_LINE, "")];
+    if (!who || !is || !inked || !name || !isPrintDay(day) || typeof sig !== "string" || !/^[\w-]{86}$/.test(sig)) return null;
+    const { who: guest, day: then } = punched ?? {};
+    const came = punched === void 0 ? void 0 : asNamed(guest);
+    if (came === null || came && !isPrintDay(then)) return null;
+    return { what, good: is.good, title: name, ...more && { line: more }, ink: inked, day, by: who, sig, ...came && { punched: { who: came, day: then } } };
+  }
+
   // src/books.ts
   var VOLUMES = [
     { vol: 1, from: 0, to: 25, hours: 2, paper: 1 },
@@ -18397,8 +18417,8 @@ ${err.toString()}`);
     return { what, skill: on, vol: volume.vol, to, title: asTitle(title, { what, skill: on, vol: volume.vol }), by: who, ...bound && { cover: bound } };
   }
   var isSheet = (print2) => print2.what === "poster" || print2.what === "news";
-  var isSlip = (print2) => print2.what === "letter";
-  var asPrint = (value) => asPoster(value) ?? asNews(value) ?? asLetter(value) ?? asBook(value);
+  var isSlip = (print2) => print2.what === "letter" || print2.what === "ticket";
+  var asPrint = (value) => asPoster(value) ?? asNews(value) ?? asLetter(value) ?? asTicket(value) ?? asBook(value);
   var known3 = /* @__PURE__ */ new Map();
   var LETTERS3 = "abcdefghijklmnopqrstuvwxyz";
   function wordFor(text3) {
@@ -18424,7 +18444,10 @@ ${err.toString()}`);
     if (print2.what === "poster") callSheet(kind, print2.month === void 0 ? "poster" : "calendar", print2.title || print2.line || "", dyeOf(print2.ink).colors.normal);
     else if (print2.what === "news") callSheet(kind, "newspaper", print2.title, dyeOf("black").colors.pale);
     else if (print2.what === "letter") callSlip(kind, `letter for ${print2.to.name}`, `letters for ${print2.to.name}`, WAX);
-    else callPrint(kind, print2.title, coverColors(print2)[0]);
+    else if (print2.what === "ticket") {
+      const is = `${print2.punched ? "punched " : ""}ticket`;
+      callSlip(kind, `${is} \u201C${print2.title}\u201D`, `${is}s \u201C${print2.title}\u201D`, dyeOf(print2.ink).colors.normal);
+    } else callPrint(kind, print2.title, coverColors(print2)[0]);
   }
   function learnPrint(kind, value) {
     if (!isBook(kind) && !isPages(kind)) return false;
@@ -18436,7 +18459,7 @@ ${err.toString()}`);
     return true;
   }
   var later = /* @__PURE__ */ new Map();
-  var WHATS = ["skill", "recipes", "poster", "news", "letter"];
+  var WHATS = ["skill", "recipes", "poster", "news", "letter", "ticket"];
   var MOST_LATER = 2e4;
   function learnLater(kind, value) {
     const what = value?.what;
