@@ -14579,13 +14579,8 @@ function foxesHere(): Map<string, Named> {
   return new Map([...foxes].filter((fox): fox is [string, Named] => fox[1] !== null));
 }
 
-/** 🎟️ What the entries of those who are in the room say of tickets. */
-function ticketsSaid(): Array<{ who: Named; said: unknown }> {
-  const said = ([...(yjsSync?.doc.getMap("players").values() ?? [])] as Array<Partial<PlayerEntry> | null>).filter((entry) => entry?.tickets);
-  if (said.length === 0) return [];
-  const here = othersToGive();
-  return said.flatMap((entry) => { const who = here.find(({ key }) => key === entry!.keyB64); return who ? [{ who, said: entry!.tickets }] : []; });
-}
+/** 🎟️ What the players' entries in the room say of tickets that were handed in. */
+const ticketsSaid = (): unknown[] => [...(yjsSync?.doc.getMap("players").values() ?? [])].map((entry) => (entry as Partial<PlayerEntry> | null)?.tickets).filter((says) => says !== undefined);
 
 /** 🎁 Those to give something to (packApp.ts)… */
 const othersToGive = (): readonly Named[] => toPickFrom([...foxesHere().values()], [], getIdentityPub());

@@ -11,7 +11,7 @@ import { isPages, type PageKind } from './bookKinds';
 import { kindOfPrint, printIn } from './books';
 import type { Named } from './crates';
 import { me } from './cratesHere';
-import { getIdentityPub, signIdentity, verifyIdentity } from './keypair';
+import { getIdentityPub, signIdentity, verifyIdentityStrict } from './keypair';
 import { printsIn } from './ore';
 import { readPack, turnInto, withPack } from './orePack';
 import { rockDay } from './oreRocks';
@@ -57,13 +57,13 @@ export function ticketNow(draft = ticketDraft(), now = Date.now()): Ticket | nul
 }
 
 const looked = new Map<string, boolean>();
-/** Did whoever it says made it sign it? */
+/** Did whoever it says made it sign it? (In the one way that a signature is written down: they are counted by that.) */
 export function isGenuine(ticket: Ticket): boolean {
   const of = `${ticket.sig} ${new TextDecoder().decode(toSign(ticket))}`;
   let is = looked.get(of);
   if (is === undefined) {
     if (looked.size > 500) looked.clear();
-    looked.set(of, is = verifyIdentity(ticket.by.key, toSign(ticket), ticket.sig));
+    looked.set(of, is = verifyIdentityStrict(ticket.by.key, toSign(ticket), ticket.sig));
   }
   return is;
 }
@@ -76,23 +76,50 @@ export function ticketIn(kind: PageKind): Ticket | null {
 export const ownTickets = (): PageKind[] => printsIn(readPack()).filter(isPages).filter((kind) => ticketIn(kind) !== null);
 
 /**
- * For so long a player's entry says that they handed one in, ms: whoever made it may be away from their screen for a while, or just coming in. And no
- * more than so many of the last ones.
+ * For so long a player's entry says that they handed some in, ms: whoever made them may be away from their screen for a while, or just coming in. And no
+ * more than so many, which is more than fit into a pack.
  */
 export const SAID_MS = 5 * 60_000;
-const MOST_SAID = 8;
-/** …as this: when that was, the ticket as it is now, punched, and the signature of whose it was, of both. So nobody hands one in for somebody else. */
+const MOST_SAID = 100;
+/** …as this: a ticket as it is now, punched, and each time that they handed one of these in, with their signature of that. So nobody hands one in for
+ *  somebody else. */
 export interface HandedIn {
-  at: number;
   is: Ticket;
-  sig: string;
+  times: Array<[at: number, sig: string]>;
 }
-const handed = ({ sig }: Ticket, guest: string, at: number): Uint8Array => new TextEncoder().encode(JSON.stringify(['ssf-ticket-in:v1', sig, guest, at]));
-let said: HandedIn[] = [];
+const handed = ({ sig }: Ticket, guest: Named, at: number): Uint8Array => new TextEncoder().encode(JSON.stringify(['ssf-ticket-in:v1', sig, guest.key, guest.name, at]));
+
+const SAID_KEY = 'ssf-tickets-said';
+/** (Where the browser can keep nothing, for as long as the page is open.) */
+let unkept: HandedIn[] = [];
+function saidSince(from: number): HandedIn[] {
+  let all: unknown = unkept;
+  if (unkept.length === 0) {
+    try {
+      all = JSON.parse(storageOf().getItem(SAID_KEY) ?? '[]');
+    } catch { /* as if there was none */ }
+  }
+  return handedInAll(all).flatMap(({ is, times }) => {
+    const late = times.filter(([at]) => at > from);
+    return late.length > 0 ? [{ is, times: late }] : [];
+  });
+}
+/** What makes sense of what a game says that somebody handed in. */
+function handedInAll(value: unknown): HandedIn[] {
+  let left = MOST_SAID;
+  return (Array.isArray(value) ? value.slice(-MOST_SAID) : []).flatMap((one: unknown) => {
+    const { is, times } = (one ?? {}) as Partial<Record<keyof HandedIn, unknown>>;
+    const ticket = asTicket(is);
+    if (!ticket?.punched || !Array.isArray(times)) return [];
+    const all = (times as unknown[]).slice(-left).filter((time): time is [number, string] => Array.isArray(time) && Number.isFinite(time[0]) && typeof time[1] === 'string').map(([at, sig]): [number, string] => [at, sig]);
+    left -= all.length;
+    return all.length > 0 ? [{ is: ticket, times: all }] : [];
+  });
+}
 /** What the player's own entry says. */
 export function handedIn(now = Date.now()): HandedIn[] | null {
-  said = said.filter(({ at }) => now - at < SAID_MS);
-  return said.length > 0 ? said.slice(-MOST_SAID) : null;
+  const all = saidSince(now - SAID_MS);
+  return all.length > 0 ? all : null;
 }
 
 /** Hand one in, out of their pack. Null once it is punched, or why not. */
@@ -104,9 +131,19 @@ export async function handIn(kind: PageKind, now = Date.now()): Promise<'gone' |
   return withPack(() => {
     if ((readPack()[kind] ?? 0) < 1) return 'gone';
     if (!turnInto({ [kind]: 1 }, { [kindOfPrint(is)]: 1 })) return 'unsaved';
+    const all = saidSince(now - SAID_MS);
     // (No two at the same moment: that tells them apart.)
-    const at = Math.max(now, (said.at(-1)?.at ?? 0) + 1);
-    said.push({ at, is, sig: signIdentity(handed(is, who.key, at)) });
+    const at = Math.max(now, 1 + Math.max(0, ...all.flatMap(({ times }) => times.map(([then]) => then))));
+    const time: [number, string] = [at, signIdentity(handed(is, who, at))];
+    const same = all.find((one) => JSON.stringify(one.is) === JSON.stringify(asTicket(is)));
+    if (same) same.times.push(time);
+    else all.push({ is, times: [time] });
+    try {
+      storageOf().setItem(SAID_KEY, JSON.stringify(all));
+      unkept = [];
+    } catch {
+      unkept = all;
+    }
     return null;
   });
 }
@@ -114,28 +151,37 @@ export async function handIn(kind: PageKind, now = Date.now()): Promise<'gone' |
 export const throwAway = (kind: PageKind): Promise<boolean> => withPack(() => ticketIn(kind)?.punched !== undefined && turnInto({ [kind]: 1 }, {}));
 
 const COUNT_KEY = 'ssf-tickets-made';
-/** What whoever makes tickets keeps of them, by the signature that is on them: how many they printed, and who handed one in, and when. */
+/** What whoever makes tickets keeps of them, by the signature that is on them: how many they printed, how many came in, and of whom how many. */
 interface Count {
   title: string;
   printed: number;
-  came: Array<[key: string, name: string, at: number]>;
+  total: number;
+  /** The one that came last is the last. */
+  by: Array<[key: string, name: string, many: number]>;
+  /** When, for as long as anybody may still say so. */
+  times: Array<[key: string, at: number]>;
 }
-/** Of so many kinds of them, the last ones, and of so many of each. */
-const [MOST_KINDS, MOST_CAME] = [40, 200];
+/** Of so many kinds of them, the last ones, and so many guests of each by name. */
+const [MOST_KINDS, MOST_GUESTS, MOST_TIMES] = [40, 200, 2_000];
+const DAY_MS = 86_400_000;
 
 function counts(): Map<string, Count> {
   try {
     const all = JSON.parse(storageOf().getItem(COUNT_KEY) ?? '[]') as unknown;
-    return new Map(Array.isArray(all) ? (all as Array<[string, Count]>).filter((one) => Array.isArray(one) && Array.isArray(one[1]?.came) && Number.isFinite(one[1].printed)) : []);
+    const isCount = (one: unknown): one is [string, Count] => {
+      const is = Array.isArray(one) ? (one[1] as Partial<Count> | null) : null;
+      return Array.isArray(is?.by) && Array.isArray(is.times) && Number.isFinite(is.printed) && Number.isFinite(is.total) && typeof is.title === 'string';
+    };
+    return new Map(Array.isArray(all) ? all.filter(isCount) : []);
   } catch {
     return new Map();
   }
 }
+/** Change what is kept of one, and keep it. */
 function count(ticket: Ticket, change: (of: Count) => void): Count {
   const all = counts();
-  const of = all.get(ticket.sig) ?? { title: ticket.title, printed: 0, came: [] };
+  const of = all.get(ticket.sig) ?? { title: ticket.title, printed: 0, total: 0, by: [], times: [] };
   change(of);
-  of.came = of.came.slice(-MOST_CAME);
   // (The one that something was done with last comes last.)
   all.delete(ticket.sig);
   all.set(ticket.sig, of);
@@ -149,19 +195,15 @@ function count(ticket: Ticket, change: (of: Count) => void): Count {
 /** So many of them came out of the player's own printer. */
 export const ticketsPrinted = (ticket: Ticket, many: number): void => void count(ticket, (of) => { of.printed += many; });
 
-/** What was handed in of one kind, for whoever made it: by whom, and how often. The last first. */
+/** What was handed in of one kind, for whoever made it: how many, and by whom. The last first. */
 export interface CameIn {
   title: string;
   printed: number;
+  total: number;
   by: Array<{ name: string; many: number }>;
 }
-export function ticketsCame(): CameIn[] {
-  return [...counts().values()].filter(({ came }) => came.length > 0).reverse().map(({ title, printed, came }) => {
-    const by = new Map<string, { name: string; many: number }>();
-    for (const [key, name] of came) by.set(key, { name, many: (by.get(key)?.many ?? 0) + 1 });
-    return { title, printed, by: [...by.values()] };
-  });
-}
+export const ticketsCame = (): CameIn[] => [...counts().values()].filter(({ total }) => total > 0).reverse()
+  .map(({ title, printed, total, by }) => ({ title, printed, total, by: by.map(([, name, many]) => ({ name, many })) }));
 
 /** One that was handed in: so many by the same player by now, and is that more of them than were ever printed? */
 export interface Came {
@@ -172,25 +214,30 @@ export interface Came {
 }
 /** What they heard of already, whole: another player can say a part of the same, and that hides nothing. */
 const heard = new Set<string>();
-const DAY_MS = 86_400_000;
-/** Once a second (main.ts), out of the entries of those who are in this room: who handed in one of the player's own tickets since they looked last. */
-export function hearOfTickets(all: ReadonlyArray<{ who: Named; said: unknown }>, now = Date.now()): Came[] {
+/** Once a second (main.ts), out of what the entries of the players in this room say: who handed in one of the player's own tickets since they looked
+ *  last. Whoever did has signed that, so it is no matter in whose entry it stands, and whether their fox still stirs. */
+export function hearOfTickets(all: readonly unknown[], now = Date.now()): Came[] {
   const own = getIdentityPub();
-  return all.flatMap(({ who, said: says }) => (Array.isArray(says) ? says.slice(-MOST_SAID) : []).flatMap((one: unknown): Came[] => {
-    const { at, is, sig } = (one ?? {}) as Partial<Record<keyof HandedIn, unknown>>;
-    if (typeof at !== 'number' || !(Math.abs(now - at) < DAY_MS) || typeof sig !== 'string') return [];
-    const whole = JSON.stringify([who.key, one]);
-    if (heard.has(whole)) return [];
-    if (heard.size > 1_000) heard.clear();
-    heard.add(whole);
-    const ticket = asTicket(is);
-    if (ticket?.punched?.who.key !== who.key || ticket.by.key !== own || !isGenuine(ticket) || !verifyIdentity(who.key, handed(ticket, who.key, at), sig)) return [];
-    let before = false;
-    const { came, printed } = count(ticket, (of) => {
-      before = of.came.some(([key, , then]) => key === who.key && then === at);
-      if (!before) of.came.push([who.key, who.name, at]);
+  return all.flatMap((says) => handedInAll(says).flatMap(({ is, times }) => {
+    const who = is.punched!.who;
+    if (is.by.key !== own || who.key === own) return [];
+    const text = JSON.stringify(is);
+    return times.flatMap(([at, sig]): Came[] => {
+      const whole = `${at} ${sig} ${text}`;
+      if (!(Math.abs(now - at) < DAY_MS) || heard.has(whole)) return [];
+      if (heard.size > 2 * MOST_TIMES) heard.clear();
+      heard.add(whole);
+      if (!isGenuine(is) || !verifyIdentityStrict(who.key, handed(is, who, at), sig)) return [];
+      let many = 0;
+      const { total, printed } = count(is, (of) => {
+        // (Told before the page was loaded anew.)
+        if (of.times.some(([key, then]) => key === who.key && then === at)) return;
+        of.times = [...of.times.filter(([, then]) => now - then < 2 * DAY_MS), [who.key, at] as [string, number]].slice(-MOST_TIMES);
+        many = 1 + (of.by.find(([key]) => key === who.key)?.[2] ?? 0);
+        of.by = [...of.by.filter(([key]) => key !== who.key), [who.key, who.name, many] as [string, string, number]].slice(-MOST_GUESTS);
+        of.total += 1;
+      });
+      return many > 0 ? [{ who, ticket: is, many, over: printed > 0 && total > printed }] : [];
     });
-    // (Told before the page was loaded anew.)
-    return before ? [] : [{ who, ticket, many: came.filter(([key]) => key === who.key).length, over: printed > 0 && came.length > printed }];
   }));
 }

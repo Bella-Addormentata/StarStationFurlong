@@ -43,11 +43,10 @@ function row({ kind, ticket, copies, genuine, mine, here, sure }: OwnTicket): st
 }
 
 /** What was handed in to the player, as they see it at the door: of each of the last few kinds how many, and by whom. */
-function cameRow({ title, printed, by }: CameIn): string {
-  const many = by.reduce((sum, one) => sum + one.many, 0);
+function cameRow({ title, printed, total, by }: CameIn): string {
   const [names, more] = [by.slice(-12), by.length - 12];
   const who = `${names.map((one) => `${esc(one.name)}${one.many > 1 ? ` (${one.many})` : ''}`).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
-  return panelLine(`<b>${esc(title)}</b>: ${many} handed in to you, by ${who}.${printed > 0 ? ` You printed ${printed}.` : ''}`) + (printed > 0 && many > printed ? panelLine('Somebody hands in the same ticket again.', PANEL_BAD) : '');
+  return panelLine(`<b>${esc(title)}</b>: ${total} handed in to you, by ${who}.${printed > 0 ? ` You printed ${printed}.` : ''}`) + (printed > 0 && total > printed ? panelLine('Somebody hands in the same ticket again.', PANEL_BAD) : '');
 }
 
 /** `came`: what was handed in to them. `refused`: why nothing came of the last button, if so. */
