@@ -84,6 +84,8 @@ function saidSince(from: number): HandedIn[] {
     return late.length > 0 ? [{ is, times: late }] : [];
   });
 }
+/** As long as one is, as it is written down. (Anybody in the room can say anything here, and what was heard is remembered for a while.) */
+const SIGNATURE = /^[\w-]{86}$/;
 /** What makes sense of what a game says that somebody handed in. */
 function handedInAll(value: unknown): HandedIn[] {
   let left = MOST_SAID;
@@ -91,7 +93,7 @@ function handedInAll(value: unknown): HandedIn[] {
     const { is, times } = (one ?? {}) as Partial<Record<keyof HandedIn, unknown>>;
     const ticket = asTicket(is);
     if (left <= 0 || !ticket?.punched || !Array.isArray(times)) return [];
-    const all = (times as unknown[]).slice(-left).filter((time): time is [number, string] => Array.isArray(time) && Number.isFinite(time[0]) && typeof time[1] === 'string').map(([at, sig]): [number, string] => [at, sig]);
+    const all = (times as unknown[]).slice(-left).filter((time): time is [number, string] => Array.isArray(time) && Number.isFinite(time[0]) && typeof time[1] === 'string' && SIGNATURE.test(time[1])).map(([at, sig]): [number, string] => [at, sig]);
     left -= all.length;
     return all.length > 0 ? [{ is: ticket, times: all }] : [];
   });
@@ -102,13 +104,15 @@ export function handedIn(now = Date.now()): HandedIn[] | null {
   return all.length > 0 ? all : null;
 }
 
-/** Hand one in, out of their pack. Null once it is punched, or why not. */
-export async function handIn(kind: PageKind, now = Date.now()): Promise<'gone' | 'unsaved' | null> {
+/** Hand one in, out of their pack. Null once it is punched, or why not. `isHere`: is whoever made it still in the room, and the same one? That is asked
+ *  once it is their turn at the pack, which can take a while: a ticket is good once, and nobody else hears of it. */
+export async function handIn(kind: PageKind, isHere: () => boolean, now = Date.now()): Promise<'away' | 'gone' | 'unsaved' | null> {
   const ticket = ticketIn(kind);
   if (!ticket || ticket.punched || !isGenuine(ticket)) return 'gone';
   const who = me();
   const is: Ticket = { ...ticket, punched: { who, day: rockDay(now) } };
   return withPack(() => {
+    if (!isHere()) return 'away';
     if ((readPack()[kind] ?? 0) < 1) return 'gone';
     if (!turnInto({ [kind]: 1 }, { [kindOfPrint(is)]: 1 })) return 'unsaved';
     const all = saidSince(now - SAID_MS);
@@ -209,37 +213,60 @@ export interface Came {
   many: number;
   over: boolean;
 }
-/** What they heard of already, whole: another player can say a part of the same, and that hides nothing. */
-const heard = new Set<string>();
-const MOST_HEARD = 4_000;
+/** One that somebody says was handed in, by whom and when. */
+interface Told {
+  is: Ticket;
+  who: Named;
+  at: number;
+}
+/** What was looked at already of all that the players here say now, whole: another player can say a part of the same, and that hides nothing. */
+let heard = new Set<string>();
+/** A signature takes a while to look at: so many a second and no more, whatever the players here say. The rest has its turn in the seconds after. */
+const MOST_LOOKS = 20;
+let turn = 0;
 /** What there is to tell them of that. */
 const news: Came[] = [];
 /** Once a second (main.ts), out of what the entries of the players in this room say: who handed in one of the player's own tickets since they looked
  *  last. Whoever did has signed that, so it is no matter in whose entry it stands, and whether their fox still stirs. */
 export function hearOfTickets(all: readonly unknown[], now = Date.now()): Came[] {
   const own = getIdentityPub();
-  const came = all.flatMap((says) => handedInAll(says).flatMap(({ is, times }) => {
-    const who = is.punched!.who;
-    if (is.by.key !== own || who.key === own) return [];
-    const text = JSON.stringify(is);
-    return times.flatMap(([at, sig]) => {
-      const whole = `${at} ${sig} ${text}`;
-      if (!(Math.abs(now - at) < DAY_MS) || heard.has(whole)) return [];
-      if (heard.size > MOST_HEARD) heard.clear();
-      heard.add(whole);
-      return isGenuine(is) && verifyIdentityStrict(who.key, handed(is, who, at), sig) ? [{ is, who, at }] : [];
-    });
-  }));
+  const [known, fresh] = [new Set<string>(), all.map((): Array<Told & { whole: string; sig: string }> => [])];
+  all.forEach((says, no) => {
+    for (const { is, times } of handedInAll(says)) {
+      const who = is.punched!.who;
+      if (is.by.key !== own || who.key === own) continue;
+      const text = JSON.stringify(is);
+      for (const [at, sig] of times) {
+        const whole = `${at} ${sig} ${text}`;
+        if (!(Math.abs(now - at) < DAY_MS) || known.has(whole)) continue;
+        known.add(whole);
+        if (!heard.has(whole)) fresh[no].push({ is, who, at, whole, sig });
+      }
+    }
+  });
+  // (One of each player and then the next of each, and another player first each time: who says a lot keeps nobody else waiting.)
+  const first = fresh.length > 0 ? turn % fresh.length : 0;
+  turn = first + MOST_LOOKS;
+  const queues = [...fresh.slice(first), ...fresh.slice(0, first)];
+  const looks: Array<(typeof fresh)[number][number]> = [];
+  for (let i = 0; looks.length < MOST_LOOKS && queues.some((queue) => i < queue.length); i++) looks.push(...queues.flatMap((queue) => queue.slice(i, i + 1)));
+  looks.length = Math.min(looks.length, MOST_LOOKS);
+  // (What nobody says any more is forgotten, and nothing else: so it is looked at once, however much there is.)
+  heard = new Set([...known].filter((whole) => heard.has(whole)));
+  const came = looks.filter(({ is, who, at, whole, sig }) => heard.add(whole) && isGenuine(is) && verifyIdentityStrict(who.key, handed(is, who, at), sig));
   // (Where another tab of theirs is at it just now, they are told the next time.)
   if (came.length > 0) void withPack(() => { for (const one of came) countIn(one, now); });
   return news.splice(0);
 }
-function countIn({ is, who, at }: { is: Ticket; who: Named; at: number }, now: number): void {
+/** Has it been counted? (Told before the page was loaded anew, or so long ago that nobody knows any more.) */
+const isCounted = (of: Count | undefined, { who, at }: Told): boolean => !!of && (at <= (of.from ?? -Infinity) || of.times.some(([key, then]) => key === who.key && then === at));
+function countIn(one: Told, now: number): void {
+  const { is, who, at } = one;
+  if (isCounted(counts().get(is.sig), one)) return;
   let many = 0;
   const { total, printed } = count(is, (of) => {
     many = 0;
-    // (Told before the page was loaded anew, or so long ago that nobody knows any more.)
-    if (at <= (of.from ?? -Infinity) || of.times.some(([key, then]) => key === who.key && then === at)) return;
+    if (isCounted(of, one)) return;
     const times = [...of.times.filter(([, then]) => now - then < 2 * DAY_MS), [who.key, at] as [string, number]].sort(([, a], [, b]) => a - b);
     if (times.length > MOST_TIMES) of.from = times[times.length - MOST_TIMES - 1][1];
     of.times = times.slice(-MOST_TIMES);
