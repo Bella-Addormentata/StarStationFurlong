@@ -1,0 +1,254 @@
+/**
+ * 📠 Faxes (faxHere.ts): which rooms have a number, that one comes out over there and is paid for once, whatever becomes of the line, who takes it, and what is said of all that
+ * (faxPanel.ts).
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
+
+const me = vi.hoisted(() => ({ key: 'ann-key', name: 'Ann' }));
+vi.mock('./identity', () => ({ getPlayerId: () => me.name, getPlayerName: () => me.name }));
+vi.mock('./keypair', () => ({ getIdentityPub: () => me.key, hasStoredIdentity: () => true }));
+
+import { PAPER, type PageKind } from './bookKinds';
+import { kindOfPrint, printIn, type Print } from './books';
+import { MOST_FAXES, asCrateLabel, type Crate } from './crates';
+import { bindCratesDoc, cratesIn, unitsInCrates } from './cratesDoc';
+import { setRoomStateArrivedCheck } from './croupier';
+import { bindDeskGearDoc, deskGearKey, readPrinting, setDeskPlace } from './deskGearDoc';
+import { callUp, faxLine, faxesHere, faxesIn, faxesOn, forgetFaxesForTest, initFaxes, numbers, pickedNumber, printersIn, sendFax, tendFaxes, type FaxNews } from './faxHere';
+import { NO_NUMBERS, faxNews, faxTaken, faxesPart, lineWords, sentWords } from './faxPanel';
+import { bindFurnitureDoc, writeFurnitureItem } from './furnitureDoc';
+import type { GateLink, GateRoom } from './gateLink';
+import { bindModuleBuildDoc } from './moduleBuildDoc';
+import { noOre, type SomeOre } from './ore';
+import { PACK_LIMIT, readPack } from './orePack';
+import { takeOut } from './sacksHere';
+
+const [ann, bo] = ['Ann', 'Bo <b>'].map((name) => ({ key: `${name.slice(0, 3).trim().toLowerCase()}-key`, name }));
+const sign: Print = { what: 'sign', title: 'Free tea', picto: 'left', ink: 'black', look: 'frame', by: ann };
+const SIGN = kindOfPrint(sign) as PageKind;
+const PRINTS = { ms: 5_500, sheets: 1 };
+const NOW = Date.UTC(2027, 0, 5, 12);
+
+const stores = new Map<string, Map<string, string>>();
+let full = false;
+function play(who: typeof ann, pack?: SomeOre): void {
+  Object.assign(me, who);
+  if (!stores.has(who.key)) stores.set(who.key, new Map());
+  if (pack) stores.get(who.key)!.set('ssf-ore-pack', JSON.stringify({ ...noOre(), ...pack, id: who.name }));
+}
+const rooms = new Map<string, Y.Doc>();
+function enter(id: string): Y.Doc {
+  const doc = rooms.get(id) ?? new Y.Doc();
+  rooms.set(id, doc);
+  bindFurnitureDoc(doc);
+  bindCratesDoc(doc);
+  bindDeskGearDoc(doc);
+  bindModuleBuildDoc(doc, id);
+  return doc;
+}
+/** A room with a desk, and a printer on that. */
+function furnish(id: string, desk = 'desk', on = true): Y.Doc {
+  const doc = enter(id);
+  writeFurnitureItem({ id: desk, kind: 'computer-desk', pos: { x: 0, z: 0 }, rot: 0, movable: true });
+  if (on) expect(setDeskPlace(desk, 'printer', { at: 'desk', x: -0.62, z: -0.2 })).toBeNull();
+  return doc;
+}
+
+/** The lines: who can be reached, and does what goes out get there, and is that known? */
+let wire: { up: boolean; hears: boolean; says: boolean };
+let called: readonly GateRoom[] = [];
+const docOf = (room: string): Y.Doc | null => (wire.up && called.some(({ roomId }) => roomId === room) ? rooms.get(room) ?? null : null);
+const link = {
+  want: (all: readonly GateRoom[]) => { called = all; },
+  state: (room: string) => (!called.some(({ roomId }) => roomId === room) ? null : wire.up ? 'live' : 'failed'),
+  doc: docOf,
+} as unknown as GateLink;
+let passes: Record<string, string | null>;
+const visit = async ({ roomId, address }: GateRoom, change: (doc: Y.Doc) => boolean): Promise<boolean> => {
+  await Promise.resolve();
+  return wire.up && address === `pass-${roomId}` && wire.hears && change(rooms.get(roomId)!) && wire.says;
+};
+const soon = (): Promise<void> => new Promise((go) => setTimeout(go, 0));
+
+beforeEach(() => {
+  full = false;
+  stores.clear();
+  rooms.clear();
+  called = [];
+  wire = { up: true, hears: true, says: true };
+  passes = { bar: 'pass-bar' };
+  vi.stubGlobal('navigator', {});
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => stores.get(me.key)!.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      if (full) throw new Error('quota');
+      stores.get(me.key)!.set(key, value);
+    },
+  });
+  setRoomStateArrivedCheck(() => true);
+  forgetFaxesForTest();
+  initFaxes({ link, visit, passTo: async (room) => passes[room] ?? null, nameOf: (room) => (room === 'bar' ? 'Bo’s <bar>' : room === 'home' ? 'Home' : '') });
+  play(ann, { [PAPER]: 5 });
+  furnish('bar');
+  tendFaxes(NOW);
+  furnish('home');
+});
+async function call(room = 'bar'): Promise<void> {
+  callUp(room);
+  await soon();
+}
+const sends = (takes: SomeOre = { [PAPER]: 1 }, many = 1, now = NOW): ReturnType<typeof sendFax> => sendFax(sign, takes, many, PRINTS, now);
+const inBar = (): Crate[] => faxesIn(rooms.get('bar')!);
+
+it('a room has a number once one was in there, for as long as it has a printer on a desk', () => {
+  expect(numbers()).toEqual([{ room: 'bar', name: 'Bo’s <bar>' }]);
+  tendFaxes(NOW);
+  expect(numbers().map(({ room }) => room)).toEqual(['bar']);
+  furnish('empty', 'desk', false);
+  tendFaxes(NOW);
+  expect(numbers().map(({ room }) => room)).toEqual(['home', 'bar']);
+  enter('bar');
+  setDeskPlace('desk', 'printer', { at: 'drawer' });
+  tendFaxes(NOW);
+  enter('empty');
+  expect(numbers().map(({ room }) => room)).toEqual(['home']);
+  for (let i = 0; i < 20; i++) {
+    furnish(`room-${i}`);
+    tendFaxes(NOW);
+  }
+  enter('empty');
+  expect([numbers().length, numbers()[0]]).toEqual([12, { room: 'room-19', name: 'room-19' }]);
+  stores.get(me.key)!.set('ssf-fax-book', '{"all":[7,{"room":""},{"room":"x","name":"X"}]}');
+  expect(numbers()).toEqual([{ room: 'x', name: 'X' }]);
+});
+
+it('a printer counts only if it stands on a desk that is there', () => {
+  const doc = rooms.get('bar')!;
+  expect(printersIn(doc)).toEqual(['desk']);
+  const gear = doc.getMap('deskGear');
+  const record = gear.get(deskGearKey('desk', 'printer')) as object;
+  gear.set(deskGearKey('gone', 'printer'), { ...record, itemId: 'gone' });
+  gear.set('x', { ...record });
+  gear.set('y', 7);
+  expect(printersIn(doc)).toEqual(['desk']);
+  doc.getMap('furniture').delete('desk');
+  expect(printersIn(doc)).toEqual([]);
+});
+
+describe('one goes out', () => {
+  it('on a line to the room that is picked, which says how it stands', async () => {
+    expect([faxLine(), pickedNumber(), await sends()]).toEqual([null, null, 'no way']);
+    callUp('bar');
+    expect([faxLine(), pickedNumber()]).toEqual(['calling', 'bar']);
+    await soon();
+    expect([faxLine(), called]).toEqual(['ready', [{ roomId: 'bar', address: 'pass-bar' }]]);
+    wire.up = false;
+    expect([faxLine(), await sends()]).toEqual(['no answer', 'no answer']);
+    wire.up = true;
+    rooms.get('bar')!.getMap('furniture').delete('desk');
+    expect([faxLine(), await sends(), readPack()[PAPER]]).toEqual(['no printer', 'no printer', 5]);
+    callUp('elsewhere');
+    await soon();
+    expect([faxLine(), called]).toEqual(['no way', []]);
+    callUp(null);
+    expect(faxLine()).toBeNull();
+  });
+
+  it('comes out over there, is paid for with the paper of who sends it, and whoever is there takes it', async () => {
+    await call();
+    expect([await sends({ [PAPER]: 2 }, 3), readPack()[PAPER], readPack()[SIGN] ?? 0, tendFaxes(NOW)]).toEqual(['sent', 3, 0, []]);
+    const [fax] = inBar();
+    expect([inBar().length, fax.label, fax.ore[SIGN], fax.stands]).toEqual([1, { by: ann, at: NOW, opens: 'all', tray: 'desk' }, 3, true]);
+    play(bo, {});
+    enter('bar');
+    // It is heard to print, and who is there is told of it, once.
+    expect(readPrinting('desk')).toMatchObject(PRINTS);
+    const news = tendFaxes(NOW + 1_000);
+    expect([news.map(faxNews), tendFaxes(NOW + 2_000)]).toEqual([['📠 A fax from Ann is in the printer here: 3 signs “Free tea”. Take it on the PACK page of your phone, or at the desk.'], []]);
+    expect([faxesOn('desk').length, faxesOn('other').length, printIn(SIGN)]).toEqual([1, 0, sign]);
+    // It makes no ship too heavy.
+    expect(unitsInCrates()).toBe(0);
+    const out = await takeOut(fax.id);
+    expect([readPack()[SIGN], faxesHere(), typeof out !== 'string' && faxTaken(out, fax.label, false), await takeOut(fax.id)]).toEqual([3, [], '📠 You have 3 signs “Free tea” in your pack, from Ann.', expect.objectContaining({ took: noOre() })]);
+    // The next one uses the same records.
+    play(ann);
+    enter('home');
+    expect([await sends(undefined, 1, NOW + 9_000), inBar().map(({ id }) => id), cratesIn(rooms.get('bar')!).length]).toEqual(['sent', [fax.id], 1]);
+    play(bo);
+    enter('bar');
+    expect(tendFaxes(NOW + 10_000).length).toBe(1);
+  });
+
+  it('with no paper, or where nothing can be kept, nothing does', async () => {
+    await call();
+    expect([await sends({ [PAPER]: 6 }), await sends({ [PAPER]: 1, cobalt: 1 } as SomeOre)]).toEqual(['no paper', 'no paper']);
+    full = true;
+    expect([await sends(), inBar()]).toEqual(['no paper', []]);
+    full = false;
+    expect(readPack()[PAPER]).toBe(5);
+  });
+
+  it('a tray holds so many', async () => {
+    play(ann, { [PAPER]: 20 });
+    await call();
+    for (let i = 0; i < MOST_FAXES; i++) expect(await sends()).toBe('sent');
+    expect([await sends(), faxLine(), readPack()[PAPER], inBar().length]).toEqual(['full', 'full', 20 - MOST_FAXES, MOST_FAXES]);
+    play(bo, {});
+    enter('bar');
+    expect(tendFaxes(NOW).map(faxNews)).toEqual([`📠 ${MOST_FAXES} faxes are in the printer here, from Ann. Take them on the PACK page of your phone, or at the desk.`]);
+  });
+});
+
+describe('the line breaks', () => {
+  const later = async (now: number): Promise<FaxNews[]> => {
+    const first = tendFaxes(now);
+    await soon();
+    return [...first, ...tendFaxes(now)];
+  };
+  it('just as it goes out: it gets there later, once, and is paid for once', async () => {
+    for (const broken of [{ hears: false }, { says: false }]) {
+      const before = [readPack()[PAPER]!, inBar().length];
+      await call();
+      Object.assign(wire, broken);
+      expect(await sends()).toBe('later');
+      callUp(null);
+      expect([readPack()[PAPER], await later(NOW + 5_000)]).toEqual([before[0] - 1, []]);
+      // (No more often than that, and then less and less.)
+      expect([await later(NOW + 21_000), await later(NOW + 42_000), inBar().length]).toEqual([[], [], before[1] + ('says' in broken ? 1 : 0)]);
+      Object.assign(wire, { hears: true, says: true });
+      expect(await later(NOW + 62_000)).toEqual([{ sent: 'Bo’s <bar>' }]);
+      expect([inBar().length, inBar().every(({ ore }) => ore[SIGN] === 1), await later(NOW + 600_000), readPack()[PAPER]]).toEqual([before[1] + 1, true, [], before[0] - 1]);
+    }
+  });
+
+  it('for good: it is lost after three days', async () => {
+    await call();
+    Object.assign(wire, { hears: false });
+    await sends();
+    const day = 86_400_000;
+    expect([await later(NOW + day), (await later(NOW + 3 * day + 1_000)).map(faxNews), await later(NOW + 9 * day)]).toEqual([[], ['📠 Nobody answered at Bo’s <bar> for three days. Your fax is lost.'], []]);
+  });
+
+  it('and it is there, too, if they come by themselves', async () => {
+    await call();
+    Object.assign(wire, { hears: false });
+    await sends();
+    initFaxes({ link, passTo: async () => null, nameOf: () => '', visit: async ({ roomId }, change) => roomId === 'bar' && change(rooms.get('bar')!) });
+    enter('bar');
+    await later(NOW + 30_000);
+    expect(faxesHere().length).toBe(1);
+  });
+});
+
+it('what is said of it', () => {
+  expect(asCrateLabel({ by: ann, at: 1, opens: 'all', tray: 7 })).toEqual({ by: ann, at: 1, opens: 'all' });
+  const all = [null, 'calling', 'no way', 'no answer', 'no printer', 'full', 'ready'] as const;
+  expect(all.map((line) => lineWords(line, 'Bo’s bar')).every((words) => words === words.toUpperCase() && /[.…]$/.test(words) && words.length < 110)).toBe(true);
+  expect([sentWords('sent', 'Bo’s bar'), sentWords('no answer', 'x'), NO_NUMBERS.length < 130]).toEqual(['IT CAME OUT OF THE PRINTER AT BO’S BAR', 'NOBODY ANSWERS AT X. IT GOES ON CALLING', true]);
+  const fax = { id: 'fax-a', label: { by: bo, at: NOW, opens: 'all' }, ore: { ...noOre(), [SIGN]: 1 }, owes: noOre(), stands: true } as Crate;
+  const html = faxesPart([fax], 'ann-key', NOW + 120_000);
+  expect([html.includes('<b>,'), html.includes('from Bo &lt;b&gt;'), html.includes('data-press="fetch:fax-a"'), html.includes('2 min ago'), faxesPart([], 'ann-key')]).toEqual([false, true, true, true, '']);
+  expect([faxTaken({ took: noOre(), rest: fax.ore }, fax.label, false), faxTaken({ took: noOre(), rest: noOre() }, fax.label, false)]).toEqual(['📠 Your pack is full, so the fax stays in the printer.', 'Somebody else has taken it already.']);
+  expect(PACK_LIMIT).toBeGreaterThan(5);
+});

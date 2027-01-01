@@ -41,7 +41,7 @@
 import * as Y from 'yjs';
 import type { Cargo } from './cargo';
 import {
-  DRAWERS, MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, asNamed, asOpens, berthOf, boxOf, bunkOf, inCrate, isCan, isCrate, isDrawer, isFare, isMat,
+  DRAWERS, MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, asNamed, asOpens, berthOf, boxOf, bunkOf, inCrate, isCan, isCrate, isDrawer, isFare, isFax, isMat,
   isBanner, isGuestBook, isPay, isPiece, isPlane, isPoster, isSack, isShare, isShared, isShelf, isSwap, isTill, isTrunk, moreCount, mostCount, noCount,
 } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named } from './crates';
@@ -64,8 +64,8 @@ import { isMadeTool } from './tools';
  *  somebody earned, 🤝 a side of a swap, 🏷️ what others paid somebody, 🚕 the fare of a ride or 🖼️ a poster has an id like theirs: whoever puts
  *  one out again writes over whatever has that id. Games from before gas cans take no notice of those, nor those from before
  *  🏷️ of what was paid, 🚕 of fares, or 🖼️ of posters.) */
-const LABEL = /^crate:((?:crate|can|sack|drawer|trunk|shelf|share|pay|swap|sale|fare|poster)-\w{1,16})$/;
-const COUNT = /^pack:((?:crate|can|sack|drawer|trunk|shelf|share|pay|swap|sale|fare|poster)-\w{1,16}):\w{1,16}$/;
+const LABEL = /^crate:((?:crate|can|sack|drawer|trunk|shelf|share|pay|swap|sale|fare|fax|poster)-\w{1,16})$/;
+const COUNT = /^pack:((?:crate|can|sack|drawer|trunk|shelf|share|pay|swap|sale|fare|fax|poster)-\w{1,16}):\w{1,16}$/;
 const LEFT = /^left:(drawer-\w{1,16}):/;
 const TOOK = /^took:(.+)$/;
 const claimOf = (id: string, { berth, turn }: Pick<CrateLabel, 'berth' | 'turn'>): string => `${id}:${berth}:${turn}`;
@@ -173,7 +173,7 @@ function recordsIn(doc: Y.Doc): Records {
     }
   };
   const stands = (id: string, { berth = '' }: CrateLabel): boolean => {
-    if (isShare(id) || isPay(id) || isSwap(id) || isTill(id) || isFare(id)) return true;
+    if (isShare(id) || isPay(id) || isSwap(id) || isTill(id) || isFare(id) || isFax(id)) return true;
     if (isDrawer(id)) return turnAt(berth).id === id && hasBerth(berth, doc);
     const kind = placedFurnitureIn(doc, isPiece(id) ? id : bunkOf(berth))?.kind;
     // (✈️ Who plays an older version puts a paper plane out as any other sack.)
@@ -236,9 +236,9 @@ export const cratesIn = (doc: Y.Doc | null): readonly Crate[] => (doc === boundD
 
 /** What is in all the crates of this room together, or of the one that is given, those put
  *  away too: they are aboard a ship like the rest. (🛢️ But for what goes into gas cans, which counts
- *  otherwise, 🚕 and for fares: out of one pack aboard and into another, neither of which counts.) */
+ *  otherwise, 🚕 and for fares: out of one pack aboard and into another, neither of which counts. 📠 Nor does a ship get too heavy to fly by what others fax to it.) */
 export const allInCrates = (doc = boundDoc): Cargo =>
-  cratesIn(doc).reduce<Cargo>((sum, { id, ore }) => (isCan(id) || isFare(id) ? sum : moreOre(sum, withoutFluids(ore))), noOre());
+  cratesIn(doc).reduce<Cargo>((sum, { id, ore }) => (isCan(id) || isFare(id) || isFax(id) ? sum : moreOre(sum, withoutFluids(ore))), noOre());
 
 /** 🛢️ And the units that all that is in its gas cans counts as, 🏷️ with what somebody paid out of one. */
 export const loadInCans = (doc = boundDoc): number => Math.min(MOST_CRATED, cratesIn(doc).reduce((sum, { id, ore }) => sum + (isCan(id) ? loadWithFare : canLoad)(ore), 0));

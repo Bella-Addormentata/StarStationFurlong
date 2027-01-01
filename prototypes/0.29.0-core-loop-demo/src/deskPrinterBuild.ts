@@ -46,6 +46,8 @@ export interface DeskPrinter {
   group: THREE.Group;
   /** What it does just now (printAt), or null: nothing. */
   show(at: { out: number; head: number } | null): void;
+  /** 📠 Does a sheet lie in it that nobody has taken yet (faxHere.ts)? It is to be seen whenever it does nothing else. */
+  holds(waits: boolean): void;
 }
 
 export function buildDeskPrinter(m: BuildCtx['m'], cream: number, creamDark: number): DeskPrinter {
@@ -90,17 +92,28 @@ export function buildDeskPrinter(m: BuildCtx['m'], cream: number, creamDark: num
   paper.add(sheet);
   group.add(paper);
 
+  let [waits, now]: [boolean, { out: number; head: number } | null] = [false, null];
+  const draw = (): void => {
+    const out = now?.out ?? (waits ? 1 : 0);
+    paper.visible = out > 0;
+    lamp.emissiveIntensity = now ? 1.8 : 0.15;
+    head.position.x = now ? (now.head - 0.5) * SHEET.w : -SHEET.w / 2;
+    if (out === 0) return;
+    // As much of it as is out: the line that was printed last is at the bottom.
+    sheet.scale.y = out;
+    lines.repeat.y = out;
+    lines.offset.y = 1 - out;
+  };
   return {
     group,
     show(at) {
-      paper.visible = at !== null && at.out > 0;
-      lamp.emissiveIntensity = at ? 1.8 : 0.15;
-      head.position.x = at ? (at.head - 0.5) * SHEET.w : -SHEET.w / 2;
-      if (!at || at.out === 0) return;
-      // As much of it as is out: the line that was printed last is at the bottom.
-      sheet.scale.y = at.out;
-      lines.repeat.y = at.out;
-      lines.offset.y = 1 - at.out;
+      now = at;
+      draw();
+    },
+    holds(is) {
+      if (is === waits) return;
+      waits = is;
+      draw();
     },
   };
 }

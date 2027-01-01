@@ -247,6 +247,8 @@ export interface CrtDeskHandle {
   setCameraLive(on: boolean): void;
   /** 🖨 What its printer is at, as the room doc has it. */
   setPrinting(printing: Printing | null): void;
+  /** 📠 …and whether a fax lies in it that nobody has taken yet. */
+  setFaxed(waits: boolean): void;
   /** A desk-local point in the world (for the DESK view's camera). */
   toWorld(p: { x: number; y: number; z: number }): THREE.Vector3;
   /** 🪟 The big monitor's lit picture in the world: its top left, top right,
@@ -878,6 +880,7 @@ export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
         if (!at) prints = null;
       }
     },
+    setFaxed: (waits) => printer.holds(waits),
     setPrinting(printing) {
       if (printing?.t === printed) return;
       // (One that was at it before this player came is as far as the clocks say. For who sees it begin it begins now: two

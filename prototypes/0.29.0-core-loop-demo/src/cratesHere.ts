@@ -290,7 +290,7 @@ export function freeCrate(of: 'crate' | 'can' | 'sack-plane_' = 'crate'): string
   const again = crates().find((crate) => isOne(crate.id) && !crate.stands && isMine(crate) && oreTotal(crate.ore) + oreTotal(crate.owes) === 0 && !isOnItsWay(crate));
   return again?.id ?? newName(of);
 }
-export const newName = (of: 'crate' | 'can' | 'sack-plane_' | 'poster' | 'poster-wide_' | 'poster-book_' = 'crate'): string => `${of}${of.endsWith('_') ? '' : '-'}${Math.random().toString(36).slice(2, 12)}`;
+export const newName = (of: 'crate' | 'can' | 'fax' | 'sack-plane_' | 'poster' | 'poster-wide_' | 'poster-book_' = 'crate'): string => `${of}${of.endsWith('_') ? '' : '-'}${Math.random().toString(36).slice(2, 12)}`;
 
 /** 🧬 All that is in the pack stays here, inside inTurn: in a crate that only the player can open,
  *  one that they left here before if there is room in it, or else a new one. Where there is no
