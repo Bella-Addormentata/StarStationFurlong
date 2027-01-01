@@ -1,6 +1,6 @@
 /** 🧑‍🚀 A module as parts that hands can fit, one by one (buildUnits.ts), beside what robots do. */
 import { describe, expect, it } from 'vitest';
-import { asFitted, fittedMs, fittedNeeds, unitsNow, unitsOfSteps } from './buildUnits';
+import { asFitted, fittedMs, fittedNeeds, isAllByHand, unitsNow, unitsOfSteps } from './buildUnits';
 import { laborMsFor } from './labor';
 import { billOf, laborJob, progressAt, reachFor, reachOf, readBuild, shareOut, totalHours, type DoorBuild, type Materials } from './moduleBuild';
 import { apartSteps, buildSteps, moduleBill } from './moduleSize';
@@ -105,4 +105,8 @@ describe('a build with parts that players fitted', () => {
     const shares = shareOut({ beam: 5, plate: 0, insulation: 0, copper: 0 }, [old, young]);
     expect([shares.get('module-a')!.beam, shares.get('module-b')!.beam]).toEqual([2, 3]);
   });
+});
+
+it('is all by hand where players fitted each of its parts, and no robot any', () => {
+  expect([isAllByHand(build({ fitted: all })), isAllByHand(build({ fitted: all.slice(1) })), isAllByHand(build())]).toEqual([true, false, false]);
 });

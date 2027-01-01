@@ -143,4 +143,12 @@ it('takes no word that makes no sense', () => {
   expect(cleanWater({ brought: 0, pools: Array(900).fill(good.pools[0]) })!.pools).toHaveLength(500);
   expect(cleanWater({ ...good, owes: 4, tanks: 80 })).toEqual({ ...good, owes: 4, tanks: 80 });
   for (const no of [0, -1, 1.5, '4', null, 1e9, NaN]) expect(cleanWater({ ...good, owes: no, tanks: no })).toStrictEqual(good);
+  // (All that ever was, so there may be more of it than a module ever has.)
+  expect(cleanWater({ ...good, lent: { lab: 4e6, hub: -1, den: '3', ['x'.repeat(200)]: 5 } })).toStrictEqual({ ...good, lent: { lab: 4e6 } });
+  for (const no of [null, 4, 'lab']) expect(cleanWater({ ...good, lent: no })).toStrictEqual(good);
+  // (Of a list without an end, no more than there can be modules is read at all.)
+  let read = 0;
+  const long = Object.defineProperties({}, Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`m${i}`, { enumerable: true, get: () => { read++; return i % 2; } }])));
+  expect(Object.keys(cleanWater({ ...good, lent: long })!.lent!)).toHaveLength(32);
+  expect(read).toBe(64);
 });

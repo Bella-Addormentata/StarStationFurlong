@@ -1,6 +1,7 @@
 /**
- * 🪢 What goes through the hoses that players in space suits fitted between two modules (hosesHere.ts): with a valve open, fuel, water or CO₂ goes from
- * the one module's tanks into the other's by itself, for as long as there is some there that may go out, and room for it here.
+ * 🪢 What goes through the hoses that players in space suits fitted between two modules (hosesHere.ts): with a valve open, fuel, water and CO₂ go from
+ * the one module's tanks into the other's by themselves, for as long as there is some there that may go out, and room for it here. (Of modules that
+ * are joined for good only fuel does, over a hose that is for nothing else: what else they have together over it is in pipes.ts.)
  *
  * The game of somebody who is in either of the two sees to it, once a second (main.ts tendBuilds), over a line of its own to the other: a bit
  * every few seconds. It is counted as over the hose at a door (hoseHere.ts), the player's pack first, and both modules' records after that. So
@@ -23,7 +24,7 @@ import type { Fluid } from './gasCan';
 import { tanksFor } from './gasCanHere';
 import { MAX_GATE_ROOMS, type GateLink } from './gateLink';
 import { bringOver, partsOf } from './hoseHere';
-import { endOn, type Carries, type Hose } from './hoseLine';
+import { endOn, pumped, type Hose, type Piped } from './hoseLine';
 import { strokeKey } from './hosesDoc';
 import { agreeOn, hosesHere, settleHoses } from './hosesHere';
 import { hoseModules, isJoined, isOnBoth, spotsAt } from './hoseSpots';
@@ -36,7 +37,7 @@ import { shipTanks } from './shipTanks';
 import { co2ToSpare, fluidsIn, tanksThere, toSpare, waterToSpare } from './tanksTold';
 
 /** As much of each goes at a time… */
-export const A_STROKE: Readonly<Record<Carries, number>> = { fuel: 60, water: 5, carbondioxide: 5 };
+export const A_STROKE: Readonly<Record<Piped, number>> = { fuel: 60, water: 5, carbondioxide: 5 };
 /** …so often, ms. */
 export const EVERY_MS = 8_000;
 /** So much longer than that, at most, a game waits that isn't the one that did it last… */
@@ -49,7 +50,7 @@ const CALLS_MS = 25_000;
 const isPropellant = (kind: Fluid): boolean => PROPELLANTS.some((one) => one === kind);
 
 /** How much of it could go out of this module into the one of that doc, or with `comes` out of that one into this. */
-export function canGo(what: Carries, comes: boolean, doc: Y.Doc): number {
+export function canGo(what: Piped, comes: boolean, doc: Y.Doc): number {
   const parts = partsOf(what);
   const there = tanksThere(doc);
   // (🚏 While a timetable flies on a ship's tanks, or it is on its way, nothing goes in or out.)
@@ -105,7 +106,7 @@ export function createHoseFlow({ isIn, passFor, link, random = Math.random }: Ho
   };
 
   /** Those of this module that are open, reach the other one now, and could carry something there. */
-  const open = (): Array<{ hose: Hose; far: string; comes: boolean }> => {
+  const open = (): Array<{ hose: Hose; far: string; comes: boolean; goes: readonly Piped[] }> => {
     const room = buildRoomId();
     const hoses = hosesHere().filter(({ to }) => to !== null);
     if (hoses.length === 0) return [];
@@ -113,33 +114,34 @@ export function createHoseFlow({ isIn, passFor, link, random = Math.random }: Ho
     return hoses.flatMap((hose) => {
       const own = endOn(hose, room)!;
       const far = hose.ends[own === 0 ? 1 : 0].room;
-      return isOnBoth(hose, spot) && (hose.carries === 'fuel' || !isJoined(room, far)) ? [{ hose, far, comes: hose.to === own }] : [];
+      const goes = pumped(hose.carries, isJoined(room, far));
+      return goes.length > 0 && isOnBoth(hose, spot) ? [{ hose, far, comes: hose.to === own, goes }] : [];
     });
   };
 
-  /** Let some of it through. How much that was, or null where the player left meanwhile. */
-  const stroke = async (hose: Hose, far: string, comes: boolean): Promise<number | null> => {
+  /** Let some of it through. Of how many things that was, or null where the player left meanwhile. */
+  const stroke = async (hose: Hose, far: string, comes: boolean, goes: readonly Piped[]): Promise<number | null> => {
     const gone = await inTurn((): number | null => {
       settleCo2();
       const [room, doc] = [buildRoomId(), link.doc(far)];
       const is = hosesHere().find(({ id }) => id === hose.id);
       if (!doc || room === '' || !is || is.at !== hose.at) return null;
-      const units = Math.min(A_STROKE[hose.carries], canGo(hose.carries, comes, doc));
-      if (units < 1) return 0;
-      const parts = partsOf(hose.carries);
-      const cargo: Cargo = { ...noOre(), ...Object.fromEntries(parts.map((kind) => [kind, units])) };
+      const some = goes.map((kind) => ({ kind, units: Math.min(A_STROKE[kind], canGo(kind, comes, doc)) })).filter(({ units }) => units >= 1);
+      if (some.length === 0) return 0;
+      const parts = some.flatMap(({ kind, units }) => partsOf(kind).map((part) => ({ part, units })));
+      const cargo: Cargo = { ...noOre(), ...Object.fromEntries(parts.map(({ part, units }) => [part, units])) };
       const [own, its] = [{ room, known: knownParts }, { room: far, known: (pack: string) => fluidsIn(doc, pack) }];
       const all = pour(cargo, ...(comes ? [its, own] as const : [own, its] as const));
       if (!all) return 0;
       const n = nextStroke(buildDoc(), hose.id);
       atOnce(() => {
         noteParts(all.pack, comes ? all.to : all.from);
-        if (parts.some(isPropellant)) refoldFuel(capacityOf(shipTanks()));
+        if (parts.some(({ part }) => isPropellant(part))) refoldFuel(capacityOf(shipTanks()));
         buildDoc().getMap('hoses').set(strokeKey(hose.id), n);
       });
-      if (hose.carries === 'carbondioxide') settleCo2();
+      if (parts.some(({ part }) => part === 'carbondioxide')) settleCo2();
       void link.write(far, (its) => { its.getMap('hoses').set(strokeKey(hose.id), n); return true; });
-      return units;
+      return parts.length;
     });
     if (gone === 'coming' || gone === null) return null;
     if (gone > 0) await bringOver({ roomId: far, write: (change) => link.write(far, change) });
@@ -170,7 +172,7 @@ export function createHoseFlow({ isIn, passFor, link, random = Math.random }: Ho
     const rooms = [...new Set(all.filter(({ hose }) => { const one = watched.all.get(hose.id)!; return one.mine || now >= one.next; }).map(({ far }) => far))]
       .flatMap((roomId) => { const address = passFor(roomId); return address ? [{ roomId, address }] : []; }).slice(0, MAX_GATE_ROOMS);
     want(rooms);
-    for (const { hose, far, comes } of due) {
+    for (const { hose, far, comes, goes } of due) {
       const one = watched.all.get(hose.id)!;
       const rest = (): void => { Object.assign(one, { mine: false, next: now + REST_MS + random() * OTHERS_MS, calls: null }); };
       const doc = link.doc(far);
@@ -180,7 +182,7 @@ export function createHoseFlow({ isIn, passFor, link, random = Math.random }: Ho
         continue;
       }
       agreeOn({ room: buildRoomId(), doc: buildDoc() }, { room: far, doc, tell: (change) => void link.write(far, (its) => { change(its); return true; }) });
-      return stroke(hose, far, comes).then((units) => {
+      return stroke(hose, far, comes, goes).then((units) => {
         if (units === null) return;
         if (units < 1) rest();
         else Object.assign(one, { stroke: strokeIn(buildDoc(), hose.id), mine: true, next: now + EVERY_MS, calls: null });

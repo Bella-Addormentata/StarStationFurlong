@@ -1490,6 +1490,14 @@ export function dockedStationFor(
   return null;
 }
 
+/** ⚓ How much of a station that module is part of, by the same rules, for whoever has to tell which side of a
+ *  dock is the station's: 2 for one that is saved or built in, 1 for structure of more than one room, and 0 for a
+ *  lone module, as most ships are. */
+export function stationRank(roomId: string, atlas: Record<string, AtlasEntry> = readAtlas(), stations: StationRecord[] = listStations(atlas)): 0 | 1 | 2 {
+  const station = atlasStationForRoom(roomId, atlas, stations) ?? gateStationForRoom(roomId, stations);
+  return station && !station.derived ? 2 : atlasComponent(atlas, roomId).size > 1 ? 1 : 0;
+}
+
 /** The rooms whose own door the atlas has docked into `roomId`. */
 function roomsDockedInto(roomId: string, atlas: Record<string, AtlasEntry>): string[] {
   return Object.values(atlas)

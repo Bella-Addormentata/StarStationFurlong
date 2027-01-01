@@ -53,7 +53,7 @@ it('with more of one of the two machines it says which is missing, also while th
   expect(text(airSectionHtml(air({ ...short, scarcer: 'oxygen' })))).toContain('The air scrubbers take the carbon of more players than the machines make oxygen for, and that alone does nothing for the air: add an electrolysis machine.');
 });
 
-const co2 = (over: Partial<Co2Here> = {}): Co2Here => ({ tanks: [], held: 12_000, hold: 48_000, scrubs: 4, rate: 1000, ...over });
+const co2 = (over: Partial<Co2Here> = {}): Co2Here => ({ rooms: [], tanks: [], held: 12_000, hold: 48_000, scrubs: 4, rate: 1000, ...over });
 
 it('🌫️ how much CO₂ is in the tanks, and who fills them', () => {
   const says = (over: Partial<AirHere>, gas: Partial<Co2Here> = {}) => /CO₂ (?!.*AIR).*/.exec(text(airSectionHtml(air({ enoughFor: 6, machines: 4, ...over, co2: co2(gas) }))))?.[0];

@@ -19,7 +19,8 @@
  *
  * 🌫️ What the players breathe out goes into the CO₂ tanks of the same modules
  * (co2.ts), as much of it as their air scrubbers take: they work for the first of
- * the players already.
+ * the players already. 🪢 It gets from one module to the next only through a hose
+ * (pipes.ts), unlike the air itself, for which the doors are enough.
  *
  * Pure: pinned by stationAir.test.ts.
  */
@@ -29,6 +30,7 @@ import { CO2_UNIT, inCo2Tank } from './co2';
 import type { RoomDims } from './floorPlanDoc';
 import { cleanWord, type GasTank } from './gasWords';
 import type { GasStore } from './gasTeller';
+import { pipedGroups, storeOf } from './pipes';
 import { cleanPower, type PowerNews } from './power';
 import { atlasComponents, berthsIn, type AtlasEntry } from './stationAtlas';
 import { gridPowerAt, type GridPower } from './stationPower';
@@ -57,11 +59,16 @@ export interface AirHere {
   takesHere: number;
   /** 🌫️ Its CO₂; absent where it has no tank for it. */
   co2?: Co2Here;
+  /** …and that of those of its modules that no hose goes to from the player's own;
+   *  absent where there is none. */
+  co2Apart?: Co2Here[];
 }
 
 /** 🌫️ The CO₂ tanks of a station or a ship: `rate` is what goes in within an hour. All
  *  in thousandths of a unit. */
 export interface Co2Here extends GasStore {
+  /** The modules that it is for: those with hoses between them (pipes.ts). */
+  rooms: string[];
   /** What is in them, and the most they hold. */
   held: number;
   hold: number;
@@ -74,6 +81,8 @@ type Atlas = Record<string, AtlasEntry>;
 /** Modules joined for good, and their air. */
 interface Hull {
   rooms: AtlasEntry[];
+  /** What all of them are called, and those that we only know of by a door to them: hoses go on from there as well. */
+  ids: string[];
   players: number;
   builtIn: number;
   plants: number;
@@ -102,7 +111,7 @@ export function airAndPowerAt(atlas: Atlas, roomId: string, dims: RoomDims, here
     if (rooms.length === 0) return [];
     const builtIn = sum(rooms, (entry) => (entry.roomId === roomId ? builtInAir(dims) : newsOf(entry)?.air?.builtIn ?? builtInAir(entry.dims ?? STANDARD)));
     const made = (part: AirPart | 'plants'): number => sum(rooms, (entry) => newsOf(entry)?.air?.[part] ?? 0);
-    return [{ rooms, players: sum(rooms, playersIn), builtIn, plants: made('plants'), has: { oxygen: builtIn + made('oxygen'), scrubs: builtIn + made('scrubs') }, lack: 0 }];
+    return [{ rooms, ids: [...ids], players: sum(rooms, playersIn), builtIn, plants: made('plants'), has: { oxygen: builtIn + made('oxygen'), scrubs: builtIn + made('scrubs') }, lack: 0 }];
   });
 
   // Those that hang together by their docks.
@@ -142,21 +151,31 @@ export function airAndPowerAt(atlas: Atlas, roomId: string, dims: RoomDims, here
     takes.set(told.reduce((most, entry) => (playersIn(entry) > playersIn(most) ? entry : most)).roomId, takesOf(hull));
   }
 
-  const co2Of = ({ rooms, players, builtIn, plants, has }: Hull): Co2Here | undefined => {
-    const tanks = rooms.flatMap((entry): GasTank[] => {
-      const [news, word] = [newsOf(entry), cleanWord(entry.co2)];
-      return news && (news.co2Tank || word?.hold) ? [{ roomId: entry.roomId, hold: news.co2Tank ?? 0, ...(word && { word }) }] : [];
+  // The scrubbers of each group of modules with hoses between them fill the tanks there, one
+  // group after the other, as far as there are players for them.
+  const co2Of = ({ ids, players }: Hull): Co2Here[] => {
+    let breathe = players;
+    return pipedGroups(atlas, ids, 'carbondioxide').flatMap((group) => {
+      const its = group.flatMap((id) => entryOf(id) ?? []);
+      const tanks = its.flatMap((entry): GasTank[] => {
+        const [news, word] = [newsOf(entry), cleanWord(entry.co2)];
+        return news && (news.co2Tank || word?.hold) ? [{ roomId: entry.roomId, hold: news.co2Tank ?? 0, ...(word && { word }) }] : [];
+      });
+      if (tanks.length === 0) return [];
+      const [held, hold] = [sum(tanks, (tank) => inCo2Tank(tank, now)), sum(tanks, (tank) => tank.hold)];
+      const scrubs = sum(its, (entry) => (newsOf(entry)?.air?.scrubs ?? 0) - (newsOf(entry)?.air?.plants ?? 0));
+      const fills = held < hold ? Math.min(breathe, scrubs) : 0;
+      breathe -= fills;
+      return [{ rooms: group, tanks, held, hold, scrubs, rate: fills * CO2_UNIT }];
     });
-    if (tanks.length === 0) return undefined;
-    const [held, hold] = [sum(tanks, (tank) => inCo2Tank(tank, now)), sum(tanks, (tank) => tank.hold)];
-    const scrubs = has.scrubs - builtIn - plants;
-    return { tanks, held, hold, scrubs, rate: held < hold ? Math.min(players, scrubs) * CO2_UNIT : 0 };
   };
 
   const airOf = (hull: Hull): AirHere => {
     const { rooms, players, builtIn, plants, has, lack } = hull;
     const spare = spares.get(fleetOf.get(hull)!)!;
-    const co2 = co2Of(hull);
+    const stores = co2Of(hull);
+    const co2 = storeOf(roomId, undefined, stores);
+    const co2Apart = stores.filter((store) => store !== co2);
     return {
       players, here, builtIn, plants, lack,
       modules: rooms.length,
@@ -166,6 +185,7 @@ export function airAndPowerAt(atlas: Atlas, roomId: string, dims: RoomDims, here
       takes: takesOf(hull),
       takesHere: takes.get(roomId) ?? 0,
       ...(co2 && { co2 }),
+      ...(co2Apart.length > 0 && { co2Apart }),
     };
   };
 

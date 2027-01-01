@@ -23,7 +23,7 @@ import type { MachineIn, MachineRackPage } from './machineRackPanel';
 import { buildRoomId } from './moduleBuildDoc';
 import { inArms } from './orePack';
 import { kw } from './power';
-import { hydrogenSays, panelRow, screenPower } from './powerPanel';
+import { gridHas, hydrogenSays, panelRow, screenPower } from './powerPanel';
 import { gridHere, lowPower } from './powerState';
 import { pieceInBay } from './rackFloor';
 import { bayOf } from './racks';
@@ -60,7 +60,7 @@ function stationHtml(): string {
   const says = grid?.hydrogen && hydrogenSays(grid.hydrogen, grid.short);
   return [
     airSectionHtml(air),
-    power && grid ? panelRow('POWER', power.low ? `${kw(grid.short)} more is needed.` : `${kw(grid.use)} used of ${kw(grid.make + Math.max(0, grid.comes) + (grid.hydrogen?.gives ?? 0))}.`) : '',
+    power && grid ? panelRow('POWER', power.low ? `${kw(grid.short)} more is needed.` : `${kw(grid.use)} used of ${kw(gridHas(grid))}.`) : '',
     says ? panelRow('HYDROGEN', `${says.percent === null ? '' : `${says.percent}%: `}${says.doing}, ${says.more}.`) : '',
   ].join('');
 }

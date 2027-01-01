@@ -17,8 +17,8 @@ const there = (has: Partial<Record<Fluid, number>>, route = false, more: Partial
 const at = (over: Partial<HoseState> = {}): HoseState => ({ name: 'Ferry', line: 'live', there: there({}), joined: false, here: here(), share: 'all', said: null, ...over });
 const words = (over?: Partial<HoseState>): string => hoseHtml(at(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<HoseState>): string[] => [...hoseHtml(at(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
-const HEAD = '🛢️ HOSE TO FERRY It fills the tanks on the other side out of this module’s. To get something from there, go over and use the hose at that door.';
-const rest = (over?: Partial<HoseState>): string => words(over).replace(HEAD, '').replace(/PUT IT AWAY$/, '').trim();
+const HEAD = '🛢️ HOSE TO FERRY The hose of the docking port is on it already. It fills the tanks on the other side out of this module’s. To get something from there, go over and use the hose at that door.';
+const rest = (over?: Partial<HoseState>): string => words(over).replace(HEAD, '').replace(HEAD.replace('The hose of the docking port is on it already. ', ''), '').replace(/PUT IT AWAY$/, '').trim();
 const SHARES = ['share:tenth', 'share:half', 'share:all'];
 
 it('is a button at the door until somebody takes it, with the name of what is over there', () => {
@@ -107,7 +107,7 @@ describe('with a line to the other module', () => {
   it('sends no water and no CO₂ to a module that is joined for good, and says why', () => {
     const state = { joined: true, here: here({ hydrogen: 300, water: 5 }), there: there({ hydrogen: 0 }) };
     expect([rest(state), buttons(state)]).toEqual([
-      'HYDROGEN 300 here · 0 of 5,000 there A TENTH HALF ALL THAT FITS → 300 HYDROGEN Water and CO₂ need no hose here: modules that are joined for good have them together.',
+      'HYDROGEN 300 here · 0 of 5,000 there A TENTH HALF ALL THAT FITS → 300 HYDROGEN Water and CO₂ are not for sending here: modules that are joined for good have them together, as far as a hose for them goes.',
       [...SHARES, 'send:hydrogen:300', 'shut']]);
     expect(rest({ joined: true, here: here({ hydrogen: 300 }), there: there({ hydrogen: 0 }) })).toMatch(/→ 300 HYDROGEN$/);
   });

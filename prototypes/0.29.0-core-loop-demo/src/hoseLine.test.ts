@@ -1,7 +1,8 @@
 /** 🪢 Where hoses go on the hulls of modules, how far they reach, and what is made of the words that others wrote of them (hoseLine.ts). */
 import { describe, expect, it } from 'vitest';
 import {
-  CARRIES, HOSE_REACH, PORTS, STUB, asHoseRecord, asHoseWord, cleanHoses, endOn, hangingOf, heldBack, hoseCurve, hoseNews, isLater, nextCarried, placed, portsOf, reaches, tipOf, type HoseOn, type HoseRecord, type HoseWord, type V3,
+  CARRIES, FORGET_MS, HOSE_REACH, PORTS, STUB, asHoseRecord, asHoseWord, bareDoor, cleanHoses, doorHoseId, endOn, hangingOf, heldBack, hoseCurve, hoseNews, isBare, isForgotten, isLater, kindsOf, nextCarried, placed, portsOf,
+  pumped, reaches, tipOf, type HoseOn, type HoseRecord, type HoseWord, type V3,
 } from './hoseLine';
 import { farFrom, hullBody } from './hullFitting';
 import { computeOctagonProfile } from './hullSection';
@@ -65,8 +66,29 @@ describe('a hose', () => {
       }
     }
   });
-  it('carries fuel, water or CO₂', () => {
-    expect([nextCarried('fuel'), nextCarried('water'), nextCarried('carbondioxide'), CARRIES.length]).toEqual(['water', 'carbondioxide', 'fuel', 3]);
+  it('carries fuel, water and CO₂, or only one of them', () => {
+    expect(CARRIES.map(({ kind }) => nextCarried(kind))).toEqual(['fuel', 'water', 'carbondioxide', 'all']);
+    expect([kindsOf('all'), kindsOf('water')]).toEqual([['fuel', 'water', 'carbondioxide'], ['water']]);
+  });
+  it('sends all of that to a docked ship, and to a module that is joined for good only fuel, if it is for nothing else', () => {
+    expect([pumped('all', false), pumped('water', false), pumped('all', true), pumped('water', true), pumped('fuel', true)]).toEqual([['fuel', 'water', 'carbondioxide'], ['water'], [], [], ['fuel']]);
+  });
+});
+
+describe('the one along a tube', () => {
+  const bare = bareDoor('a', 'b', 7);
+  it('has one name, whichever of the two modules comes first', () => {
+    expect(doorHoseId('a', 'b')).toBe(doorHoseId('b', 'a'));
+    expect(new Set(['a', 'b', 'c', 'ab', ''].flatMap((one) => ['x', 'y', 'bc'].map((other) => doorHoseId(one, other)))).size).toBe(15);
+    expect([asHoseWord(bare), isBare(bare), isBare({ id: 'hose-1', at: 1, off: true })]).toEqual([bare, true, false]);
+  });
+  it('is never forgotten to be missing, and comes before all that was taken off', () => {
+    expect([isForgotten(bare, 7 + 2 * FORGET_MS), isForgotten({ id: 'hose-1', at: 7, off: true }, 8 + FORGET_MS)]).toEqual([false, true]);
+    const off = Array.from({ length: 40 }, (_, i) => ({ id: `hose-${i}`, at: 100 + i, off: true as const }));
+    expect(hoseNews([...off, bare])[0]).toEqual(bare);
+    // (But for those of tubes that went to others before: there may be any number of them.)
+    const before = Array.from({ length: 40 }, (_, i) => bareDoor('a', `was-${i}`, 100 + i));
+    expect(hoseNews([...before, { ...hose('hose-1', 5), by: { key: 'ann', name: 'Ann' } } as HoseRecord, bare], new Set([bare.id])).slice(0, 2)).toEqual([bare, hose('hose-1', 5)]);
   });
 });
 

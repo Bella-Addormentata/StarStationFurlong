@@ -15,7 +15,7 @@ beforeEach(async () => {
 const NOW = 1_800_000_000_000;
 const grid = (rate: number, over: Partial<GridHydrogen> = {}): GridPower => ({
   modules: [], use: 0, make: 0, shore: [], comes: 0, short: 0,
-  hydrogen: { held: 5000, hold: 10_000, gives: 0, most: 0, takes: 0, rate, tanks: [{ roomId: 'a', hold: 10_000, word: { held: 5000, hold: 10_000, rate: 0, at: NOW - 1000 } }], ...over },
+  hydrogen: { rooms: ['a'], held: 5000, hold: 10_000, gives: 0, most: 0, takes: 0, rate, tanks: [{ roomId: 'a', hold: 10_000, word: { held: 5000, hold: 10_000, rate: 0, at: NOW - 1000 } }], ...over },
 });
 
 it('nothing where there is no hydrogen, or nothing new to say', () => {

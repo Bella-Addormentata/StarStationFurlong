@@ -3,7 +3,7 @@
  * (hoseOutside.ts), and for the view of the station from space (exteriorView.ts).
  *
  * On a port that has a hose are the parts that one works it by: the red wheel of its valve, the collar, whose color is what goes through it, and
- * the nut of brass that holds the hose. While something flows, rings of that color go along the hose, the way that it goes.
+ * the nut of brass that holds the hose. While something flows, rings of its color go along the hose, the way that it goes.
  *
  * Pinned by hoseOutside.test.ts.
  */
@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GADGET_SHAPES, gadgetSkin } from './gadgetShapes';
-import { STUB, carriesInfo, endKey, hoseCurve, tipOf, type HoseOn, type PortAt, type V3 } from './hoseLine';
+import { STUB, carriesInfo, endKey, hoseCurve, kindsOf, tipOf, type HoseOn, type PortAt, type V3 } from './hoseLine';
 import { farFromAll, isOnBoth, keepsTo, spotsAt, type HoseModule } from './hoseSpots';
 import { disposeAll } from './platedHull';
 
@@ -107,7 +107,7 @@ class HoseLook {
       this.line = new THREE.CatmullRomCurve3(hoseCurve(ports[0]!, ports[1]!, far).map(vec));
       this.long = this.line.getLength();
       this.group.add(mesh(new THREE.TubeGeometry(this.line, 90, HOSE_TUBE.r, 8), new THREE.MeshStandardMaterial({ color: HOSE_TUBE.color, roughness: 0.75 })));
-      this.rings = new THREE.InstancedMesh(new THREE.CylinderGeometry(HOSE_TUBE.r + 0.022, HOSE_TUBE.r + 0.022, 0.26, 12), new THREE.MeshBasicMaterial(), Math.max(1, Math.floor(this.long / APART)));
+      this.rings = new THREE.InstancedMesh(new THREE.CylinderGeometry(HOSE_TUBE.r + 0.022, HOSE_TUBE.r + 0.022, 0.26, 12), new THREE.MeshBasicMaterial(), 3 * Math.max(1, Math.round(this.long / APART / 3)));
       this.rings.frustumCulled = false;
       this.rings.raycast = () => {};
       this.group.add(this.rings);
@@ -128,7 +128,10 @@ class HoseLook {
   show(hose: HoseOn): void {
     this.hose = hose;
     for (const end of this.ends.values()) end.show(hose);
-    this.rings?.material.color.setHex(carriesInfo(hose.carries).color);
+    // (One for each of the three in turn, where it carries them all.)
+    const colors = kindsOf(hose.carries).map((kind) => new THREE.Color(carriesInfo(kind).color));
+    for (let i = 0; this.rings && i < this.rings.count; i++) this.rings.setColorAt(i, colors[i % colors.length]);
+    if (this.rings?.instanceColor) this.rings.instanceColor.needsUpdate = true;
     this.tick(0);
   }
   tick(dt: number): void {

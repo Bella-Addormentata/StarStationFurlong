@@ -11,7 +11,8 @@ import { knownParts } from './cratesHere';
 import { roomStateHere } from './croupier';
 import { hosesHere } from './hosesHere';
 import { partsOf } from './hoseHere';
-import { endOn } from './hoseLine';
+import { endOn, pumped } from './hoseLine';
+import { isJoined } from './hoseSpots';
 import { buildRoomId } from './moduleBuildDoc';
 import { FLUIDS, fluidList, fluidOf, type Fluid } from './gasCan';
 import { noOre } from './ore';
@@ -37,7 +38,9 @@ export function tendTanks(editsRoom: boolean): Cargo | null {
   return came.length > 0 ? { ...noOre(), ...Object.fromEntries(came) } : null;
 }
 
-const comesByItself = (kind: Fluid): boolean => hosesHere().some((hose) => hose.to !== null && hose.to === endOn(hose, buildRoomId()) && partsOf(hose.carries).includes(kind));
+/** Does a hose pump that in here, bit by bit? That is no news each time. */
+const comesByItself = (kind: Fluid): boolean => hosesHere().some(({ ends, carries, to }) => to !== null && to === endOn({ ends }, buildRoomId())
+  && pumped(carries, isJoined(ends[0].room, ends[1].room)).some((one) => partsOf(one).includes(kind)));
 
 /** …in words. */
 export const tanksNews = (came: Cargo): string => `🛢️ ${fluidList(came)} came into this module’s tanks.`;
