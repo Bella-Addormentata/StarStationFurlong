@@ -10,6 +10,7 @@ import { bookIn, coverColors, plainTitle, shortWords, type Book } from './books'
 import { escapeHtml as esc } from './htmlEscape';
 import { unpackStitches } from './knit';
 import { FABRIC_H, FABRIC_W, looksOf, paintFabric } from './knitPaint';
+import { paintPhoto } from './storyPaint';
 import { PIXEL_ADVANCE, PIXEL_LINE, drawPixelText, fitPixelText, pixelTextWidth } from './pixelFont';
 import { cssOf } from './yarn';
 
@@ -86,6 +87,18 @@ export function paintCover(c2d: CanvasRenderingContext2D, book: Book): void {
     c2d.fillStyle = INK;
     c2d.fillRect((w - wide) / 2 - 2, top - 2, wide + 4, tall + 4);
     c2d.drawImage(fabric, 0, 0, FABRIC_W, FABRIC_H, (w - wide) / 2, top, wide, tall);
+  }
+  // 📔 And the first picture in a story or an album.
+  const picture = book.what === 'story' ? book.pages.find((page) => page.picture !== undefined)?.picture : undefined;
+  if (picture && typeof document !== 'undefined' && foot - top >= 24) {
+    const photo = document.createElement('canvas');
+    if (paintPhoto(photo, picture)) {
+      const tall = Math.min(foot - top, ((w - 40) * photo.height) / photo.width);
+      const wide = (tall * photo.width) / photo.height;
+      c2d.fillStyle = INK;
+      c2d.fillRect((w - wide) / 2 - 2, top - 2, wide + 4, tall + 4);
+      c2d.drawImage(photo, 0, 0, photo.width, photo.height, (w - wide) / 2, top, wide, tall);
+    }
   }
   const by = fitPixelText(book.by.name, Math.floor((w - 24) / PIXEL_ADVANCE));
   if (cover) {

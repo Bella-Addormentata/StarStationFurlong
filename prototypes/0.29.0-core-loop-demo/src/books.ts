@@ -17,7 +17,8 @@
  * ✉️ So is what is for somebody's pack alone, and no wall: a sealed letter (letters.ts) 🎟️ a ticket (tickets.ts) 📇 a business card (cards.ts) 🏷️ or a
  * label for a crate (signs.ts). What a later version of the game prints this one takes along, for those who know what it is.
  *
- * 📒 And there are recipe books, of what the author found or drew themselves (recipeBook.ts): whoever has read one can make that, too.
+ * 📒 And there are recipe books, of what the author found or drew themselves (recipeBook.ts): whoever has read one can make that, too. 📔 And stories and
+ * photo albums (stories.ts), whose pages the author really wrote, and whoever has one really reads.
  *
  * A skill is each player's own word, so nobody can prove how good an author was: a book may help to learn,
  * and may never open or pay for anything.
@@ -41,6 +42,7 @@ import { asBanner, asMenu, asSign, asTag, type Banner, type Menu, type Sign, typ
 import { asThings, countWords, hoursFor, paperFor, thingsWords, type Thing } from './recipeBook';
 import { colorsOf, rollOf } from './rolls';
 import { SKILLS, TOP, type Skill } from './skills';
+import { asWritten, isAlbum, pagesWords, paperForPages, type Written } from './stories';
 import { asTicket, type Ticket } from './tickets';
 import { dyeOf } from './yarn';
 
@@ -85,11 +87,19 @@ export interface RecipeBook extends AnyBook {
   what: 'recipes';
   things: readonly Thing[];
 }
-export type Book = SkillBook | RecipeBook;
+/** 📔 */
+export interface StoryBook extends AnyBook, Written {
+  what: 'story';
+}
+/** What its reader learns something from, and it takes them a while… */
+export type TaughtBook = SkillBook | RecipeBook;
+/** …or any other. */
+export type Book = TaughtBook | StoryBook;
 
 export const MAX_TITLE = 32;
 /** What kind of book it is, and what it is called if the author calls it nothing else: "METALWORK 2". */
-export const plainTitle = (book: Pick<SkillBook, 'what' | 'skill' | 'vol'> | Pick<RecipeBook, 'what'>): string => (book.what === 'skill' ? `${nameOfSkill(book.skill)} ${book.vol}` : 'RECIPE BOOK');
+export const plainTitle = (book: Pick<SkillBook, 'what' | 'skill' | 'vol'> | Pick<RecipeBook, 'what'> | Pick<StoryBook, 'what' | 'pages'>): string =>
+  (book.what === 'skill' ? `${nameOfSkill(book.skill)} ${book.vol}` : book.what === 'recipes' ? 'RECIPE BOOK' : isAlbum(book.pages) ? 'PHOTO ALBUM' : 'STORY');
 export const nameOfSkill = (skill: Skill): string => SKILLS.find((one) => one.skill === skill)!.name;
 
 /** ✉️ The seal on a letter. */
@@ -98,8 +108,11 @@ const WAX = 0xa8322a;
 export const CARD: Readonly<Record<Skill, number>> = { metalwork: 0xa8431f, assembly: 0x2f5f8f, tailoring: 0x7a3b78, electronics: 0x2f7350 };
 /** …and that of a recipe book. */
 export const RECIPE_CARD = 0x8a6a1f;
+/** …of a story, and of a photo album. */
+export const STORY_CARD = { story: 0x1f6f78, album: 0x46424f } as const;
+const cardOf = (book: Book): number => (book.what === 'skill' ? CARD[book.skill] : book.what === 'recipes' ? RECIPE_CARD : STORY_CARD[isAlbum(book.pages) ? 'album' : 'story']);
 /** The colours of its cover, the one that there is most of first. */
-export const coverColors = (book: Book): number[] => (book.cover && book.cover !== 'card' ? colorsOf(rollOf(book.cover)) : [book.what === 'skill' ? CARD[book.skill] : RECIPE_CARD]);
+export const coverColors = (book: Book): number[] => (book.cover && book.cover !== 'card' ? colorsOf(rollOf(book.cover)) : [cardOf(book)]);
 
 // ── What others wrote ────────────────────────────────────────────────────────
 
@@ -107,12 +120,16 @@ export const asTitle = (value: unknown, of: Parameters<typeof plainTitle>[0]): s
 
 /** What is in one, out of a record; null for anything that makes no sense. */
 export function asBook(value: unknown): Book | null {
-  const { what, skill, vol, to, things, title, by, cover } = (value ?? {}) as Partial<Record<keyof SkillBook | keyof RecipeBook, unknown>>;
+  const { what, skill, vol, to, things, title, by, cover, pages, sig } = (value ?? {}) as Partial<Record<keyof SkillBook | keyof RecipeBook | keyof StoryBook, unknown>>;
   const [who, bound] = [asNamed(by), cover === undefined ? undefined : cover === 'card' ? cover : asKnit(cover)] as const;
   if (!who || bound === null) return null;
   if (what === 'recipes') {
     const all = asThings(things);
     return all && { what, things: all, title: asTitle(title, { what }), by: who, ...(bound && { cover: bound }) };
+  }
+  if (what === 'story') {
+    const is = asWritten({ pages, sig });
+    return is && { what, ...is, title: asTitle(title, { what, pages: is.pages }), by: who, ...(bound && { cover: bound }) };
   }
   const [volume, on] = [VOLUMES.find((one) => one.vol === vol), SKILLS.find((one) => one.skill === skill)?.skill];
   if (what !== 'skill' || !volume || !on) return null;
@@ -150,7 +167,7 @@ function wordFor(text: string): string {
 }
 /** What any record is called that has come to be one since there are letters: by all that is in it, in the order of the alphabet. So who doesn't
  *  know what it is can still tell that it is the one of that name. */
-const nameOfAny = (record: object): PageKind => `page${wordFor(JSON.stringify(inOrder(record)))}`;
+const nameOfAny = (record: object): BookKind | PageKind => `${'cover' in record ? 'book' : 'page'}${wordFor(JSON.stringify(inOrder(record)))}`;
 function inOrder(value: unknown, deep = 0): unknown {
   if (deep > 12) throw new RangeError('no record goes that deep');
   return Array.isArray(value) ? value.map((is) => inOrder(is, deep + 1))
@@ -206,9 +223,9 @@ export function learnPrint(kind: unknown, value: unknown): kind is BookKind | Pa
 
 /** What this version of the game doesn't know, and a later one does: it is told of as it is, and nothing else comes of it. */
 const later = new Map<BookKind | PageKind, object>();
-const WHATS: ReadonlyArray<Print['what']> = ['skill', 'recipes', ...SHEETS, ...SLIPS];
+const WHATS: ReadonlyArray<Print['what']> = ['skill', 'recipes', 'story', ...SHEETS, ...SLIPS];
 /** As long as the record of one may be. */
-const MOST_LATER = 20_000;
+const MOST_LATER = 40_000;
 function learnLater(kind: BookKind | PageKind, value: unknown): boolean {
   const what = (value as { what?: unknown } | null | undefined)?.what;
   if (typeof what !== 'string' || (WHATS as readonly string[]).includes(what)) return false;
@@ -257,7 +274,8 @@ export const msForThing = (thing: Thing): number => laborMsFor(hoursFor(thing));
 export const msToRead = (book: Pick<SkillBook, 'what' | 'vol' | 'to'> | Pick<RecipeBook, 'what' | 'things'>): number =>
   (book.what === 'skill' ? msToWrite(book.vol, book.to) : book.things.reduce((sum, thing) => sum + msForThing(thing), 0)) / 2;
 /** Stacks of paper that it is printed on. */
-export const paperOfBook = (book: Pick<SkillBook, 'what' | 'vol'> | Pick<RecipeBook, 'what' | 'things'>): number => (book.what === 'skill' ? volumeOf(book.vol).paper : paperFor(book.things.length));
+export const paperOfBook = (book: Pick<SkillBook, 'what' | 'vol'> | Pick<RecipeBook, 'what' | 'things'> | Pick<StoryBook, 'what' | 'pages'>): number =>
+  (book.what === 'skill' ? volumeOf(book.vol).paper : book.what === 'recipes' ? paperFor(book.things.length) : paperForPages(book.pages.length));
 
 /** How far somebody who is that good can write that volume; null if they have next to nothing to say in it. */
 export function writesTo(vol: VolumeNo, level: number): number | null {
@@ -271,9 +289,15 @@ export const minutesWords = (ms: number): string => (ms <= 60_000 ? 'less than a
 /** "from level 25 to 50". */
 export const levelsWords = ({ vol, to }: Pick<SkillBook, 'vol' | 'to'>): string => `from level ${volumeOf(vol).from} to ${to}`;
 /** What is in it: "METALWORK, from level 25 to 50", or all that is in a recipe book. (There are names in that that other players gave.) */
-export const aboutWords = (book: Book): string => (book.what === 'skill' ? `${nameOfSkill(book.skill)}, ${levelsWords(book)}` : `How to make ${thingsWords(book.things)}`);
+export const aboutWords = (book: Book): string => (book.what === 'skill' ? `${nameOfSkill(book.skill)}, ${levelsWords(book)}` : book.what === 'recipes' ? `How to make ${thingsWords(book.things)}` : pagesWords(book.pages));
 /** The same in a word or two, for its cover. */
-export const shortWords = (book: Book): string => (book.what === 'skill' ? `${volumeOf(book.vol).from}-${book.to}` : `${book.things.length} ${book.things.length === 1 ? 'RECIPE' : 'RECIPES'}`);
+export const shortWords = (book: Book): string => (book.what === 'skill' ? `${volumeOf(book.vol).from}-${book.to}` : book.what === 'recipes' ? `${book.things.length} ${book.things.length === 1 ? 'RECIPE' : 'RECIPES'}` : `${book.pages.length} ${book.pages.length === 1 ? 'PAGE' : 'PAGES'}`);
+/** How far somebody is with it, `part` from 0 to 1: "40%", or "page 2 of 5"… */
+export const farWords = (book: Book, part: number): string => (book.what === 'story' ? `page ${Math.max(1, Math.round(part * book.pages.length))} of ${book.pages.length}` : `${Math.floor(100 * part)}%`);
+/** …said to them, while they are not at it. */
+export const beenWords = (book: Book, part: number): string => (book.what === 'story' ? `You are at ${farWords(book, part)}` : `${farWords(book, part)} read`);
+/** 📔 What there is to say of a story that its author never signed (storiesHere.ts): whoever has the pages can put another name on them. */
+export const unsignedWords = ({ by }: Pick<Book, 'by'>): string => `It isn’t signed with the key of ${by.name}, so somebody else may have written it.`;
 /** What a reader has of it, in a sentence. */
-export const helpsWords = (book: Pick<SkillBook, 'what' | 'skill' | 'vol' | 'to'> | Pick<RecipeBook, 'what' | 'things'>): string =>
-  (book.what === 'skill' ? `What you make counts twice for ${nameOfSkill(book.skill)}, ${levelsWords(book)}.` : `Read it, and you can make what is in it: ${countWords(book.things)}.`);
+export const helpsWords = (book: Pick<SkillBook, 'what' | 'skill' | 'vol' | 'to'> | Pick<RecipeBook, 'what' | 'things'> | Pick<StoryBook, 'what' | 'pages'>): string =>
+  (book.what === 'skill' ? `What you make counts twice for ${nameOfSkill(book.skill)}, ${levelsWords(book)}.` : book.what === 'recipes' ? `Read it, and you can make what is in it: ${countWords(book.things)}.` : `${pagesWords(book.pages)}, to be read page by page.`);

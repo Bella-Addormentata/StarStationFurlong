@@ -8546,6 +8546,11 @@ ${err.toString()}`);
     const line = value.slice(0, 4 * most).replace(/[\p{C}\s]+/gu, " ").trim();
     return [...line].slice(0, most).join("").trim() || fallback;
   }
+  function peerText(value, most) {
+    if (typeof value !== "string") return "";
+    const lines = value.slice(0, 4 * most).split(/\r\n|[\r\n]/).map((line) => line.replace(/(?![\u200c\u200d])[\p{C}\s]+/gu, " ").trim());
+    return [...lines.join("\n").replace(/\n{3,}/g, "\n\n").trim()].slice(0, most).join("").trim();
+  }
 
   // src/hoseLine.ts
   var CARRIES = [
@@ -18457,6 +18462,24 @@ ${err.toString()}`);
     return [0, 1, 2, 3].filter((no) => counts2[no] > 0).sort((a, b) => counts2[b] - counts2[a]).map((no) => yarnLook(knit.yarns[no]).color);
   }
 
+  // src/stories.ts
+  var MAX_PAGE = 500;
+  var MOST_PAGES = 12;
+  var MOST_PICTURES = 6;
+  function asPage(value) {
+    const { text: text3, picture } = value ?? {};
+    const says = peerText(text3, MAX_PAGE);
+    if (picture !== void 0 && !isPicture(picture)) return null;
+    return says || picture !== void 0 ? { ...says && { text: says }, ...picture !== void 0 && { picture } } : null;
+  }
+  function asWritten({ pages, sig }) {
+    if (!Array.isArray(pages) || pages.length < 1 || pages.length > MOST_PAGES || typeof sig !== "string" || !/^[\w-]{86}$/.test(sig)) return null;
+    const all2 = pages.map(asPage);
+    return all2.every((one) => one !== null) && picturesIn(all2) <= MOST_PICTURES ? { pages: all2, sig } : null;
+  }
+  var picturesIn = (pages) => pages.filter(({ picture }) => picture !== void 0).length;
+  var isAlbum = (pages) => 2 * picturesIn(pages) > pages.length;
+
   // src/tickets.ts
   var GOOD_FOR = [
     { good: "party", name: "A PARTY", icon: "\u{1F389}", says: "ADMIT ONE" },
@@ -18486,20 +18509,26 @@ ${err.toString()}`);
   ];
   var LEAST_LEVELS = 5;
   var MAX_TITLE = 32;
-  var plainTitle = (book) => book.what === "skill" ? `${nameOfSkill(book.skill)} ${book.vol}` : "RECIPE BOOK";
+  var plainTitle = (book) => book.what === "skill" ? `${nameOfSkill(book.skill)} ${book.vol}` : book.what === "recipes" ? "RECIPE BOOK" : isAlbum(book.pages) ? "PHOTO ALBUM" : "STORY";
   var nameOfSkill = (skill) => SKILLS.find((one) => one.skill === skill).name;
   var WAX = 11022890;
   var CARD = { metalwork: 11027231, assembly: 3104655, tailoring: 8010616, electronics: 3109712 };
   var RECIPE_CARD = 9071135;
-  var coverColors = (book) => book.cover && book.cover !== "card" ? colorsOf(rollOf(book.cover)) : [book.what === "skill" ? CARD[book.skill] : RECIPE_CARD];
+  var STORY_CARD = { story: 2060152, album: 4604495 };
+  var cardOf = (book) => book.what === "skill" ? CARD[book.skill] : book.what === "recipes" ? RECIPE_CARD : STORY_CARD[isAlbum(book.pages) ? "album" : "story"];
+  var coverColors = (book) => book.cover && book.cover !== "card" ? colorsOf(rollOf(book.cover)) : [cardOf(book)];
   var asTitle = (value, of) => peerName(value, MAX_TITLE, plainTitle(of));
   function asBook(value) {
-    const { what, skill, vol, to, things, title, by, cover } = value ?? {};
+    const { what, skill, vol, to, things, title, by, cover, pages, sig } = value ?? {};
     const [who, bound] = [asNamed(by), cover === void 0 ? void 0 : cover === "card" ? cover : asKnit(cover)];
     if (!who || bound === null) return null;
     if (what === "recipes") {
       const all2 = asThings(things);
       return all2 && { what, things: all2, title: asTitle(title, { what }), by: who, ...bound && { cover: bound } };
+    }
+    if (what === "story") {
+      const is = asWritten({ pages, sig });
+      return is && { what, ...is, title: asTitle(title, { what, pages: is.pages }), by: who, ...bound && { cover: bound } };
     }
     const [volume, on] = [VOLUMES.find((one) => one.vol === vol), SKILLS.find((one) => one.skill === skill)?.skill];
     if (what !== "skill" || !volume || !on) return null;
@@ -18516,7 +18545,7 @@ ${err.toString()}`);
     for (let i = 0; i < 12; i++) [left, word2] = [Math.floor(left / 26), LETTERS3[left % 26] + word2];
     return word2;
   }
-  var nameOfAny = (record) => `page${wordFor(JSON.stringify(inOrder(record)))}`;
+  var nameOfAny = (record) => `${"cover" in record ? "book" : "page"}${wordFor(JSON.stringify(inOrder(record)))}`;
   function inOrder(value, deep = 0) {
     if (deep > 12) throw new RangeError("no record goes that deep");
     return Array.isArray(value) ? value.map((is) => inOrder(is, deep + 1)) : typeof value === "object" && value !== null ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : 1).map(([name, is]) => [name, inOrder(is, deep + 1)])) : value;
@@ -18553,8 +18582,8 @@ ${err.toString()}`);
     return true;
   }
   var later = /* @__PURE__ */ new Map();
-  var WHATS = ["skill", "recipes", ...SHEETS, ...SLIPS];
-  var MOST_LATER = 2e4;
+  var WHATS = ["skill", "recipes", "story", ...SHEETS, ...SLIPS];
+  var MOST_LATER = 4e4;
   function learnLater(kind, value) {
     const what = value?.what;
     if (typeof what !== "string" || WHATS.includes(what)) return false;

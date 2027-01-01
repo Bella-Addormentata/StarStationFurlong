@@ -3,19 +3,24 @@
  * are with it, a line out of it, and buttons to read it, shut it and put it away. The reading itself is in readingHere.ts, and goes on
  * by itself: nobody has to look on.
  *
+ * 📔 But a story or a photo album (stories.ts) they read themselves: the page that is open is on the bar, with what the author wrote and the picture
+ * there, and buttons to turn it.
+ *
  * What it says is pinned by readingHere.test.ts.
  */
 
 import { BAR_CSS, barButton, barTop } from './armsBar';
-import { aboutWords, helpsWords, minutesWords, msToRead, plainTitle, volumeOf, type Book } from './books';
+import { aboutWords, beenWords, farWords, helpsWords, minutesWords, msToRead, plainTitle, unsignedWords, volumeOf, type Book, type StoryBook } from './books';
 import { hasRead } from './booksRead';
 import { readAt } from './bookTexts';
 import { coverImage } from './coverPaint';
 import { escapeHtml as esc } from './htmlEscape';
 import { showLive } from './machinePanel';
-import { bookInPaws, readBook, shutBook, tendReading, type OpenBook } from './readingHere';
+import { bookInPaws, pageOpen, readBook, shutBook, tendReading, turnPages, type OpenBook } from './readingHere';
 import { skillLevel } from './skillsHere';
 import { lentFrom, takeInPaws, tendLent } from './spoolHere';
+import { isSignedBook } from './storiesHere';
+import { PAGE, photoUrl } from './storyPaint';
 
 export interface ReadingState extends OpenBook {
   /** Have they read all of it before? And how good are they at it themselves? */
@@ -23,6 +28,9 @@ export interface ReadingState extends OpenBook {
   level: number;
   /** 📚 Is it off a bookshelf in this room (shelfHere.ts)? */
   lent: boolean;
+  /** 📔 The page of a story that is open, from 0 on, and is that signed by who it says wrote it? */
+  page: number;
+  signed: boolean;
 }
 
 const GOOD = 'color:#2fe6a0;';
@@ -30,11 +38,20 @@ const PALE = 'color:#b8a57a;';
 
 /** What it is to them, before they begin. */
 export function forThem({ read, level }: Pick<ReadingState, 'read' | 'level'>, book: Book): string {
+  if (book.what === 'story') return `${read ? '✓ You have read it. ' : ''}${aboutWords(book)}.`;
   if (book.what !== 'skill') return read ? '✓ You can make all that is in it.' : `${aboutWords(book)}.`;
   if (level >= book.to) return `You are at level ${level} yourself. It has nothing new for you.`;
   if (read) return `✓ You have read it. ${helpsWords(book)}`;
   const from = level < volumeOf(book.vol).from ? ` You are at level ${level} now.` : '';
   return `${helpsWords(book)}${from}`;
+}
+
+/** A page of a story, as it is printed. */
+export function pageHtml({ pages }: Pick<StoryBook, 'pages'>, at: number): string {
+  const { text, picture } = pages[at];
+  const src = picture && photoUrl(picture);
+  return `<span style="display:block; margin:6px 0; padding:12px 14px; max-height:min(46vh, 420px); overflow-y:auto; border-radius:3px; background:${PAGE.paper}; color:${PAGE.ink}; font-size:13px; line-height:1.5; letter-spacing:0; overflow-wrap:anywhere;">${
+    picture ? `<img src="${esc(src ?? '')}" alt="A photo" width="360" style="display:block; max-width:100%; margin:0 auto${text ? ' 10px' : ''}; image-rendering:pixelated;">` : ''}${text ? `<span style="white-space:pre-wrap;">${esc(text)}</span>` : ''}</span>`;
 }
 
 export function readingHtml(state: ReadingState): string {
@@ -44,6 +61,16 @@ export function readingHtml(state: ReadingState): string {
     `${picture}<span style="flex:1 1 190px; min-width:0;">${lines.join('<br>')}</span><span style="display:flex; gap:10px; margin-left:auto;">${buttons.join('')}</span>`;
   if (!book) return bar('', ['📖 A book. Your game does not know yet what is in it.'], away);
   const title = `<b>${esc(book.title)}</b> <span style="${PALE}">by ${esc(book.by.name)}</span>`;
+  if (book.what === 'story') {
+    const forged = state.signed ? [] : [`<span style="color:#ff9a7a;">${esc(unsignedWords(book))}</span>`];
+    const pages = book.pages.length;
+    if (reads) {
+      const turn = pages === 1 ? [] : [...(state.page > 0 ? [barButton('◂ BACK', 'turn:-1', 'The page before')] : []), barButton(state.page === pages - 1 ? 'PAGE 1 AGAIN' : 'NEXT ▸', 'turn:1', 'Turn the page', true)];
+      return `<span style="flex:1 1 100%; min-width:0;">${title} <span style="${PALE} float:right;">${farWords(book, part)}</span>${forged.map((line) => `<br>${line}`).join('')}${pageHtml(book, state.page)}</span><span style="display:flex; flex-wrap:wrap; justify-content:flex-end; gap:10px; margin-left:auto;">${[...turn, barButton('SHUT IT', 'shut', 'You can go on later'), away].join('')}</span>`;
+    }
+    return bar(coverImage(kind, 48), [title, `<span style="${read ? GOOD : PALE}">${forThem(state, book)}</span>`, ...(part > 0 && part < 1 ? [`${beenWords(book, part)}.`] : []), ...forged],
+      barButton(part > 0 && part < 1 ? 'READ ON' : read ? 'READ IT AGAIN' : 'READ IT', 'read', 'Page by page', true), away);
+  }
   const percent = Math.floor(100 * part);
   const goes = `<span role="progressbar" aria-label="Read" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}" style="display:block; height:5px; margin:4px 0; border-radius:3px; background:rgba(240,192,96,0.16); overflow:hidden;"><span style="display:block; height:100%; width:${percent}%; background:#2fe6a0;"></span></span>`;
   const left = `${minutesWords((1 - part) * msToRead(book))} to go`;
@@ -94,12 +121,14 @@ export class ReadingBar {
     this.show = showLive(this.bar, {
       html: () => {
         const state = bookInPaws();
-        return state ? readingHtml({ ...state, read: state.book !== null && hasRead(state.book), level: state.book?.what === 'skill' ? skillLevel(state.book.skill) : 0, lent: lentFrom() !== null }) : '';
+        const story = state?.book?.what === 'story' ? state.book : null;
+        return state ? readingHtml({ ...state, page: story ? pageOpen(state.kind, story) : 0, signed: isSignedBook(state.book), read: state.book !== null && hasRead(state.book), level: state.book?.what === 'skill' ? skillLevel(state.book.skill) : 0, lent: lentFrom() !== null }) : '';
       },
       press: (what) => {
         const kind = bookInPaws()?.kind;
         if (what === 'read' && kind) readBook(kind, lentFrom());
         else if (what === 'shut') shutBook();
+        else if (what.startsWith('turn:')) turnPages(Number(what.slice(5)));
         else if (what === 'away') takeInPaws(null);
       },
     });
@@ -129,7 +158,11 @@ export class ReadingBar {
     const up = this.deps.free() && bookInPaws() !== null;
     this.bar.style.display = up ? 'flex' : 'none';
     if (!up) return;
-    this.bar.style.top = barTop(window.innerWidth);
+    const top = barTop(window.innerWidth);
+    this.bar.style.top = top;
+    // (On a phone on its side a page is higher than the screen: then all of it scrolls, and its buttons are never out of reach.)
+    this.bar.style.maxHeight = `calc(100dvh - ${top} - 12px)`;
+    this.bar.style.overflowY = 'auto';
     this.show();
   }
 }

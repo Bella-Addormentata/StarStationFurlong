@@ -7,7 +7,7 @@
  */
 
 import { PAPER, isPages, type BookKind, type PageKind } from './bookKinds';
-import { bookIn, helpsWords, isSingleIn, kindOfPrint, plainTitle, type Cover } from './books';
+import { bookIn, helpsWords, isSingleIn, kindOfPrint, plainTitle, unsignedWords, type Cover } from './books';
 import { coverImage } from './coverPaint';
 import { escapeHtml as esc } from './htmlEscape';
 import { FABRIC_TAKES } from './knit';
@@ -18,6 +18,7 @@ import { readPack, turnInto, withPack } from './orePack';
 import { isRoll, type RollKind } from './rollKinds';
 import { rollChip } from './rollPanel';
 import { knitOn } from './rolls';
+import { isSignedBook } from './storiesHere';
 
 /** Stacks of paper out of a unit of cotton. */
 export const PAPERS = 2;
@@ -74,7 +75,7 @@ export function bookBenchHtml(pack: OreCount, said: { text: string; bad: boolean
         if (n > 0) covers.push(rollChip(roll, `bind:${kind}:${roll}:${n}`, undefined, `BIND ${copiesWords(n)} IN THIS`));
       }
       return box(`<div style="display:flex; gap:10px;">${coverImage(kind, 48)}<div style="flex:1 1 0; min-width:0;">${
-        panelLine(`<b>📖 ${esc(book.title)}</b> · ${copiesWords(pack[kind])}`, 'color:#f0c060;')}${panelLine(`${plainTitle(book)}, by ${esc(book.by.name)}`)}${panelLine(helpsWords(book))}</div></div>`,
+        panelLine(`<b>📖 ${esc(book.title)}</b> · ${copiesWords(pack[kind])}`, 'color:#f0c060;')}${panelLine(`${plainTitle(book)}, by ${esc(book.by.name)}`)}${isSignedBook(book) ? '' : panelLine(esc(unsignedWords(book)), PANEL_BAD)}${panelLine(helpsWords(book))}</div></div>`,
         covers.length > 0 ? panelChips(covers) : panelLine('It takes a stack of paper more for each cover of card.', PANEL_BAD));
     }),
     panelLine(pages.length === 0 ? '📖 Write a book on what you are good at, or a recipe book, with TYPE on a desk computer, and print it. Its pages are bound here.'

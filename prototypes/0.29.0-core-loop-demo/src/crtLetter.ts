@@ -9,7 +9,8 @@ import { button, el, pane } from './crtCad';
 import { mountPeople } from './crtPeople';
 import type { SheetPage, SheetPageDeps } from './crtPoster';
 import type { Named } from './crates';
-import { MAX_LETTER, fitOn, howLong } from './letters';
+import { MAX_LETTER, howLong } from './letters';
+import { mountWriting } from './crtWriting';
 import { NO_LETTER, keepLetter, letterDraft, letterNow, type LetterDraft } from './lettersHere';
 
 export const NOBODY_TO_WRITE_TO = 'NOBODY YET. YOU CAN WRITE TO WHOEVER IS IN THIS ROOM, AND TO YOUR CONTACTS, FROM ANYWHERE.';
@@ -38,26 +39,8 @@ export function mountLetterPage({ changed, told, done }: SheetPageDeps, people: 
     text.focus({ preventScroll: true });
   });
   const sheet = el('div', 'crtt-write');
-  const [text, foot] = [el('textarea'), el('div', 'crtt-foot')];
-  text.spellcheck = false;
-  text.setAttribute('aria-label', 'The letter');
-  const typed = (): void => {
-    const fits = fitOn(text.value, text.selectionStart);
-    if (fits.text !== text.value) {
-      text.value = fits.text;
-      text.setSelectionRange(fits.caret, fits.caret);
-    }
-    change({ text: fits.text });
-  };
-  // (A letter that is put together out of several keys isn't touched before it is done.)
-  text.addEventListener('input', (e) => { if (!(e as InputEvent).isComposing) typed(); });
-  text.addEventListener('compositionend', typed);
-  text.addEventListener('keydown', (e) => {
-    e.stopPropagation();
-    if (e.key !== 'Escape') return;
-    e.preventDefault();
-    done();
-  });
+  const foot = el('div', 'crtt-foot');
+  const { text, show } = mountWriting('The letter', MAX_LETTER, (says) => change({ text: says }), done);
   sheet.append(text, foot);
 
   return {
@@ -69,7 +52,7 @@ export function mountLetterPage({ changed, told, done }: SheetPageDeps, people: 
       const to = showPeople(draft.to);
       // (They go by another name since.)
       if (to?.name !== draft.to?.name) keepLetter(draft = { ...draft, to });
-      if (document.activeElement !== text && text.value !== draft.text) text.value = draft.text;
+      show(draft.text);
       head.textContent = draft.to ? `A LETTER FOR ${draft.to.name.toUpperCase()}` : 'A LETTER';
       foot.textContent = letterWords(draft, letterNow() !== null);
     },
