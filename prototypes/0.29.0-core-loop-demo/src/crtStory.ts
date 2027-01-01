@@ -15,12 +15,15 @@ import { mountWriting } from './crtWriting';
 import { howLong } from './letters';
 import { PIXEL_ADVANCE, PIXEL_LINE, drawPixelText } from './pixelFont';
 import { MAX_PAGE, MOST_PAGES, MOST_PICTURES, picturesIn } from './stories';
-import { EMPTY_PAGE, MOST_STORIES, beginStory, draftTitle, dropStory, isEmptyPage, keepStory, openStory, stories, storyDraft, type PageDraft, type StoryDraft } from './storiesHere';
+import { MOST_STORIES, beginStory, draftTitle, dropStory, emptyPage, isEmptyPage, keepStory, openStory, stories, storyDraft, type PageDraft, type StoryDraft } from './storiesHere';
 import { paintPhoto } from './storyPaint';
 
-/** The page that they are at, from 0 on. */
-let at = 0;
-const pageNow = ({ pages }: StoryDraft): number => Math.min(at, pages.length - 1);
+/** The page that they are at: what it is called, and where it was last. (In another window they may have put it somewhere else, or taken it out.) */
+let at = { id: 0, no: 0 };
+function pageNow({ pages }: StoryDraft): number {
+  const no = pages.findIndex(({ id }) => id === at.id);
+  return no < 0 ? Math.min(at.no, pages.length - 1) : no;
+}
 
 /** What the button of a page says: how it begins. */
 export function pageButton(page: PageDraft, no: number): string {
@@ -57,27 +60,34 @@ export function mountStoryPage({ changed, told, done }: SheetPageDeps): SheetPag
     changed();
     return kept;
   };
-  /** The story that is on the screen. (In another window they may have thrown it away.) */
-  let shows = storyDraft().id;
+  /** The story that is on the screen, and the page of it. (In another window they may have thrown it away.) */
+  let shows = ((draft) => ({ story: draft.id, page: draft.pages[pageNow(draft)].id }))(storyDraft());
+  const isShown = (draft = storyDraft()): boolean => shows.story === draft.id && draft.pages.some(({ id }) => id === shows.page);
   const changePage = (part: Partial<PageDraft>): void => {
     const draft = storyDraft();
-    if (draft.id !== shows) return turn(0);
-    change({ pages: draft.pages.map((page, i) => (i === pageNow(draft) ? { ...page, ...part } : page)) });
+    if (!isShown(draft)) return again();
+    change({ pages: draft.pages.map((page) => (page.id === shows.page ? { ...page, ...part } : page)) });
   };
   /** What takes away what they wrote they press twice. */
   let asked: { b: HTMLElement; until: number } | null = null;
   /** Another page, or another story, is on the screen, even if they are writing. */
   const turn = (to: number): void => {
-    at = to;
-    shows = storyDraft().id;
+    const draft = storyDraft();
+    const no = Math.min(to, draft.pages.length - 1);
+    const page = draft.pages[no];
+    at = { id: page.id, no };
+    shows = { story: draft.id, page: page.id };
     asked = null;
     told('');
     photos.forget();
-    show(storyDraft().pages[pageNow(storyDraft())].text, true);
+    title.value = draft.title;
+    show(page.text, true);
     changed();
   };
+  /** What was on the screen is gone: what is in its place. */
+  const again = (): void => turn(storyDraft().id === shows.story ? pageNow(storyDraft()) : 0);
 
-  const title = nameInput('What it is called', MAX_TITLE, (to) => (storyDraft().id === shows ? change({ title: to }) : turn(0)), () => text.focus({ preventScroll: true }));
+  const title = nameInput('What it is called', MAX_TITLE, (to) => (isShown() ? change({ title: to }) : again()), () => text.focus({ preventScroll: true }));
   // (It is on the cover as it is written here.)
   title.style.cssText = 'flex: 1 1 8em; width: 0; max-width: 20em; text-transform: none;';
   const anew = button('A NEW ONE', () => {
@@ -111,14 +121,16 @@ export function mountStoryPage({ changed, told, done }: SheetPageDeps): SheetPag
     (list.children[Math.min(had, all.length - 1)] as HTMLElement | undefined)?.focus({ preventScroll: true });
   }
   const more = button('+ ANOTHER PAGE', () => {
+    if (!isShown()) return again();
     const draft = storyDraft();
     const no = pageNow(draft);
     if (draft.pages.length >= MOST_PAGES) return;
-    if (!change({ pages: [...draft.pages.slice(0, no + 1), EMPTY_PAGE, ...draft.pages.slice(no + 1)] })) return;
+    if (!change({ pages: [...draft.pages.slice(0, no + 1), emptyPage(), ...draft.pages.slice(no + 1)] })) return;
     turn(no + 1);
     text.focus({ preventScroll: true });
   });
   const move = (by: number): void => {
+    if (!isShown()) return again();
     const draft = storyDraft();
     const [no, all] = [pageNow(draft), [...draft.pages]];
     if (!all[no + by]) return;
@@ -127,12 +139,14 @@ export function mountStoryPage({ changed, told, done }: SheetPageDeps): SheetPag
   };
   const [up, down] = [button('MOVE IT UP', () => move(-1)), button('MOVE IT DOWN', () => move(1))];
   const out = button('TAKE IT OUT', () => {
+    if (!isShown()) return again();
     const draft = storyDraft();
     const no = pageNow(draft);
     if (!isEmptyPage(draft.pages[no]) && !sure(out)) return;
-    if (change({ pages: draft.pages.length === 1 ? [EMPTY_PAGE] : draft.pages.filter((_, i) => i !== no) })) turn(Math.max(0, no - (no === draft.pages.length - 1 ? 1 : 0)));
+    if (change({ pages: draft.pages.length === 1 ? [emptyPage()] : draft.pages.filter((_, i) => i !== no) })) turn(Math.max(0, no - (no === draft.pages.length - 1 ? 1 : 0)));
   });
   const drop = button('THROW IT ALL AWAY', () => {
+    if (!isShown()) return again();
     if (!sure(drop)) return;
     if (dropStory()) turn(0);
     else told(NOTHING_KEPT);
@@ -147,6 +161,7 @@ export function mountStoryPage({ changed, told, done }: SheetPageDeps): SheetPag
     told,
     is: () => storyDraft().pages[pageNow(storyDraft())],
     pick(to) {
+      if (!isShown()) return again();
       const draft = storyDraft();
       const no = pageNow(draft);
       if (to.picture && !draft.pages[no].picture && picturesIn(draft.pages) >= MOST_PICTURES) return told(NO_MORE_PICTURES);
@@ -161,7 +176,7 @@ export function mountStoryPage({ changed, told, done }: SheetPageDeps): SheetPag
     sheet,
     refresh() {
       const draft = storyDraft();
-      if (draft.id !== shows) return turn(0);
+      if (!isShown(draft)) return again();
       const no = pageNow(draft);
       const page = draft.pages[no];
       if (document.activeElement !== title && title.value !== draft.title) title.value = draft.title;

@@ -158,7 +158,11 @@ export class ReadingBar {
     const up = this.deps.free() && bookInPaws() !== null;
     this.bar.style.display = up ? 'flex' : 'none';
     if (!up) return;
-    this.bar.style.top = barTop(window.innerWidth);
+    const top = barTop(window.innerWidth);
+    this.bar.style.top = top;
+    // (On a phone on its side a page is higher than the screen: then all of it scrolls, and its buttons are never out of reach.)
+    this.bar.style.maxHeight = `calc(100dvh - ${top} - 12px)`;
+    this.bar.style.overflowY = 'auto';
     this.show();
   }
 }
