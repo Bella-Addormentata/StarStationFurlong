@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import type { Crate } from './crates';
 import type { BuildCtx } from './furniture';
 import { kindsIn } from './ore';
-import { headingOf, poseAt, type Way } from './planes';
+import { FARTHEST, headingOf, poseAt, secondsOf, type Way } from './planes';
 import { PAPER } from './bookKinds';
 
 /** How long it is, how wide, and how deep its keel, m. */
@@ -78,6 +78,55 @@ export function buildPlane({ place, attach }: BuildCtx): void {
   plane.userData.disposeInstances = () => { for (const one of [sheet.geometry, printed.geometry, folds.geometry, paper, print, ink]) one.dispose(); };
 }
 
+// ── What is in its way ───────────────────────────────────────────────────────
+
+/** All that is to be seen of the furniture that one could hit which is thrown from there that way (rad). */
+export function solidAhead(pieces: Iterable<THREE.Object3D>, from: { x: number; z: number }, heading: number): THREE.Mesh[] {
+  const line = new THREE.Line3(new THREE.Vector3(from.x, 0, from.z), new THREE.Vector3(from.x + Math.sin(heading) * FARTHEST, 0, from.z + Math.cos(heading) * FARTHEST));
+  const [ball, near] = [new THREE.Sphere(), new THREE.Vector3()];
+  const all: THREE.Mesh[] = [];
+  const look = (part: THREE.Object3D): void => {
+    if (!part.visible) return;
+    part.children.forEach(look);
+    if (!(part instanceof THREE.Mesh)) return;
+    // (What is only there to be clicked isn't drawn.)
+    const isDrawn = ([part.material].flat() as THREE.Material[]).some((one) => one.visible && one.colorWrite && !(one.transparent && one.opacity < 0.05));
+    if (!isDrawn) return;
+    part.geometry.boundingSphere ?? part.geometry.computeBoundingSphere();
+    ball.copy(part.geometry.boundingSphere!).applyMatrix4(part.matrixWorld);
+    ball.center.y = 0;
+    // (It comes down up to a metre beside that line.)
+    if (line.closestPointToPoint(ball.center, true, near).distanceTo(ball.center) < ball.radius + 1) all.push(part);
+  };
+  for (const piece of pieces) {
+    piece.updateWorldMatrix(true, true);
+    look(piece);
+  }
+  return all;
+}
+/** Does one get there without going through any of that? */
+export function fliesClear(way: Way, solid: THREE.Mesh[]): boolean {
+  if (solid.length === 0) return true;
+  const [heading, steps] = [headingOf(way), 12];
+  const ray = new THREE.Raycaster();
+  return [-1, 1].every((side) => {
+    const at = (step: number): THREE.Vector3 => {
+      const { x, y, z } = poseAt(way, secondsOf(way) * step / steps);
+      const out = side * PLANE.wide / 3;
+      return new THREE.Vector3(x + Math.cos(heading) * out, y + PLANE.deep / 2, z - Math.sin(heading) * out);
+    };
+    for (let step = 0; step < steps; step++) {
+      const [a, b] = [at(step), at(step + 1)];
+      ray.far = a.distanceTo(b);
+      ray.set(a, b.sub(a).normalize());
+      if (ray.intersectObjects(solid, false).length > 0) return false;
+    }
+    return true;
+  });
+}
+
+// ── In the room ──────────────────────────────────────────────────────────────
+
 const planeIn = (piece: THREE.Object3D): THREE.Object3D | undefined => {
   let found: THREE.Object3D | undefined;
   piece.traverse((part) => { if (part.userData.planeLook) found = part; });
@@ -91,6 +140,9 @@ function put(piece: THREE.Object3D, way: Way, s: number): boolean {
   plane?.rotation.set(-pitch, headingOf(way), roll, 'YXZ');
   return lies;
 }
+
+/** Has the piece been moved or turned since it was thrown? Then it lies where it is now: it would fly from somewhere else otherwise. */
+const isMoved = ({ position, rotation }: THREE.Object3D, { to }: Way): boolean => Math.hypot(position.x - to.x, position.z - to.z) > 0.01 || Math.abs(Math.sin(rotation.y / 2)) > 0.01;
 
 /** One is in the air here if its thrower says that it was thrown just now, give or take what two clocks differ, ms. */
 const JUST_NOW = 60_000;
@@ -113,9 +165,12 @@ export function showPlane(piece: THREE.Object3D, crate: Crate | undefined, now =
   else if (!seen.has(key) && flew && Math.abs(Date.now() - at) < JUST_NOW) inAir.set(key, { piece, way, since: now + SOON });
   seen.add(key);
   const is = inAir.get(key);
-  put(piece, way, is ? (now - is.since) / 1_000 : Infinity);
+  if (!is || isMoved(piece, is.way)) {
+    inAir.delete(key);
+    put(piece, way, Infinity);
+  } else put(piece, is.way, (now - is.since) / 1_000);
 }
 /** Once a frame. */
 export function flyPlanes(now = performance.now()): void {
-  for (const [key, { piece, way, since }] of inAir) if (put(piece, way, (now - since) / 1_000)) inAir.delete(key);
+  for (const [key, { piece, way, since }] of inAir) if (put(piece, way, isMoved(piece, way) ? Infinity : (now - since) / 1_000)) inAir.delete(key);
 }

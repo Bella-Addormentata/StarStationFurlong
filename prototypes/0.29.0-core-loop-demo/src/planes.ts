@@ -64,6 +64,7 @@ export function poseAt(way: Way, s: number): Pose {
 
 // ── In words ─────────────────────────────────────────────────────────────────
 
+export const MANY_PLANES = `${MOST_PLANES} paper planes lie on the floor here. Pick some of them up first.`;
 export const THROWN = '✈️ There it goes! Whoever picks it up has what you folded it out of.';
 /** What whoever picks one up is told. `mine`: they threw it themselves. */
 export function pickedUpWords({ took, rest }: { took: Cargo; rest: Cargo }, { by }: CrateLabel, mine: boolean): string {

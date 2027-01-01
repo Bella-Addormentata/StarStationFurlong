@@ -16,6 +16,7 @@ import { kindOfPrint } from './books';
 import { asCrateLabel, isPlane, isSack, nameOf, type Crate, type CrateLabel } from './crates';
 import { bindCratesDoc, crateOf, crates } from './cratesDoc';
 import { mayPutOut, putOutAgain } from './cratesHere';
+import { outRefusal } from './cratePanel';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindDoorLayoutDoc } from './doorLayoutDoc';
 import { bindFloorPlan } from './floorPlanDoc';
@@ -135,6 +136,18 @@ describe('in the air', () => {
     expect(at(again.plane)).toEqual([-5, -4]);
     flyPlanes(20_000);
     expect(at(again.plane)).toEqual([0, 0]);
+    // Who moves or turns it in EDIT ROOM while it flies has it lie there at once.
+    for (const edit of [(one: THREE.Group) => { one.rotation.y = Math.PI / 2; }, (one: THREE.Group) => { one.position.x += 1; }]) {
+      for (const sees of [(one: THREE.Object3D, is: Crate) => showPlane(one, is, 31_000), () => flyPlanes(31_000)]) {
+        const moved = drawn();
+        const is = crate(`sack-plane_${Math.random().toString(36).slice(2, 8)}`);
+        showPlane(moved.piece, is, 30_000);
+        expect(at(moved.plane)).toEqual([-5, -4]);
+        edit(moved.piece as THREE.Group);
+        sees(moved.piece, is);
+        expect([at(moved.plane), moved.plane.position.y]).toEqual([[0, 0], 0.03]);
+      }
+    }
     // One that has lain there for long, or that nobody says was thrown, lies there.
     for (const other of [crate('sack-plane_b', { at: Date.now() - 600_000 }), crate('sack-plane_c', { flew: undefined })]) {
       const { piece: here, plane: lies } = drawn();
@@ -179,6 +192,12 @@ describe('in a room', () => {
     expect([isSack(id), nameOf(id), /^sack-\w{1,16}$/.test(id), readAllFurniture().get(id), whoseWords({ id, label }), ore[SIGN]]).toEqual([true, 'paper plane', true, expect.objectContaining({ kind: 'paper-plane', ...THERE }), 'Ann\'s paper plane', 1]);
     expect(label).toEqual({ by: ann, at: expect.any(Number), opens: 'all', flew: HERE });
     for (const flew of [7, null, {}, { x: 1 }, { x: '1', z: 2 }, { x: Infinity, z: 0 }, { x: 1e6, z: 0 }]) expect(asCrateLabel({ ...label, flew })).toEqual({ by: ann, at: label.at, opens: 'all' });
+  });
+
+  it('a story on one page is one as well, and a longer one isn’t', () => {
+    const story = (pages: number) => kindOfPrint({ what: 'story', title: '', pages: Array.from({ length: pages }, (_, i) => ({ text: `Page ${i}` })), by: ann } as never) as PageKind;
+    const [short, long] = [story(1), story(2)];
+    expect(foldable({ ...noOre(), [short]: 1, [long]: 1 })).toEqual([short]);
   });
 
   it('whoever clicks it goes there and has the page, and nobody has it twice', async () => {
@@ -282,6 +301,10 @@ describe('in a room', () => {
     play(ann, { [PAPER]: MOST_PLANES + 1 });
     for (let i = 0; i < MOST_PLANES; i++) expect(await throws(PAPER)).toBeNull();
     expect([await throws(PAPER), readPack()[PAPER], planes().length]).toEqual(['many', 1, MOST_PLANES]);
+    // (Nor does one that was put away come out again then.)
+    const [{ id }] = planes();
+    deleteFurnitureItem(id);
+    expect([await throws(PAPER), putOutAgain(id, () => THERE), planes().length, outRefusal('many', nameOf(id))]).toEqual([null, 'many', MOST_PLANES, throwRefusal('many')]);
     expect((['gone', 'unsaved', 'heavy', 'many', 'no floor', 'coming', 'bare'] as const).map(throwRefusal).every((words) => words.length > 20 && !words.includes('undefined'))).toBe(true);
   });
 });

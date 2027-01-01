@@ -256,6 +256,11 @@ export function isSingleIn(kind: BookKind | PageKind): boolean {
   const print = printIn(kind);
   return print !== null && isSingle(print);
 }
+/** …✈️ whether it is one page, with nothing to bind: such a page, or a story that is no longer than that… */
+export function isLooseIn(kind: BookKind | PageKind): boolean {
+  const print = printIn(kind);
+  return print !== null && (isSingle(print) || (print.what === 'story' && print.pages.length === 1));
+}
 /** …🖼️ and what is on one, if it goes on a wall. */
 export function sheetIn(kind: BookKind | PageKind): Sheet | null {
   const print = printIn(kind);

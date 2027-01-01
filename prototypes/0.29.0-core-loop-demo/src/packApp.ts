@@ -73,7 +73,7 @@ import { HUNG, hangRefusal, postersPart, type OwnPosters } from './posterPanel';
 import { sheetImage } from './posterPaint';
 import { hangAgain, hangUp, ownPosters, takenDown } from './postersHere';
 import { PAPER, isBook, isPages, type BookKind, type PageKind } from './bookKinds';
-import { aboutWords, beenWords, farWords, isSingle, nameOfSingle, printIn, sheetIn, unsignedWords, type Book, type Sheet } from './books';
+import { aboutWords, beenWords, farWords, isSingle, nameOfSingle, plainTitle, printIn, sheetIn, unsignedWords, type Book, type Sheet } from './books';
 import { hasRead, twiceAt } from './booksRead';
 import { coverImage } from './coverPaint';
 import { isSignedBook } from './storiesHere';
@@ -487,7 +487,7 @@ function letters(people: readonly Named[]): OwnLetter[] {
 function planes(): OwnPages {
   const called = (kind: PageKind): string => {
     const print = printIn(kind);
-    return print && isSingle(print) ? nameOfSingle(print) : '';
+    return !print ? '' : isSingle(print) ? nameOfSingle(print) : print.title || plainTitle(print);
   };
   return { all: foldable().map((kind) => ({ kind, title: called(kind) })), picks: folds, refused: notThrown };
 }

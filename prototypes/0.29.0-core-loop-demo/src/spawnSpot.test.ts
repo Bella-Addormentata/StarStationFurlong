@@ -1,6 +1,7 @@
 // spawnSpot.ts tests: the free floor nearest to a spot that somebody has in mind, with room
 // around what nobody bumps into.
 
+import * as THREE from 'three';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 
@@ -26,9 +27,12 @@ const piece = (id: string, kind: FurnitureKind, x = 0, z = 0): FurnitureItem => 
 const me = { x: 0, z: 0 };
 let others: Array<{ x: number; z: number }> = [];
 let facing = 0;
+/** What the room shows, where that matters. */
+const drawn = new Map<string, THREE.Object3D>();
 const world = {
   getPlayer: () => ({ getSeatedSeatId: () => null, getPosition: () => me, getFacing: () => facing }),
   getRemotePlayerPositions: () => others,
+  furnitureGroups: drawn,
 } as unknown as World;
 const FLUSH = [{ margin: 0, within: 3 }];
 const spot = (kind: FurnitureKind, wanted?: SpotWanted, passes = FLUSH) => findSpawnSpot(world, piece('new', kind), passes, wanted);
@@ -253,6 +257,35 @@ it('✈️ for a paper plane is as far ahead of the player as one flies, or near
   expect(at()).toBeNull();
   Object.assign(me, { x: 0, z: 0 });
   facing = 0;
+});
+
+it('✈️ and it flies through nothing, nor further than it can', () => {
+  const plane = piece('new', 'paper-plane');
+  const at = () => spotAhead(world, plane);
+  furnish();
+  Object.assign(me, { x: 0, z: -4.2 });
+  const far = at()!;
+  expect([Math.hypot(far.x, far.z + 4.2) <= 7, far.z > 2]).toEqual([true, true]);
+  // A cabinet that a fox walks around, as high as this…
+  const cabinet = (tall: number, more: Partial<THREE.MeshBasicMaterialParameters> = {}) => {
+    const box = new THREE.Mesh(new THREE.BoxGeometry(1, tall, 1), new THREE.MeshBasicMaterial(more));
+    box.position.y = tall / 2;
+    const group = new THREE.Group().add(box);
+    group.position.set(0, 0, -1.5);
+    return group;
+  };
+  furnish(piece('box', 'lamp-table', 0, -1.5));
+  drawn.set('box', cabinet(1.9));
+  expect(at()!.z).toBeLessThan(-2);
+  // …but not if it is so low that it flies over it, or only there to be clicked, or hidden.
+  const turned = cabinet(1.9);
+  turned.children[0].visible = false;
+  for (const other of [cabinet(0.5), cabinet(1.9, { colorWrite: false }), turned]) {
+    drawn.set('box', other);
+    expect(at()!.z).toBeGreaterThan(2);
+  }
+  drawn.clear();
+  Object.assign(me, { x: 0, z: 0 });
 });
 
 it('is not in front of what the player looks at, unless there is no other', () => {
