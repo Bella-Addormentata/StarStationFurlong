@@ -1,14 +1,14 @@
 /**
  * 🖼️ What a poster looks like (posters.ts), on a wall (posterBuild.ts), on panels, and on the page of TYPE as the player makes it (crtPoster.ts).
  * Its big letters are as big as fit. 🗓️ With a month on it, it is a calendar (almanac.ts): what the player put on it is over that, and what there
- * is rare to dig is under it. (📰 A newspaper is newsPaint.ts's, ✉️ and a letter's envelope letterPaint.ts's.)
+ * is rare to dig is under it. (📰 A newspaper is newsPaint.ts's, ✉️ a letter's envelope letterPaint.ts's, 🪧 and signs, menus and banners are signPaint.ts's.)
  *
  * Pinned by posters.test.ts.
  */
 
 import { WEEKDAYS, monthName, rareIn, rareWords, weeksOf } from './almanac';
 import type { BookKind, PageKind } from './bookKinds';
-import { isSheet, isSingle, printIn, type Single } from './books';
+import { isSingle, printIn, type Single } from './books';
 import { CARD, paintCard } from './cardPaint';
 import { paintDiploma } from './diplomaPaint';
 import { escapeHtml as esc } from './htmlEscape';
@@ -18,6 +18,7 @@ import { PIXEL_ADVANCE, PIXEL_CAP, PIXEL_LINE, fitPixelText, pixelTextWidth, typ
 import { DOTS, type Poster } from './posters';
 import { TICKET, paintTicket } from './ticketPaint';
 import { SHEET, coloursOf, heightOf, penOn, setIn, type Colours, type Pen } from './sheetKit';
+import { BANNER, SIGN, TAG, paintBanner, paintMenu, paintSign, paintTag } from './signPaint';
 
 /** From its edge to its frame, how thick that is, and to what is on it. */
 const FRAME = { at: 4, wide: 4 } as const;
@@ -107,7 +108,8 @@ function paintMonth(pen: Pen, month: number, letters: string, ground: string, al
 }
 
 /** How big one of any kind is, in pixels… */
-export const sizeOf = (sheet: Single): { w: number; h: number } => (isSheet(sheet) ? SHEET : sheet.what === 'ticket' ? TICKET : sheet.what === 'bizcard' ? CARD : ENVELOPE);
+const SIZES: Readonly<Record<Single['what'], { w: number; h: number }>> = { poster: SHEET, news: SHEET, diploma: SHEET, menu: SHEET, sign: SIGN, banner: BANNER, letter: ENVELOPE, ticket: TICKET, bizcard: CARD, tag: TAG };
+export const sizeOf = (sheet: Single): { w: number; h: number } => SIZES[sheet.what];
 /** …and all of it. `colours`: paper and ink of a screen. */
 export function paintSheet(c2d: PixelSurface, sheet: Single, colours?: Colours): void {
   if (sheet.what === 'news') paintNews(c2d, sheet, colours);
@@ -115,9 +117,13 @@ export function paintSheet(c2d: PixelSurface, sheet: Single, colours?: Colours):
   else if (sheet.what === 'ticket') paintTicket(c2d, sheet, colours, colours && colours.ink);
   else if (sheet.what === 'diploma') paintDiploma(c2d, sheet, colours);
   else if (sheet.what === 'bizcard') paintCard(c2d, sheet, colours);
+  else if (sheet.what === 'sign') paintSign(c2d, sheet, colours);
+  else if (sheet.what === 'menu') paintMenu(c2d, sheet, colours);
+  else if (sheet.what === 'banner') paintBanner(c2d, sheet, colours);
+  else if (sheet.what === 'tag') paintTag(c2d, sheet, colours);
   else paintPoster(c2d, sheet, colours);
 }
-const ALT: Readonly<Record<Single['what'], string>> = { news: 'A newspaper', letter: 'A letter', ticket: 'A ticket', diploma: 'A diploma', bizcard: 'A business card', poster: 'A poster' };
+const ALT: Readonly<Record<Single['what'], string>> = { news: 'A newspaper', letter: 'A letter', ticket: 'A ticket', diploma: 'A diploma', bizcard: 'A business card', poster: 'A poster', sign: 'A sign', menu: 'A menu', banner: 'A banner', tag: 'A label' };
 
 /** …on a canvas of its own; null where there is none. */
 export function sheetCanvas(sheet: Single, colours?: Colours): HTMLCanvasElement | null {

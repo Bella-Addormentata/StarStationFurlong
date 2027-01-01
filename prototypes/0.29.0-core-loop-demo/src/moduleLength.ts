@@ -18,7 +18,7 @@ import type { DoorLayoutRecord, DoorWall } from './doorLayoutDoc';
 import { moduleHalves } from './doorMatch';
 import { TILE_SIZE, clampToRoomWalk, doorLateralLimitForWall, type RoomDims } from './floorPlanDoc';
 import {
-  FURNITURE_DEFS, deviceFrontFor, footprintAabb, isFloorCutKind, isRoomSizedKind, isWallMounted, wallMountBox, wallOf, wallOfMountRot,
+  FURNITURE_DEFS, deviceFrontFor, footprintAabb, hangsAbove, isFloorCutKind, isRoomSizedKind, isWallMounted, wallMountBox, wallOf, wallOfMountRot,
   type Box, type FurnitureItem,
 } from './furniture';
 import type { FurnitureRecord } from './furnitureDoc';
@@ -191,7 +191,7 @@ function inPartThatGoes(room: RoomLayout, next: RoomLayout, withCap: ReadonlySet
  *  on its wall and whatever stands there or where it is used from? What only
  *  decorates a wall hangs above the rest. */
 function meet(a: FurnitureRecord, b: FurnitureRecord): boolean {
-  const [onA, onB] = [a, b].map((f) => boxOf(f) ?? (FURNITURE_DEFS[f.kind].device ? wallMountBox(f.kind, f, f.rot) : null));
+  const [onA, onB] = [a, b].map((f) => boxOf(f) ?? (FURNITURE_DEFS[f.kind].device && !hangsAbove(f.kind) ? wallMountBox(f.kind, f, f.rot) : null));
   if (!onA || !onB) return false;
   const inFront = (f: FurnitureRecord, o: FurnitureRecord): boolean => {
     const box = boxOf(o);

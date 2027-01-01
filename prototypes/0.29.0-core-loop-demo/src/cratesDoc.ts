@@ -42,7 +42,7 @@ import * as Y from 'yjs';
 import type { Cargo } from './cargo';
 import {
   DRAWERS, MAX_CRATES, MOST_CRATED, asCrateCount, asCrateLabel, asNamed, asOpens, berthOf, boxOf, bunkOf, inCrate, isCan, isCrate, isDrawer, isFare, isMat,
-  isPay, isPiece, isPoster, isSack, isShare, isShared, isShelf, isSwap, isTill, isTrunk, moreCount, mostCount, noCount,
+  isBanner, isPay, isPiece, isPoster, isSack, isShare, isShared, isShelf, isSwap, isTill, isTrunk, moreCount, mostCount, noCount,
 } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named } from './crates';
 import { goesTo, wayOf } from './freight';
@@ -191,9 +191,9 @@ function recordsIn(doc: Y.Doc): Records {
   return { crates: all, countsOf, turnAt };
 }
 
-/** What stands there for it: a crate, 🛢️ a gas can, 🎁 a sack, 🧰 the trunk that it is in, 📚 the bookshelf, 🖼️ a poster, 🤝 or a mat. */
+/** What stands there for it: a crate, 🛢️ a gas can, 🎁 a sack, 🧰 the trunk that it is in, 📚 the bookshelf, 🖼️ a poster, 🎉 a banner, 🤝 or a mat. */
 export const crateKind = (id: string): FurnitureKind =>
-  (isCan(id) ? 'gas-can' : isSack(id) ? 'gift-sack' : isTrunk(id) ? 'storage-trunk' : isShelf(id) ? 'bookshelf' : isPoster(id) ? 'poster' : isMat(id) ? 'swap-mat' : 'cargo-crate');
+  (isCan(id) ? 'gas-can' : isSack(id) ? 'gift-sack' : isTrunk(id) ? 'storage-trunk' : isShelf(id) ? 'bookshelf' : isBanner(id) ? 'banner' : isPoster(id) ? 'poster' : isMat(id) ? 'swap-mat' : 'cargo-crate');
 
 export const crateOf = (id: string): Crate | undefined => crates().find((crate) => crate.id === id);
 

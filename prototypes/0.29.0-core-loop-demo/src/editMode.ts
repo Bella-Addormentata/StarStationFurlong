@@ -59,7 +59,7 @@ import * as THREE from 'three';
 import {
   FURNITURE, FURNITURE_DEFS, footprintAabb, itemAabb, snapItemPos,
   // 🖥️ Interior wall mounts (the room terminal).
-  isWallMounted, snapInteriorWall, wallMountBox, wallMountHalfWidth, wallMountHungOver,
+  hangsAbove, isWallMounted, reachedBy, snapInteriorWall, wallMountBox, wallMountHalfWidth, wallMountHungOver,
   wallOf, wallOfMountRot, snapDockToWall, isRoomTerminalKind, isRoomAnchoredKind, deviceFrontFor, furnitureVisualYaw,
 } from './furniture';
 // 🛰️ Hull space (exterior mounts + stacking) — moved out of furniture.ts.
@@ -151,7 +151,7 @@ import { trunkAwayWords } from './trunks';
 import { BOOKSHELF, shelfAt } from './shelfHere';
 import { shelfAwayWords } from './shelfPanel';
 import { posterAwayWords } from './posterPanel';
-import { POSTER } from './postersHere';
+import { BANNER, POSTER } from './postersHere';
 import { matAwayWords } from './swapsHere';
 import { ownInTrunk, trunkAt } from './trunksHere';
 import { whoseWords } from './sacks';
@@ -673,7 +673,7 @@ function wallMountVerdict(
   //    which owns that translation; the window editor runs the mirror test.
   if (OCTAGON_HULL) {
     for (const rec of readAllWindowLayout().values()) {
-      if (wallForSideSurface(rec.surface) !== wall) continue;
+      if (wallForSideSurface(rec.surface) !== wall || !reachedBy(item.kind, rec)) continue;
       if (Math.abs(rec.along - alongWall) < halfW + rec.w / 2 + WINDOW_PANEL_MARGIN) {
         return { ok: false, reason: 'a window is in the way' };
       }
@@ -712,7 +712,7 @@ function wallMountVerdict(
     if (other.id === item.id) continue;
     const ob = itemAabb(other);
     if (!ob) continue;
-    if (boxesOverlap(panel, ob)) return { ok: false, reason: `${other.id} is against that wall` };
+    if (!hangsAbove(item.kind) && boxesOverlap(panel, ob)) return { ok: false, reason: `${other.id} is against that wall` };
     if (front && blocksStand(ob, front)) return { ok: false, reason: `${other.id} blocks the way up to it` };
   }
 
@@ -738,7 +738,7 @@ function wallFixturesVerdict(item: FurnitureItem, box: Box, panelMakesWay = fals
   }
   for (const other of FURNITURE) {
     if (other.id === item.id || !FURNITURE_DEFS[other.kind].device) continue;
-    if (panelMakesWay && isRoomTerminalKind(other.kind)) continue;
+    if ((panelMakesWay && isRoomTerminalKind(other.kind)) || hangsAbove(other.kind)) continue;
     const panel = wallMountBox(other.kind, other.pos, other.rot);
     if (panel && boxesOverlap(box, panel)) {
       return { ok: false, reason: `in front of ${other.id} on the wall` };
@@ -1244,7 +1244,7 @@ export function validateWindowPlacement(
   const wall = wallForSideSurface(surface);
   if (wall !== null) {
     for (const item of FURNITURE) {
-      if (wallOf(item.kind, item.pos, item.rot) !== wall) continue;
+      if (wallOf(item.kind, item.pos, item.rot) !== wall || !reachedBy(item.kind, { across, h })) continue;
       const itemAlong = wall === 'y-' || wall === 'y+' ? item.pos.x : item.pos.z;
       if (Math.abs(itemAlong - along) < w / 2 + wallMountHalfWidth(item.kind) + WINDOW_PANEL_MARGIN) {
         return { ok: false, reason: `${item.id} is on that wall` };
@@ -2839,7 +2839,7 @@ class RoomEditController {
     // (🧶 A rug is rolled up, and put away as that, 🖼️ and so is a poster.)
     const crate = crateOf(itemId);
     const crated = oreTotal(crate?.ore ?? noOre());
-    if (crate && crated > 0 && isMine(crate) && item.kind !== RUG && item.kind !== POSTER) {
+    if (crate && crated > 0 && isMine(crate) && item.kind !== RUG && item.kind !== POSTER && item.kind !== BANNER) {
       showHint(`CAN'T REMOVE — there is something in your ${nameOf(itemId)}. ${isSack(itemId) ? 'Take that back' : isCan(itemId) ? 'Walk up to it and empty it' : 'Walk up to it and take that out'} first.`, 3200);
       return;
     }
@@ -2942,7 +2942,7 @@ class RoomEditController {
 
     // 5. Stow in the per-room furniture inventory. 📦 Not a crate: that has its owner's
     // name on it, and comes from the PACK page of a phone. (🛢️ So does a gas can, 🎁 a sack, 🤝 a mat, 🖼️ or a poster.)
-    const own = !['cargo-crate', 'gas-can', 'gift-sack', 'swap-mat', RUG, POSTER].includes(item.kind);
+    const own = !['cargo-crate', 'gas-can', 'gift-sack', 'swap-mat', RUG, POSTER, BANNER].includes(item.kind);
     if (own) addToRoomInventory(activeRoomId(), item, isEmptyDock(item));
 
     // 6. The exact commit rebake pipeline (commitCarry's order — seats,
@@ -2975,7 +2975,7 @@ class RoomEditController {
     forgetLogs(itemId);
 
     if (!own) {
-      showHint(item.kind === 'swap-mat' ? matAwayWords(itemId) : item.kind === RUG ? '🧶 The rug is rolled up and put away. It comes out again, as a roll in its box, from the PACK page of your phone.' : item.kind === POSTER ? posterAwayWords(crate && !isMine(crate) ? crate.label.by.name : null) : crate && crated > 0
+      showHint(item.kind === 'swap-mat' ? matAwayWords(itemId) : item.kind === RUG ? '🧶 The rug is rolled up and put away. It comes out again, as a roll in its box, from the PACK page of your phone.' : item.kind === POSTER || item.kind === BANNER ? posterAwayWords(crate && !isMine(crate) ? crate.label.by.name : null) : crate && crated > 0
         ? `Put ${whoseWords(crate)} away, with ${contentsOf(crate)} in it. It comes out again from the PACK page of your phone, or theirs.`
         : `The empty ${nameOf(itemId)} is gone.`, 4200);
       return;

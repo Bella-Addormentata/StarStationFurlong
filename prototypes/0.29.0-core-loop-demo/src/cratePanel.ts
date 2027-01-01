@@ -31,7 +31,7 @@ import type { Materials } from './moduleBuild';
 import { ORES, listed, moreOre, noOre, oreAndMore, oreTotal, upper, kindsIn } from './ore';
 import type { OreCount, OreKind } from './ore';
 import { PACK_LIMIT } from './orePack';
-import { isBook } from './bookKinds';
+import { isBook, type PageKind } from './bookKinds';
 import { coverImage } from './coverPaint';
 import { isRoll, type RollKind } from './rollKinds';
 import { pilePart, rollPicture } from './rollPanel';
@@ -109,6 +109,8 @@ export interface CrateState extends MovingState {
   /** 🛠️ Why the player can't unpack the machine in it here, if there is one, and whether they pressed once to
    *  take that apart. 📈 And what it takes them to repair it, if it came out broken; `whole`: they just did. */
   unpacks: { why: NotUnpacked | null; sure: boolean; repair?: ToRepair | null; whole?: boolean };
+  /** 🏷️ The labels in the player's pack that they can stick on it: none where that isn't theirs to do (signsHere.ts). */
+  tags?: ReadonlyArray<{ kind: PageKind; title: string; copies: number }>;
   /** 🧶 The rolls of fabric that the player has with them, the one in this pile that they pressed once to unravel, and whether
    *  they may lay one out as a rug here. */
   rolls: { own: readonly RollKind[]; sure: RollKind | null; lays: boolean };
@@ -143,9 +145,17 @@ export function opensLine(label: CrateLabel, me: string): string {
   return `Only ${listed(all)} can open it.${opens ? '' : ' You can put something in.'}`;
 }
 
-/** "ANN’S CRATE", or "YOUR CRATE", 🛢️ or "YOUR GAS CAN", 🚀 or "🚀 SPACE MINERS’S CRATE". */
-export const crateTitle = ({ id, label: { by, co, pile } }: Pick<Crate, 'id' | 'label'>, me: string): string =>
-  `${co ? '🚀 ' : ''}${by.key === me ? 'YOUR' : `${by.name.toUpperCase()}’S`} ${pile ? 'PILE OF FABRIC' : nameOf(id).toUpperCase()}`;
+/** "ANN’S CRATE", or "YOUR CRATE", 🛢️ or "YOUR GAS CAN", 🚀 or "🚀 SPACE MINERS’S CRATE"; 🏷️ with what is on a label on it. */
+export const crateTitle = ({ id, label: { by, co, pile, tag } }: Pick<Crate, 'id' | 'label'>, me: string): string =>
+  `${co ? '🚀 ' : ''}${by.key === me ? 'YOUR' : `${by.name.toUpperCase()}’S`} ${pile ? 'PILE OF FABRIC' : `${nameOf(id).toUpperCase()}${tag ? ` “${tag.title.toUpperCase()}”` : ''}`}`;
+
+/** 🏷️ What else there is on the label on it, for everybody… */
+const tagLine = ({ tag }: CrateLabel): string => (tag?.line ? panelLine(`🏷️ ${esc(tag.line)}`) : '');
+/** …and to its owner: the labels that they have with them. */
+const sticking = ({ tag }: CrateLabel, tags: NonNullable<CrateState['tags']> = []): string => (tags.length > 0 || tag
+  ? panelLine(tag ? '🏷️ A LABEL IS ON IT' : '🏷️ STICK A LABEL ON IT') + panelChips([
+    ...tags.map(({ kind, title, copies }) => panelChip(`${tag ? 'PUT ' : ''}“${esc(title.toUpperCase())}”${tag ? ' OVER IT' : ''}${copies > 1 ? ` (${copies})` : ''}`, `stick:${kind}`)), ...(tag ? [panelChip('PEEL IT OFF', 'peel')] : []),
+  ]) : '');
 
 /** What it says of what two took at the same time, while they had lost touch with each other;
  *  '' for nothing. */
@@ -335,7 +345,7 @@ function lifting(lift: CrateState['lift']): string {
 
 /** All of it. */
 export function cratePanelHtml(state: CrateState): string {
-  const { crate, me, allowed, people, sends, lift, away, deals, stores, unpacks, rolls, refused } = state;
+  const { crate, me, allowed, people, sends, lift, away, deals, stores, unpacks, tags, rolls, refused } = state;
   const { label, ore } = crate;
   const boxed = boxOf(crate);
   if (boxed) {
@@ -366,13 +376,14 @@ export function cratePanelHtml(state: CrateState): string {
   return [
     panelTitle(`📦 ${esc(crateTitle(crate, me))}`),
     allowed ? allowedLines(label.by.name, allowed) : panelLine(esc(opensLine(label, me)), mayOpen(label, me) ? PANEL_GOOD : undefined),
+    tagLine(label),
     goesLine(crate),
     fullBar(ore),
     insideLines(ore),
     askedFor(crate, me, sends),
     saleLines(crate, deals, me),
     movingPart(state),
-    label.by.key === me ? letting('WHO CAN OPEN IT, beside you?', label, people) + sending(crate, sends, deals) + givingPart(stores) : '',
+    label.by.key === me ? letting('WHO CAN OPEN IT, beside you?', label, people) + sticking(label, tags) + sending(crate, sends, deals) + givingPart(stores) : '',
     storesLines(stores.log, me, stores.now),
     lifting(lift),
     away ? panelButton('TAKE THE CRATE AWAY', 'away') : '',

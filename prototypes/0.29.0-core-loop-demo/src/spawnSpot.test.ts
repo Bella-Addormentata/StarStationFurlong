@@ -10,7 +10,9 @@ vi.hoisted(() => {
 });
 vi.mock('./deviceFocus', () => ({ isDeviceFocusActive: () => false, deviceFocus: {} }));
 
+import { DOOR_OPENING_WIDTH } from './doorLayout';
 import { bindDoorLayoutDoc } from './doorLayoutDoc';
+import { currentDoorOpenings, validatePlacement, validateWindowPlacement } from './editMode';
 import { bindFloorPlan } from './floorPlanDoc';
 import { FURNITURE } from './furniture';
 import type { FurnitureItem, FurnitureKind } from './furniture';
@@ -143,6 +145,40 @@ it('🖼️ for a poster is on a wall that the player sees, the next one beside 
   expect(new Set(Array.from({ length: 10 }, () => hang({ x: 1, z: 1 })))).toEqual(new Set(['south', 'east']));
   while (all.length < 80 && spotOnWall(world, piece('new', 'poster'), { x: -1, z: -1 })) hang({ x: -1, z: -1 });
   expect([all.length < 80, spotOnWall(world, piece('new', 'poster'))]).toEqual([true, null]);
+});
+
+it('🎉 a banner goes over the posters, screens and shelves at a wall, beside other banners and not over a door', () => {
+  const west = (id: string, kind: FurnitureKind, z: number): FurnitureItem => ({ ...piece(id, kind, -5.97, z), rot: 1 });
+  const lined = [...Array.from({ length: 11 }, (_, i) => west(`p${i}`, 'poster', i - 5)), ...[-4, -1, 2, 5].map((z) => piece(`table${z}`, 'lamp-table', -5.5, z + 0.5))];
+  furnish(...lined);
+  const look = { x: -1, z: 0 };
+  expect(spotOnWall(world, piece('new', 'poster'), look)?.rot).not.toBe(1);
+  const hung: FurnitureItem[] = [];
+  for (;;) {
+    const at = spotOnWall(world, piece('new', 'banner'), look);
+    if (at?.rot !== 1) break;
+    hung.push(west(`poster-wide_${hung.length}`, 'banner', at.z));
+    furnish(...lined, ...hung);
+  }
+  expect(hung.length).toBeGreaterThan(0);
+  for (const [i, a] of hung.entries()) for (const b of hung.slice(i + 1)) expect(Math.abs(a.pos.z - b.pos.z)).toBeGreaterThanOrEqual(3);
+  const doors = currentDoorOpenings().filter(({ wall }) => wall === 'x-');
+  for (const { lateral } of doors) for (const { pos } of hung) expect(Math.abs(pos.z - lateral)).toBeGreaterThan(1.5 + DOOR_OPENING_WIDTH / 2);
+  // What is put there later doesn't mind it: a shelf on the floor, or a window that ends under it.
+  furnish(west('poster-wide_0', 'banner', hung[0].pos.z));
+  const ctx = { playerPositions: [], floodFrom: me, requiredReachable: [] };
+  const shelf = { ...piece('shelf', 'bookshelf'), rot: 1 as const };
+  const verdict = (kind: FurnitureKind) => {
+    furnish(west('hangs', kind, hung[0].pos.z));
+    return validatePlacement(shelf, { x: -5.5, z: hung[0].pos.z }, 1, ctx);
+  };
+  const [under, before] = [verdict('banner'), verdict('wall-computer')];
+  expect([under, before]).toEqual([{ ok: true }, { ok: false, reason: 'in front of hangs on the wall' }]);
+  const pane = (kind: FurnitureKind, middle: number) => {
+    furnish(west('hangs', kind, hung[0].pos.z));
+    return validateWindowPlacement('wall-neg', hung[0].pos.z, middle, 1, 1).ok;
+  };
+  expect([pane('banner', 2), pane('banner', 3), pane('poster', 2)]).toEqual([true, false, false]);
 });
 
 it('is not in the sea, nor in a pool or a river, for what nobody bumps into', () => {

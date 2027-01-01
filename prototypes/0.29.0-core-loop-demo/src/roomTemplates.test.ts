@@ -271,6 +271,10 @@ describe('one wall mount over another', () => {
     expect(wallMountHungOver('climbing-rose', { x: -5.97, z: -5.5 }, 1, [northCorner])).toBeNull();
     // ROSE WALLS hangs one per metre: slabs touching, not overlapping.
     expect(wallMountHungOver('climbing-rose', { x: -4.5, z: -5.97 }, 0, [northCorner])).toBeNull();
+    // 🎉 A banner hangs over the screens and posters there, but not through another one, nor through the roses.
+    const [poster, banner, rose] = [item('p', 'poster', 1, -5.97, 0), item('b', 'banner', 0, -5.97, 0), item('r', 'climbing-rose', 1, -5.97, 0)];
+    expect([terminal, poster, banner, rose].map((other) => wallMountHungOver('banner', { x: 1, z: -5.97 }, 0, [other])?.id ?? null)).toEqual([null, null, 'b', 'r']);
+    expect((['wall-computer', 'poster', 'climbing-rose'] as const).map((kind) => wallMountHungOver(kind, { x: 1, z: -5.97 }, 0, [banner])?.id ?? null)).toEqual([null, null, 'b']);
     // Floor furniture is not a wall mount: no slab, no verdict here.
     expect(wallMountHungOver('beach-crate', { x: 1, z: -5.5 }, 0, [terminal])).toBeNull();
   });

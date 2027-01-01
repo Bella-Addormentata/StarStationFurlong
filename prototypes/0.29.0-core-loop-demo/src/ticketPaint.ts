@@ -18,7 +18,7 @@ const EDGE = 8;
 const BEHIND = '#0b0d14';
 
 /** What it is good for, in squares. */
-const SIGNS: Readonly<Record<GoodFor, readonly string[]>> = {
+export const GOOD_STAMPS: Readonly<Record<GoodFor, readonly string[]>> = {
   party: ['....#....', '..#.#.#..', '...###...', '.#######.', '...###...', '..#.#.#..', '....#....', '....#....', '....#....'],
   ride: ['....#....', '...###...', '..##.##..', '..#...#..', '..##.##..', '..#####..', '.#######.', '##.###.##', '...#.#...'],
   drink: ['......##.', '.....#...', '#########', '.#######.', '.#.....#.', '.##...##.', '..#####..', '..#####..', '...###...'],
@@ -44,7 +44,7 @@ export function paintTicket(c2d: PixelSurface, ticket: Ticket, colours: Colours 
   }
   // Where the stub comes off.
   for (let y = 8; y < h - 8; y += 6) pen.fill(ink, STUB, y, 1, 3);
-  stamp(pen, SIGNS[good], ink, Math.round((STUB - 36) / 2) + 2, Math.round((h - 36) / 2), 4);
+  stamp(pen, GOOD_STAMPS[good], ink, Math.round((STUB - 36) / 2) + 2, Math.round((h - 36) / 2), 4);
   const [x, wide] = [STUB + EDGE, w - STUB - 2 * EDGE - 8];
   let y = EDGE + 2;
   pen.line(goodFor(good).says, ink, x, y, wide);

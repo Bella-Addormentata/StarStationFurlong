@@ -4,7 +4,7 @@
  * plate on its front and back that says whose it is and who else it is for. 🛠️ The box of a
  * machine has a lid on it, and its plate says what is in there. 📈 If that came out broken, the lid
  * lies askew, and sparks fly out. 🧶 And a pile of fabric is no bin at all: its rolls lie on one another in a cradle, each with its own
- * knit all around it (rollBuild.ts).
+ * knit all around it (rollBuild.ts). 🏷️ A printed label that its owner stuck on it is under the plate, which goes up a little for that.
  *
  * World shows what is in it with showCrate, and what is on the plate. Local frame (rot 0):
  * the front is at −z, as at every machine. Pinned by crateBuild.test.ts.
@@ -19,6 +19,7 @@ import type { Cargo } from './cargo';
 import { lyingSpool } from './coneBuild';
 import { boxOf, isPile, type Crate } from './crates';
 import { plateWords } from './cratePanel';
+import type { TagWords } from './crateTag';
 import type { Offer } from './dealHere';
 import { goesTo } from './freight';
 import type { BuildCtx } from './furniture';
@@ -31,6 +32,7 @@ import { eachOre, noOre, oreInfo, printsIn, rollsIn, spoolsIn } from './ore';
 import { buildRolls, lyingRoll } from './rollBuild';
 import type { RollKind } from './rollKinds';
 import { colorsOf } from './rolls';
+import { TAG, paintTag } from './signPaint';
 import { yarnLook } from './yarn';
 
 /** The bin, m, and how thick its sides are. */
@@ -40,6 +42,8 @@ const SIDE = 0.035;
 const FLOOR_Y = 0.13;
 /** The plate, and its canvas. */
 const PLATE = { wide: 0.5, tall: 0.2, w: 320, h: 128 } as const;
+/** 🏷️ How much higher the plate is over a label, and lower that is than the plate would be, m. */
+const APART = 0.108;
 
 type Box = readonly [w: number, h: number, d: number, x: number, y: number, z: number];
 const boxes = (list: readonly Box[]): THREE.BufferGeometry =>
@@ -85,6 +89,8 @@ interface CrateLook {
   pile(rolls: readonly RollKind[] | null): void;
   /** What the plate says, in two lines, and in which colors, if not as on any other. */
   say(words: readonly [string, string], colors?: typeof SENT | typeof BROKEN): void;
+  /** 🏷️ What is on a label under that, if there is one. */
+  tag(words: TagWords | undefined): void;
 }
 
 /** 📮 The plate of one that is sent somewhere is seen from afar. */
@@ -180,9 +186,14 @@ export function buildCrate({ m, place, attach }: BuildCtx): void {
   canvas.height = PLATE.h;
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
-  const plates = place(mergeGeometries([-1, 1].map((s) => (
-    new THREE.PlaneGeometry(PLATE.wide, PLATE.tall).rotateY(s < 0 ? Math.PI : 0).translate(0, sideY, s * (half + 0.014))))),
-  new THREE.MeshBasicMaterial({ map, transparent: true, opacity: 0 }), 0, 0, 0);
+  const both = (): THREE.BufferGeometry => mergeGeometries([-1, 1].map((s) => (
+    new THREE.PlaneGeometry(PLATE.wide, PLATE.tall).rotateY(s < 0 ? Math.PI : 0).translate(0, sideY, s * (half + 0.014)))));
+  const plates = place(both(), new THREE.MeshBasicMaterial({ map, transparent: true, opacity: 0 }), 0, 0, 0);
+  // 🏷️ (What is on it is painted once there is one.)
+  const paper = m(0xffffff, 0.95, 0);
+  const tags = place(both().translate(0, -APART, 0), paper, 0, 0, 0);
+  tags.scale.setScalar(1e-4);
+  let [tagged, piled] = ['', false];
 
   const tint = new THREE.Color();
   let shown = '';
@@ -228,7 +239,9 @@ export function buildCrate({ m, place, attach }: BuildCtx): void {
       for (const spark of sparks) spark.scale.setScalar(isBox && broken ? 1 : 1e-4);
     },
     pile(kinds) {
+      piled = kinds !== null;
       for (const part of [feet, sides, corners, plates]) part.scale.setScalar(kinds ? 1e-4 : 1);
+      tags.scale.setScalar(tagged && !piled ? 1 : 1e-4);
       rails.scale.setScalar(kinds ? 1 : 1e-4);
       rolls.show(kinds ?? []);
     },
@@ -237,6 +250,23 @@ export function buildCrate({ m, place, attach }: BuildCtx): void {
       shown = words.join('\n');
       paintPlate(canvas.getContext('2d')!, PLATE, words, colors);
       map.needsUpdate = true;
+    },
+    tag(says) {
+      const is = says ? JSON.stringify(says) : '';
+      if (is === tagged) return;
+      tagged = is;
+      tags.scale.setScalar(is && !piled ? 1 : 1e-4);
+      plates.position.y = is ? APART : 0;
+      if (!says) return;
+      if (!paper.map) {
+        const on = document.createElement('canvas');
+        [on.width, on.height] = [TAG.w, TAG.h];
+        paper.map = new THREE.CanvasTexture(on);
+        paper.map.colorSpace = THREE.SRGBColorSpace;
+        paper.needsUpdate = true;
+      }
+      paintTag((paper.map.image as HTMLCanvasElement).getContext('2d')!, says);
+      paper.map.needsUpdate = true;
     },
   };
   look.fill(noOre());
@@ -281,5 +311,6 @@ export function showCrate(item: THREE.Object3D, crate: Pick<Crate, 'label' | 'or
     look?.shut(box !== null, box?.broken === true);
     look?.pile(pile);
     look?.say(crate ? plateWords(crate, offers) : ['', ''], colors);
+    look?.tag(crate?.label.tag);
   });
 }

@@ -36,6 +36,7 @@
  */
 
 import { asCargo, isGadget, type Cargo } from './cargo';
+import { asTagWords, type TagWords } from './crateTag';
 import { hash53 } from './hash53';
 import { asGarment, type Garment } from './garment';
 import { asKnit, type Knit } from './knit';
@@ -110,6 +111,8 @@ export interface CrateLabel {
   fare?: { who: Named; lift: string; at: string; rode?: true; there?: true };
   /** 🧶 It is no bin, but rolls of fabric that lie on one another (pilesHere.ts). */
   pile?: true;
+  /** 🏷️ What a printed label says that its owner stuck on it (signsHere.ts). */
+  tag?: TagWords;
 }
 
 /** 🧶 As many rolls lie in a pile. */
@@ -150,8 +153,10 @@ export const isDrawer = (id: string): boolean => id.startsWith('drawer-');
 export const isTrunk = (id: string): boolean => id.startsWith('trunk-');
 /** 📚 …what stands on a bookshelf (shelfHere.ts)? */
 export const isShelf = (id: string): boolean => id.startsWith('shelf-');
-/** 🖼️ …or a poster on a wall (postersHere.ts), with nothing in it but that? */
+/** 🖼️ …or a poster on a wall (postersHere.ts), with nothing in it but that… */
 export const isPoster = (id: string): boolean => id.startsWith('poster-');
+/** …🎉 and is that a wide one, a banner? (An older version of the game takes it for any other poster.) */
+export const isBanner = (id: string): boolean => id.startsWith('poster-wide_');
 /** Is it the room's, for everybody to put something in, and take out again what they put in themselves? */
 export const isShared = (id: string): boolean => isTrunk(id) || isShelf(id);
 export const isShare = (id: string): boolean => id.startsWith('share-');
@@ -316,14 +321,14 @@ function asFare(value: unknown): CrateLabel['fare'] | null {
 
 /** A crate's label out of a room's record, or null for anything else. */
 export function asCrateLabel(value: unknown): CrateLabel | null {
-  const { by, at, opens, berth, turn, to, pays, came, paid, left, co, holds, pile, fare } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
+  const { by, at, opens, berth, turn, to, pays, came, paid, left, co, holds, pile, fare, tag } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
   const [owner, sent] = [calledUpTo(co === true ? MAX_COMPANY : MAX_NAME, by), asSent(to)];
   if (!owner || !isTime(at)) return null;
-  const [pay, brought, got, boxed, rides] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid), asHolds(holds), asFare(fare)];
+  const [pay, brought, got, boxed, rides, says] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid), asHolds(holds), asFare(fare), asTagWords(tag)];
   return {
     by: owner, at, opens: co === true ? [] : asOpens(opens), ...(isBerth(berth) && { berth }), ...(isTurn(turn) && { turn }),
     ...(sent && { to: sent }), ...(brought ? { came: brought } : pay && oreTotal(pay) > 0 && { pays: pay }), ...(got && { paid: got }), ...(left === true && { left }), ...(co === true && { co }),
-    ...(boxed && { holds: boxed }), ...(pile === true && { pile }), ...(rides && { fare: rides }),
+    ...(boxed && { holds: boxed }), ...(pile === true && { pile }), ...(rides && { fare: rides }), ...(says && { tag: says }),
   };
 }
 

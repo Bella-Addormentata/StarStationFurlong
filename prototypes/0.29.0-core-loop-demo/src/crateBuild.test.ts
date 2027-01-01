@@ -257,3 +257,20 @@ it('🛠️ has a lid on it as the box of a machine, and nothing loose in it to 
   showCrate(group, box);
   expect([things(group).length, top()]).toEqual([6, open]);
 });
+
+it('🏷️ has the label that its owner stuck on it under its plate, and none on any other', () => {
+  const group = build();
+  const sheets = () => group.children.filter((part): part is THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> => part instanceof THREE.Mesh && part.geometry.getAttribute('position').count === 8);
+  const boxes = (): THREE.Box3[] => sheets().map((part) => new THREE.Box3().setFromObject(part)).filter((box) => box.getSize(new THREE.Vector3()).x > 0.1);
+  showCrate(group, crate({ iron: 1 }));
+  const [[plate], none] = [boxes(), boxes().length];
+  const label = { by: { key: 'ann-key', name: 'Ann' }, at: 1, opens: [], tag: { title: 'Copper', ink: 'black' } } as Crate['label'];
+  showCrate(group, { ...crate({ iron: 1 }), label });
+  const [higher, tag] = boxes().sort((a, b) => b.min.y - a.min.y);
+  expect([none, boxes().length, higher.min.y > plate.min.y, higher.min.y >= tag.max.y, tag.min.y > 0.13, higher.max.y < 0.62]).toEqual([1, 2, true, true, true, true]);
+  const roll = rollOf(KNITS[0]);
+  showCrate(group, { ...crate({ [roll]: 2 }), label: { ...label, pile: true } });
+  expect(boxes()).toEqual([]);
+  showCrate(group, crate({ iron: 1 }));
+  expect([boxes().length, boxes()[0].min.y]).toEqual([1, plate.min.y]);
+});

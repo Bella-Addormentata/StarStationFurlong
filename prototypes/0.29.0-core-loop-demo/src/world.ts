@@ -629,6 +629,7 @@ const SHOWS: { [kind in FurnitureKind]?: (piece: THREE.Group, id: string) => voi
   "storage-trunk": (piece, id) => showTrunk(piece, trunkAt(id)?.ore, madeToolsIn(id).map(({ kind }) => kind)),
   "bookshelf": (piece, id) => showShelf(piece, shelfAt(id)?.ore),
   "poster": (piece, id) => showPoster(piece, crateOf(id)?.ore),
+  "banner": (piece, id) => showPoster(piece, crateOf(id)?.ore),
   "cargo-rack": (piece, id) => showRack(piece, freeBays(id), isMarkedOut(id)),
   "machine-rack": (piece, id) => showSlots(piece, emptySlots(id)),
   "suit-stand": (piece, id) => showSuitStand(piece, suitAt(id), wearerOf(id) !== null, suitAt(id).has("life-pack") ? gasIn(id) : null),
