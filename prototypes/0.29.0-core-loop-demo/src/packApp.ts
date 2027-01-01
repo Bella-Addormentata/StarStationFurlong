@@ -27,7 +27,7 @@ import { CRATE_LIMIT, isCan, isCrate, isLeftBy, isSack, isShared, isShelf, mayOp
 import type { Crate, Named } from './crates';
 import { allowanceOf } from './companyStores';
 import { getContact } from './contacts';
-import { crates, subscribeCrates } from './cratesDoc';
+import { crates, cratesVisit, subscribeCrates } from './cratesDoc';
 import { change, clothes, inHand, pack, putOnFromHand, type Clothing } from './closetHere';
 import { closetPart, notOnWords } from './closetPanel';
 import type { Garment } from './garment';
@@ -503,10 +503,12 @@ async function press(what: string): Promise<void> {
   }
   else if (verb === 'punch' && isPages(of)) {
     const ticket = ticketIn(of);
+    const room = cratesVisit();
+    const isHere = (): boolean => cratesVisit() === room && deps.people().some(({ key }) => key === ticket?.by.key);
     if (wasPunches !== of) punches = of;
-    else if (!ticket || !deps.people().some(({ key }) => key === ticket.by.key)) notPunched = 'They are not here any more, so it is as good as it was.';
+    else if (!ticket) notPunched = punchRefusal('gone');
     else {
-      const why = await handIn(of);
+      const why = await handIn(of, isHere);
       if (why) notPunched = punchRefusal(why);
       else deps.handedIn(punchedWords(ticket));
     }

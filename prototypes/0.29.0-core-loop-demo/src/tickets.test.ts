@@ -26,6 +26,7 @@ async function game(name: string) {
   people.setPlayerName(name);
   return { ...keys, ...here, ...books, ...pack, me: { key: keys.getIdentityPub(), name } };
 }
+const HERE = () => true;
 const copy = <T>(of: T): T => JSON.parse(JSON.stringify(of)) as T;
 const DRAFT = { good: 'ride', title: 'To the moon', line: 'Friday, at the gate', ink: 'black' } as const;
 
@@ -57,11 +58,11 @@ describe('a ticket of Ann’s', { timeout: 20_000 }, () => {
   it('is good once: it is a punched one then, and she hears of it, once', async () => {
     const { ann, bo, ticket, kind } = await printed();
     expect([bo.ownTickets(), bo.handedIn(NOW)]).toEqual([[kind], null]);
-    expect(await bo.handIn(kind, NOW)).toBeNull();
+    expect(await bo.handIn(kind, HERE, NOW)).toBeNull();
     const stub = bo.kindOfPrint({ ...ticket, punched: { who: bo.me, day: 20_819 } }) as PageKind;
     expect([bo.readPack()[kind], bo.readPack()[stub], new Set(bo.ownTickets())]).toEqual([1, 1, new Set([kind, stub])]);
     // What is left of it is good for nothing more.
-    expect(await bo.handIn(stub, NOW)).toBe('gone');
+    expect(await bo.handIn(stub, HERE, NOW)).toBe('gone');
     const all = [copy(bo.handedIn(NOW + 5_000)), undefined];
     who = 'Ann';
     expect(tells(ann.hearOfTickets(all, NOW))).toEqual([['Bo', 'To the moon', 1, false]]);
@@ -76,7 +77,7 @@ describe('a ticket of Ann’s', { timeout: 20_000 }, () => {
 
   it('two at once, or while she is away from her screen and he loads his page anew: she hears of each', async () => {
     const { ann, bo, kind } = await printed();
-    expect([await bo.handIn(kind, NOW), await bo.handIn(kind, NOW), await bo.handIn(kind, NOW)]).toEqual([null, null, 'gone']);
+    expect([await bo.handIn(kind, HERE, NOW), await bo.handIn(kind, HERE, NOW), await bo.handIn(kind, HERE, NOW)]).toEqual([null, null, 'gone']);
     const again = await game('Bo');
     expect(again.handedIn(NOW + bo.SAID_MS - 1)!.map(({ times }) => times.length)).toEqual([2]);
     const said = copy(again.handedIn(NOW + 60_000));
@@ -88,18 +89,20 @@ describe('a ticket of Ann’s', { timeout: 20_000 }, () => {
   it('a pack full of them within a minute: none is left out', async () => {
     const { ann, bo, kind } = await printed();
     bo.stowAll({ [kind]: 38 });
-    for (let i = 0; i < 40; i++) expect(await bo.handIn(kind, NOW + i)).toBeNull();
+    for (let i = 0; i < 40; i++) expect(await bo.handIn(kind, HERE, NOW + i)).toBeNull();
     const said = copy(bo.handedIn(NOW + 60_000));
     who = 'Ann';
-    expect([ann.hearOfTickets([said], NOW).length, ann.ticketsCame()[0].total]).toEqual([40, 40]);
+    // (So many a second, as each has to be looked at.)
+    expect([1, 2, 3].map(() => ann.hearOfTickets([said], NOW).length)).toEqual([20, 20, 0]);
+    expect(ann.ticketsCame()[0].total).toBe(40);
   });
 
   it('a browser that can keep nothing says it for as long as the page is open', async () => {
     const { bo, kind } = await printed();
     const { setItem } = localStorage;
     localStorage.setItem = (key, value) => { if (key === 'ssf-tickets-said') throw new Error('full'); setItem(key, value); };
-    await bo.handIn(kind, NOW);
-    await bo.handIn(kind, NOW + 1);
+    await bo.handIn(kind, HERE, NOW);
+    await bo.handIn(kind, HERE, NOW + 1);
     expect(bo.handedIn(NOW + 2)![0].times).toHaveLength(2);
   });
 
@@ -108,7 +111,7 @@ describe('a ticket of Ann’s', { timeout: 20_000 }, () => {
     who = 'Ann';
     ann.ticketsPrinted(ticket, 1);
     who = 'Bo';
-    for (const at of [NOW, NOW + 1_000]) await bo.handIn(kind, at);
+    for (const at of [NOW, NOW + 1_000]) await bo.handIn(kind, HERE, at);
     const said = copy(bo.handedIn(NOW + 2_000));
     who = 'Ann';
     expect(tells(ann.hearOfTickets([said], NOW))).toEqual([['Bo', 'To the moon', 1, false], ['Bo', 'To the moon', 2, true]]);
@@ -119,7 +122,7 @@ describe('a ticket of Ann’s', { timeout: 20_000 }, () => {
     stores.get('Ann')!.set('ssf-tickets-made', JSON.stringify(kept));
     who = 'Bo';
     bo.stowAll({ [kind]: 1 });
-    await bo.handIn(kind, NOW + 3_000);
+    await bo.handIn(kind, HERE, NOW + 3_000);
     const next = copy(bo.handedIn(NOW + 3_000));
     who = 'Ann';
     expect([tells(ann.hearOfTickets([next], NOW)), ann.ticketsCame()[0].total, ann.ticketsCame()[0].by.length]).toEqual([[['Bo', 'To the moon', 1, true]], 5_001, 200]);
@@ -128,7 +131,7 @@ describe('a ticket of Ann’s', { timeout: 20_000 }, () => {
   it('a page that says more of them than it may: the rest is not looked at', async () => {
     const { ann, bo, kind } = await printed();
     bo.stowAll({ [kind]: 2 });
-    for (let i = 0; i < 4; i++) await bo.handIn(kind, NOW + i);
+    for (let i = 0; i < 4; i++) await bo.handIn(kind, HERE, NOW + i);
     const [{ is, times }] = copy(bo.handedIn(NOW + 4))!;
     who = 'Ann';
     // (The last of them first, as they are looked at: a hundred that are nothing, and then real ones.)
@@ -140,11 +143,46 @@ describe('a ticket of Ann’s', { timeout: 20_000 }, () => {
     expect(ann.hearOfTickets([[{ is, times: [...Array.from({ length: 98 }, () => [NOW, 'x'.repeat(86)]), times[0]] }, { is, times: times.slice(1) }]], NOW)).toHaveLength(2);
   });
 
+  it('players who say a great many of them: a few are looked at each second, each of them once, and nobody else waits for long', async () => {
+    const { ann, bo, kind } = await printed();
+    await bo.handIn(kind, HERE, NOW);
+    const said = copy(bo.handedIn(NOW))!;
+    const [{ is }] = said;
+    who = 'Ann';
+    const nonsense = Array.from({ length: 30 }, (_, no) => [{ is, times: Array.from({ length: 100 }, (_, i) => [NOW + no * 100 + i, 'x'.repeat(86)]) }]);
+    const check = vi.spyOn(await import('./keypair'), 'verifyIdentityStrict').mockClear();
+    const all = [...nonsense, said];
+    const heard: number[] = [];
+    for (let i = 0; i < 155; i++) heard.push(ann.hearOfTickets(all, NOW).length);
+    expect([heard.indexOf(1) <= 1, heard.filter((n) => n > 0)]).toEqual([true, [1]]);
+    // (3,000 that are nothing, hers, and who made the ticket.)
+    expect(check.mock.calls.length).toBe(3_002);
+    for (let i = 0; i < 5; i++) ann.hearOfTickets(all, NOW);
+    expect(check.mock.calls.length).toBe(3_002);
+    // Gone for a moment and there again: it is looked at, but nothing is written down again.
+    ann.hearOfTickets([], NOW);
+    const write = vi.spyOn(localStorage, 'setItem');
+    expect([ann.hearOfTickets([said], NOW), check.mock.calls.length]).toEqual([[], 3_003]);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('whoever made it has left when it is his turn at the pack: it is as good as it was', async () => {
+    const { bo, kind } = await printed();
+    let here = true;
+    let turn = (): void => {};
+    const first = new Promise<void>((go) => { turn = go; });
+    vi.stubGlobal('navigator', { locks: { request: async (...all: unknown[]) => { await first; return (all.at(-1) as (lock: object) => unknown)({}); } } });
+    const why = bo.handIn(kind, () => here, NOW);
+    here = false;
+    turn();
+    expect([await why, bo.readPack()[kind], bo.handedIn(NOW)]).toEqual(['away', 2, null]);
+  });
+
   it('she hears of each once, however many came since', async () => {
     const { ann, bo, kind } = await printed();
-    await bo.handIn(kind, NOW);
+    await bo.handIn(kind, HERE, NOW);
     const said = [copy(bo.handedIn(NOW))];
-    await bo.handIn(kind, NOW + 10_000);
+    await bo.handIn(kind, HERE, NOW + 10_000);
     const late = [copy(bo.handedIn(NOW + 10_000))];
     who = 'Ann';
     expect(ann.hearOfTickets(said, NOW)).toHaveLength(1);
@@ -161,9 +199,9 @@ describe('a ticket of Ann’s', { timeout: 20_000 }, () => {
 
   it('a browser that has no room to keep the count keeps it in mind, and writes it down later, whatever another tab wrote meanwhile', async () => {
     const { ann, bo, ticket, kind } = await printed();
-    await bo.handIn(kind, NOW);
+    await bo.handIn(kind, HERE, NOW);
     const first = [copy(bo.handedIn(NOW))];
-    await bo.handIn(kind, NOW + 1);
+    await bo.handIn(kind, HERE, NOW + 1);
     const both = [copy(bo.handedIn(NOW + 1))];
     who = 'Ann';
     const { setItem } = localStorage;
@@ -179,7 +217,7 @@ describe('a ticket of Ann’s', { timeout: 20_000 }, () => {
 
   it('two tabs of hers are at the count one after the other', async () => {
     const { ann, bo, ticket, kind } = await printed();
-    await bo.handIn(kind, NOW);
+    await bo.handIn(kind, HERE, NOW);
     const said = [copy(bo.handedIn(NOW))];
     who = 'Ann';
     const waits: Array<() => void> = [];
@@ -193,7 +231,7 @@ describe('a ticket of Ann’s', { timeout: 20_000 }, () => {
 
   it('nobody else hears of it, nor does she of one that she never made, or that Bo never handed in', async () => {
     const { ann, bo, ticket, kind } = await printed();
-    await bo.handIn(kind, NOW);
+    await bo.handIn(kind, HERE, NOW);
     const said = copy(bo.handedIn(NOW))!;
     expect(bo.hearOfTickets([said], NOW)).toEqual([]);
     who = 'Ann';
@@ -215,7 +253,7 @@ describe('a ticket of Ann’s', { timeout: 20_000 }, () => {
     who = 'Bo';
     const forged = bo.kindOfPrint({ ...ticket, title: 'Free ice' }) as PageKind;
     bo.stowAll({ [forged]: 1 });
-    expect([await bo.handIn(forged, NOW), bo.readPack()[forged]]).toEqual(['gone', 1]);
+    expect([await bo.handIn(forged, HERE, NOW), bo.readPack()[forged]]).toEqual(['gone', 1]);
   });
 
   it('what is kept of them stays small, and nonsense is nothing', async () => {

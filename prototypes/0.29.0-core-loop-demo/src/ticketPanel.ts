@@ -58,7 +58,7 @@ export function ticketsPart(all: readonly OwnTicket[], came: readonly CameIn[], 
 }
 
 /** Why one isn't punched. */
-export const punchRefusal = (why: 'gone' | 'unsaved'): string => (why === 'gone' ? 'It is not in your pack any more.' : 'This browser can keep nothing, so your ticket stays as it is.');
+export const punchRefusal = (why: 'away' | 'gone' | 'unsaved'): string => (why === 'away' ? 'They are not here any more, so it is as good as it was.' : why === 'gone' ? 'It is not in your pack any more.' : 'This browser can keep nothing, so your ticket stays as it is.');
 /** What the one hears who handed it in… */
 export const punchedWords = ({ title, by }: Ticket): string => `🎟️ Your ticket “${title}” is punched, and ${by.name} hears of it. What is left of it is in your pack, to keep.`;
 /** …and who made it. */
