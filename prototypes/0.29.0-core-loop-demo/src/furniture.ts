@@ -150,6 +150,7 @@ import { buildGasCan } from "./gasCanBuild";
 import { buildRack } from "./rackBuild";
 import { buildBookshelf } from "./bookshelfBuild";
 import { GUESTS_SIZE, GUESTS_Y, buildGuestBook } from "./guestBookBuild";
+import { buildPlane } from "./planeBuild";
 import { BANNER_SIZE, BANNER_Y, POSTER_SIZE, POSTER_Y, buildBanner, buildPoster } from "./posterBuild";
 import { asBay, highOf } from "./racks";
 import { buildMachineRack } from "./machineRackBuild";
@@ -291,6 +292,7 @@ export type FurnitureKind =
   | "banner"
   | "guest-book"
   | "gift-sack"
+  | "paper-plane"
   | "swap-mat"
   | "pallet-jack"
   | "faucet-dish"
@@ -3673,6 +3675,11 @@ export const BUNK_TOP_Y = 1.32; // top mattress top surface (avatar root)
 // → poolHoleCells), so the water sinks into the basement through a real hole with
 // a drawn-in basin bottom. The legacy (flag-off) path instead HIDES the whole
 // floor plane in the outdoor room and lets the pool's deck slabs be the flooring.
+/** 🏊 The slabs around these two pools are all of the floor there that isn't water, out to 5.2 m from the middle, and so much
+ *  higher than it is, m. (What stands there stands in them; what is as flat as a sheet of paper can't.) */
+const DECK_TOP: { [kind in FurnitureKind]?: number } = { "lazy-pool": 0.158, "classic-pool": 0.12 };
+export const deckAt = (items: readonly Pick<FurnitureItem, "kind" | "pos">[], { x, z }: { x: number; z: number }): number =>
+  Math.max(0, ...items.map(({ kind, pos }) => (Math.max(Math.abs(x - pos.x), Math.abs(z - pos.z)) <= 5.2 && DECK_TOP[kind]) || 0));
 export const POOL_WATER_Y = -0.35; // water surface (splash spawn height)
 export const POOL_SWIM_Y = -0.52; // avatar-root y while swimming (head above water)
 export const POOL_FLOOR_Y = -0.92; // …and while standing in one with no water in it
@@ -5931,6 +5938,20 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       faceAngle: 0,
       eye: { x: 0, y: 1.6, z: -1.2 },
       anchor: { x: 0, y: 0.3, z: 0 },
+    },
+  },
+  // ✈️ And a paper plane, where it has come down (planesHere.ts): whoever clicks it picks it up.
+  "paper-plane": {
+    kind: "paper-plane",
+    build: buildPlane,
+    footprint: null,
+    functions: ["giftSack"],
+    device: {
+      kind: "giftSack",
+      front: { x: 0, z: -0.75 },
+      faceAngle: 0,
+      eye: { x: 0, y: 1.6, z: -1.2 },
+      anchor: { x: 0, y: 0.1, z: 0 },
     },
   },
   // 🤝 A mat that two players swap something on (swapsHere.ts), and as little for the DEV menu.

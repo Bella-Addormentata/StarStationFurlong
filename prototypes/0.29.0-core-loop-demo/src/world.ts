@@ -121,6 +121,7 @@ import {
   DIVE_TIME,
   DIVE_ARC_LIFT,
   bridgeDeckY,
+  deckAt,
   floorCutOutlines,
   isFloorCutKind,
   isRoomSizedKind,
@@ -340,6 +341,7 @@ import { showShelf } from "./bookshelfBuild";
 import { showPoster } from "./posterBuild";
 import { createPosterUI } from "./posterUI";
 import { showGuestBook } from "./guestBookBuild";
+import { flyPlanes, showPlane } from "./planeBuild";
 import { createGuestBookUI } from "./guestBookUI";
 import { guestsSaid, pagesOn } from "./guestsHere";
 import { shelfAt } from "./shelfHere";
@@ -627,6 +629,7 @@ const SHOWS: { [kind in FurnitureKind]?: (piece: THREE.Group, id: string) => voi
     showCan(piece, can, can && offersAt(can));
   },
   "gift-sack": (piece, id) => showSack(piece, crateOf(id)),
+  "paper-plane": (piece, id) => showPlane(piece, crateOf(id), deckAt(FURNITURE, piece.position)),
   "swap-mat": (piece, id) => showMat(piece, onMat(id)),
   "knit-rug": (piece, id) => showRug(piece, crateOf(id)),
   "bunk-bed": (piece, id) => showDrawers(piece, drawersOf(id)),
@@ -5070,6 +5073,7 @@ export class World {
     this.updateWater(deltaTime);
     this.updatePlants(deltaTime);
     this.updateCrates();
+    flyPlanes();
   }
 
   // ── ⚡ Too little power (Dorkmo 2026-12-24: "Dim the lights and machines etc

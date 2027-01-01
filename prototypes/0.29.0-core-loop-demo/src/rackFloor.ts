@@ -108,6 +108,10 @@ export interface Needed extends Spot {
   or?: readonly Spot[];
 }
 
+/** ✈️ What lies on the floor is picked up from any side (standBy). */
+const allAround = ({ x, z }: Spot): Spot[] =>
+  Array.from({ length: 8 }, (_, i) => ({ x: x + 0.75 * Math.sin((i * Math.PI) / 4), z: z + 0.75 * Math.cos((i * Math.PI) / 4) }));
+
 /** Where a fox has to get to for this piece, if it does now: to its `front`, 🏬 but to a rack
  *  from either side of it, as long as it can. (From the one that is shut now, too: what stands
  *  before that may be what is moved.) 🎉 And a banner it has to see from one of many. What stands in a rack is reached from there, and needs no
@@ -115,7 +119,7 @@ export interface Needed extends Spot {
 export function neededFor(id: string, front: Spot, isReachable: (at: Spot) => boolean): Needed[] {
   const item = FURNITURE.find((one) => one.id === id);
   if (item?.bay !== undefined) return [];
-  const ways = !item ? [] : isRack(item.kind) ? waysTo(item.kind, { ...item.pos, rot: item.rot }) : hangsAbove(item.kind) ? viewsOf(item.pos, item.rot) : [];
+  const ways = !item ? [] : isRack(item.kind) ? waysTo(item.kind, { ...item.pos, rot: item.rot }) : hangsAbove(item.kind) ? viewsOf(item.pos, item.rot) : item.kind === 'paper-plane' ? allAround(item.pos) : [];
   if (ways.some((at) => isReachable(at) && !OBSTACLES.some((box) => standsIn(box, at)))) return [{ ...ways[0], ...(ways.length > 1 && { or: ways.slice(1) }) }];
   return isReachable(front) ? [{ x: front.x, z: front.z }] : [];
 }

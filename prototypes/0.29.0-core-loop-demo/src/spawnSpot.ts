@@ -11,11 +11,13 @@ import { DOORS } from './doors';
 import { validatePlacement } from './editMode';
 import type { PlacementContext } from './editMode';
 import { roomHalfExtents, roomPlaceBounds } from './floorPlanDoc';
-import { FURNITURE, FURNITURE_DEFS, footprintAabb, itemAabb, rotXZ, snapInteriorWall, snapItemPos } from './furniture';
+import { FURNITURE, FURNITURE_DEFS, deckAt, footprintAabb, itemAabb, rotXZ, snapInteriorWall, snapItemPos } from './furniture';
 import type { Box, FurnitureItem, Rot } from './furniture';
 import { RUG_SIZE } from './knitting';
 import { OBSTACLES } from './obstacles';
 import { GRID_SIZE, computeReachable, worldToCol, worldToRow } from './pathfinding';
+import { fliesClear, solidAhead } from './planeBuild';
+import { FARTHEST, NEAREST } from './planes';
 import { PLAYER_R } from './player';
 import type { Player } from './player';
 import { neededFor } from './rackFloor';
@@ -205,6 +207,21 @@ export function spotAtHand(world: World, item: FurnitureItem, to?: { x: number; 
   const way = to ? Math.atan2(to.x - from.x, to.z - from.z) : player.getFacing();
   const near = { x: from.x + Math.sin(way) * AT_HAND, z: from.z + Math.cos(way) * AT_HAND };
   return findSpawnSpot(world, item, CLOSE_BY, { near, pad: SLIM, ok: (at) => standBy(around(at, SLIM), from) !== null });
+}
+
+/** ✈️ And for a paper plane: on free floor as far ahead of the player as one flies, where a fox gets to it, and with nothing in its way. Ahead is where their fox is drawn looking, or
+ *  where they `look` themselves, through its eyes. */
+export function spotAhead(world: World, item: FurnitureItem, look?: { x: number; z: number }): SpawnSpot | null {
+  const player = world.getPlayer();
+  const from = player.getPosition();
+  const way = look ? Math.atan2(look.x, look.z) : player.getDrawnFacing();
+  const inTheWay = solidAhead(world.furnitureGroups.values(), from, way);
+  const ok = (at: SpawnSpot): boolean => Math.hypot(at.x - from.x, at.z - from.z) <= FARTHEST && standBy(around(at, SLIM), from) !== null && fliesClear({ from, to: at, floor: deckAt(FURNITURE, at) }, inTheWay);
+  for (let far = FARTHEST; far >= NEAREST; far -= 0.5) {
+    const spot = findSpawnSpot(world, item, [{ margin: 0, within: 0.6 }], { near: { x: from.x + Math.sin(way) * far, z: from.z + Math.cos(way) * far }, pad: SLIM, ok });
+    if (spot) return spot;
+  }
+  return null;
 }
 
 /** 🛠️ And for one that belongs near a place in the room, wherever the player is. */

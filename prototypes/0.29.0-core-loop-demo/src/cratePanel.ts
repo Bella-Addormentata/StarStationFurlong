@@ -40,6 +40,7 @@ import { plateSale, priceWords, saleLines, unitsWords, type Deal } from './stall
 import { allowedLines, companyOpens, givingPart, storesLines, type StoresState } from './storesPanel';
 import { NOT_FOR_YOU, quoteOf, shareWords } from './warehouse';
 import type { Share } from './warehouse';
+import { MANY_PLANES } from './planes';
 
 /** How much goes at a press. */
 export type Amount = 1 | 10 | 'all';
@@ -181,7 +182,7 @@ export const moveRefusal = (why: 'coming' | 'unsaved'): string => (why === 'comi
 export const outRefusal = (why: NotOut, what: string): string => ({
   coming: 'This room is still coming in: try again in a moment.',
   bare: 'Nobody has furnished this module yet. Its owner has to come here first.',
-  many: MANY_CRATES,
+  many: what === 'paper plane' ? MANY_PLANES : MANY_CRATES,
   'no floor': what === 'mat' ? 'There is no free floor for a mat that both of you can get to.' : `There is no free floor for a ${what} here.`,
 }[why]);
 

@@ -26,7 +26,7 @@ import type { Cargo, CargoKind } from './cargo';
 import { isIn, type Company } from './companyBook';
 import { companyBook } from './companyBooks';
 import { allowanceOf, companysLabel, managesIt, noteInStores, noteTaken } from './companyStores';
-import { CRATE_LIMIT, MOST_POSTERS, asNamed, boxOf, inCrate, isCan, isCrate, isDrawer, isLeftBy, isPiece, isPile, isPoster, isSack, isShare, isShared, isShelf, isSwap, limitOf, mayOpen, mayTake, moreCount, opened, shareIdOf } from './crates';
+import { CRATE_LIMIT, MOST_POSTERS, asNamed, boxOf, inCrate, isCan, isCrate, isDrawer, isLeftBy, isPiece, isPlane, isPile, isPoster, isSack, isShare, isShared, isShelf, isSwap, limitOf, mayOpen, mayTake, moreCount, opened, shareIdOf } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named, Place } from './crates';
 import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, isOnItsWay, noteCrateCount, standWith, trunkWith, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
@@ -44,6 +44,7 @@ import type { Materials } from './moduleBuild';
 import { boxesInWork, buildDoc, buildRoomId, cratedLeft, cratedParts, noteCratedParts, noteFittedParts, noteMade, readRoomBuilds } from './moduleBuildDoc';
 import { eachOre, leastOre, lessOre, moreOre, noOre, oreTotal, madeIn } from './ore';
 import type { OreCount } from './ore';
+import { MOST_PLANES } from './planes';
 import { cratedAll, fittedFor, madeFor, moveCrated, noteOver, packRoom, readPack, withPack } from './orePack';
 import type { Along } from './orePack';
 import { bayWith } from './racksHere';
@@ -284,12 +285,13 @@ export type NotOut = 'coming' | 'bare' | 'many' | 'no floor';
 export const newCrate = (find: FindSpot, now = Date.now(), of: 'crate' | 'can' = 'crate'): { id: string } | NotOut =>
   putOut(freeCrate(of), { by: me(), at: now, opens: [] }, find);
 
-function freeCrate(of: 'crate' | 'can' = 'crate'): string {
-  const isOne = of === 'can' ? isCan : isCrate;
+/** …✈️ or the id for a paper plane: what is in a room's records stays there for good, so an empty one is used again. */
+export function freeCrate(of: 'crate' | 'can' | 'sack-plane_' = 'crate'): string {
+  const isOne = of === 'can' ? isCan : of === 'crate' ? isCrate : isPlane;
   const again = crates().find((crate) => isOne(crate.id) && !crate.stands && isMine(crate) && oreTotal(crate.ore) + oreTotal(crate.owes) === 0 && !isOnItsWay(crate));
   return again?.id ?? newName(of);
 }
-export const newName = (of: 'crate' | 'can' | 'poster' | 'poster-wide_' | 'poster-book_' = 'crate'): string => `${of}${of.endsWith('_') ? '' : '-'}${Math.random().toString(36).slice(2, 12)}`;
+export const newName = (of: 'crate' | 'can' | 'sack-plane_' | 'poster' | 'poster-wide_' | 'poster-book_' = 'crate'): string => `${of}${of.endsWith('_') ? '' : '-'}${Math.random().toString(36).slice(2, 12)}`;
 
 /** 🧬 All that is in the pack stays here, inside inTurn: in a crate that only the player can open,
  *  one that they left here before if there is room in it, or else a new one. Where there is no
@@ -344,6 +346,7 @@ export function whereToStand(id: string, find: FindSpot): FurnitureItem | NotOut
   const spot = find(item);
   if ((isCrate(id) || isCan(id)) && spot?.bay === undefined && isFullOfCrates()) return 'many';
   if (isPoster(id) && crates().filter((one) => one.stands && isPoster(one.id)).length >= MOST_POSTERS) return 'many';
+  if (isPlane(id) && crates().filter((one) => one.stands && isPlane(one.id) && one.id !== id).length >= MOST_PLANES) return 'many';
   return spot ? { ...item, pos: { x: spot.x, z: spot.z }, rot: spot.rot ?? 0, ...(spot.bay !== undefined && { bay: spot.bay }) } : 'no floor';
 }
 

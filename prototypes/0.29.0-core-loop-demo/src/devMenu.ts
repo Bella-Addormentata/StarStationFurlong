@@ -128,7 +128,7 @@ const DEV_Z = 4500;
  *  clone vat (vatJob.ts) — everything else in FURNITURE_DEFS is spawnable, but for the vat
  *  itself from the day on that clones take anything. */
 const NON_SPAWNABLE: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
-  'fireplace-wall', 'bar-corner', 'wall-computer', 'cargo-crate', 'gas-can', 'gift-sack', 'swap-mat', 'knit-rug', 'poster', 'banner', 'guest-book', 'vat-site',
+  'fireplace-wall', 'bar-corner', 'wall-computer', 'cargo-crate', 'gas-can', 'gift-sack', 'paper-plane', 'swap-mat', 'knit-rug', 'poster', 'banner', 'guest-book', 'vat-site',
 ]);
 const vatIsBuilt = (kind: FurnitureKind): boolean => isVat(kind) && clonesCost();
 

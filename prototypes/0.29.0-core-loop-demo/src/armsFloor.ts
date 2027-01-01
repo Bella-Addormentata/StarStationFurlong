@@ -36,10 +36,10 @@ export const pieceBox = ({ kind, pos, rot }: FurnitureItem): Box => boxAt(kind, 
 
 const overlap = (a: Box, b: Box): boolean => a.x0 < b.x1 && a.x1 > b.x0 && a.z0 < b.z1 && a.z1 > b.z0;
 
-/** Is something small on this part of the floor: flowers, a lamp, a ball, 🎁 a sack, 🤝 or a mat
+/** Is something small on this part of the floor: flowers, a lamp, a ball, 🎁 a sack, ✈️ a paper plane, 🤝 or a mat
  *  with something to swap on it? Most of them nobody bumps into. */
 export const smallThere = (box: Box): boolean =>
-  FURNITURE.some((item) => (isLight(item.kind) || item.kind === 'gift-sack' || item.kind === 'swap-mat') && overlap(box, pieceBox(item)));
+  FURNITURE.some((item) => (isLight(item.kind) || item.kind === 'gift-sack' || item.kind === 'paper-plane' || item.kind === 'swap-mat') && overlap(box, pieceBox(item)));
 
 export const inBox = ({ x, z }: Spot, { x0, x1, z0, z1 }: Box, more = 0): boolean => x > x0 - more && x < x1 + more && z > z0 - more && z < z1 + more;
 

@@ -80,7 +80,7 @@ import { bindMachiningDoc } from "./machiningDoc";
 import { tendMachining } from "./machiningHere";
 import { spotForMat } from "./swapMatFloor";
 import { sideFor } from "./swaps";
-import { findSpawnSpot, spotAtHand, spotFacingPlayer, spotForRug, spotOnWall, type SpawnSpot } from "./spawnSpot";
+import { findSpawnSpot, spotAhead, spotAtHand, spotFacingPlayer, spotForRug, spotOnWall, type SpawnSpot } from "./spawnSpot";
 import { bindIceFuelDoc } from "./iceFuelDoc";
 import { bindTapsDoc } from "./tapsDoc";
 import { bindHosesDoc, hoseNewsIn, subscribeHoses } from "./hosesDoc";
@@ -12228,6 +12228,9 @@ function setupSpacePhoneOverlay() {
       if (view) {
         renderPackApp(view, {
           find: (item) => world && (ON_WALLS.includes(item.kind) ? spotOnWall(world, item, window.gameRenderer?.camera.getWorldDirection(new THREE.Vector3())) : (item.kind === "knit-rug" ? spotForRug : spotFacingPlayer)(world, item)),
+          foxAt: () => world?.getPlayer().getPosition() ?? null,
+          // (In first person the view turns, and the fox doesn't.)
+          findAhead: (item) => world && spotAhead(world, item, multiScaleZoom?.isFirstPersonSettled() ? window.gameRenderer?.camera.getWorldDirection(new THREE.Vector3()) : undefined),
           editsRoom: () => canEditRoom().ok,
           laysRugs: () => canEditRoom().ok && !world.around.barred("knit-rug"),
           hangsPosters: () => canEditRoom().ok,

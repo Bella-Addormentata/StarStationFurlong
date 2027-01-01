@@ -94,11 +94,11 @@ export function whyNothing(): Stays | null {
 
 /** Something has to stay in every room, as each game takes one with nothing in it for one that
  *  nobody has furnished yet: the computer on the wall, that nobody can take away, or else the
- *  same piece for everybody, and no crate, can, sack, mat, rug of fabric, poster, banner, guest book or jack, as those are put away, too. (Whoever
+ *  same piece for everybody, and no crate, can, sack, paper plane, mat, rug of fabric, poster, banner, guest book or jack, as those are put away, too. (Whoever
  *  takes one of the last two may not have heard yet that somebody took the other.) */
 function hasToStay(id: string, all: ReadonlyMap<string, FurnitureRecord>): boolean {
   if ([...all.values()].some(({ kind }) => kind === 'wall-computer')) return false;
-  const furniture = [...all].filter(([, { kind }]) => !['cargo-crate', 'gas-can', 'gift-sack', 'swap-mat', RUG, JACK, ...ON_WALLS].includes(kind)).map(([other]) => other).sort();
+  const furniture = [...all].filter(([, { kind }]) => !['cargo-crate', 'gas-can', 'gift-sack', 'paper-plane', 'swap-mat', RUG, JACK, ...ON_WALLS].includes(kind)).map(([other]) => other).sort();
   return furniture.length === 0 || furniture[0] === id;
 }
 

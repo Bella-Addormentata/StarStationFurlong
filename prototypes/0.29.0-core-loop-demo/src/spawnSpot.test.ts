@@ -1,6 +1,7 @@
 // spawnSpot.ts tests: the free floor nearest to a spot that somebody has in mind, with room
 // around what nobody bumps into.
 
+import * as THREE from 'three';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 
@@ -17,18 +18,24 @@ import { bindFloorPlan } from './floorPlanDoc';
 import { FURNITURE, buildDeviceList } from './furniture';
 import type { FurnitureItem, FurnitureKind } from './furniture';
 import { OBSTACLES, rebuildObstacles } from './obstacles';
+import { fliesClear, solidAhead } from './planeBuild';
 import { rebakeWalkableGrid } from './pathfinding';
 import { rebuildSeats } from './seats';
-import { findSpawnSpot, spotAtHand, spotFacingPlayer, spotForRug, spotOnWall, type SpotWanted } from './spawnSpot';
+import { findSpawnSpot, spotAhead, spotAtHand, spotFacingPlayer, spotForRug, spotOnWall, type SpotWanted } from './spawnSpot';
 import type { World } from './world';
 
 const piece = (id: string, kind: FurnitureKind, x = 0, z = 0): FurnitureItem => ({ id, kind, pos: { x, z }, rot: 0, movable: true });
 const me = { x: 0, z: 0 };
 let others: Array<{ x: number; z: number }> = [];
 let facing = 0;
+/** (It is drawn in one of eight directions, whichever way it came.) */
+let turned = 0;
+/** What the room shows, where that matters. */
+const drawn = new Map<string, THREE.Object3D>();
 const world = {
-  getPlayer: () => ({ getSeatedSeatId: () => null, getPosition: () => me, getFacing: () => facing }),
+  getPlayer: () => ({ getSeatedSeatId: () => null, getPosition: () => me, getFacing: () => facing + turned, getDrawnFacing: () => facing }),
   getRemotePlayerPositions: () => others,
+  furnitureGroups: drawn,
 } as unknown as World;
 const FLUSH = [{ margin: 0, within: 3 }];
 const spot = (kind: FurnitureKind, wanted?: SpotWanted, passes = FLUSH) => findSpawnSpot(world, piece('new', kind), passes, wanted);
@@ -97,7 +104,7 @@ it('has room around it for what nobody bumps into, if that is asked for', () => 
 it('is not where flowers stand, or a ball lies, for anything', () => {
   const near = { x: 2.5, z: 1.5 };
   const off = (at: { x: number; z: number } | null) => Math.max(Math.abs(at!.x - near.x), Math.abs(at!.z - near.z));
-  for (const small of ['rose-bouquet', 'beach-ball', 'casino-orb-lamp', 'gift-sack', 'swap-mat'] as const) {
+  for (const small of ['rose-bouquet', 'beach-ball', 'casino-orb-lamp', 'gift-sack', 'paper-plane', 'swap-mat'] as const) {
     furnish(piece('small', small, 2.5, 1.5));
     expect(off(spot('rose-bouquet', { near, pad: 0.35 }))).toBeGreaterThanOrEqual(0.7);
     expect(off(spot('lamp-table', { near }))).toBeGreaterThanOrEqual(0.85);
@@ -231,6 +238,90 @@ describe('something that one player gives another', () => {
     furnish({ ...piece('rail', 'sofa-back', 0, 0.6), footprintOverride: { x0: -6, x1: 6, z0: 0.45, z1: 0.75 } });
     expect(spotAtHand(world, sack)!.z).toBeLessThan(0.5);
   });
+});
+
+it('✈️ for a paper plane is as far ahead of the player as one flies, or nearer where something stands or a wall is', () => {
+  const plane = piece('new', 'paper-plane');
+  const at = () => spotAhead(world, plane);
+  Object.assign(me, { x: 0, z: -4.5 });
+  facing = 0;
+  expect(at()).toEqual({ x: 0, z: 2.5 });
+  furnish(piece('sofa', 'sofa-back', 0, 2.5));
+  const before = at()!;
+  expect([Math.abs(before.x) <= 1, before.z < 2.5 && before.z > 0]).toEqual([true, true]);
+  // (Nobody throws one through a wall.)
+  furnish();
+  facing = Math.PI / 2;
+  const side = at()!;
+  expect([side.x > 4 && side.x <= 5.5, Math.abs(side.z + 4.5) <= 0.6]).toEqual([true, true]);
+  // (It goes where the fox is drawn looking.)
+  turned = 0.3;
+  expect(at()).toEqual(side);
+  turned = 0;
+  // (Through the fox's eyes one may look another way than it stands.)
+  expect(spotAhead(world, plane, { x: 0, z: 0.1 })).toEqual({ x: 0, z: 2.5 });
+  facing = Math.PI;
+  expect(at()).toBeNull();
+  Object.assign(me, { x: 0, z: 0 });
+  facing = 0;
+});
+
+it('✈️ and it flies through nothing, nor further than it can', () => {
+  const plane = piece('new', 'paper-plane');
+  const at = () => spotAhead(world, plane);
+  furnish();
+  Object.assign(me, { x: 0, z: -4.2 });
+  const far = at()!;
+  expect([Math.hypot(far.x, far.z + 4.2) <= 7, far.z > 2]).toEqual([true, true]);
+  // A cabinet that a fox walks around, as high as this…
+  const cabinet = (tall: number, more: Partial<THREE.MeshBasicMaterialParameters> = {}) => {
+    const box = new THREE.Mesh(new THREE.BoxGeometry(1, tall, 1), new THREE.MeshBasicMaterial(more));
+    box.position.y = tall / 2;
+    const group = new THREE.Group().add(box);
+    group.position.set(0, 0, -1.5);
+    return group;
+  };
+  furnish(piece('box', 'lamp-table', 0, -1.5));
+  drawn.set('box', cabinet(1.9));
+  expect(at()!.z).toBeLessThan(-2);
+  // …also where its mesh isn't shown, as World does with all of them for who looks at the room from outside…
+  drawn.get('box')!.children[0].visible = false;
+  expect(at()!.z).toBeLessThan(-2);
+  // …or if it is as thin as the pole of a parasol, whichever part of the plane that would hit, also where one mesh has many of them…
+  for (const x of [0, 0.08, -0.2]) {
+    const pole = new THREE.CylinderGeometry(0.02, 0.02, 1.9, 6);
+    const many = new THREE.InstancedMesh(pole, new THREE.MeshBasicMaterial(), 2);
+    many.setMatrixAt(0, new THREE.Matrix4().makeScale(0, 0, 0));
+    many.setMatrixAt(1, new THREE.Matrix4().makeTranslation(x, 0.95, -1.5));
+    const one = new THREE.Mesh(pole, new THREE.MeshBasicMaterial());
+    one.position.set(x, 0.95, -1.5);
+    for (const thin of [one, many]) {
+      drawn.set('box', new THREE.Group().add(thin));
+      const to = at()!;
+      expect(to.z < -2 || Math.abs(to.x) > 0.2).toBe(true);
+      expect(fliesClear({ from: me, to: { x: 0, z: 2.8 } }, solidAhead(drawn.values(), me, 0))).toBe(false);
+    }
+  }
+  // …but not if it is so low that it flies over it, or only there to be clicked, or hidden.
+  const turned = cabinet(1.9);
+  turned.visible = false;
+  for (const other of [cabinet(0.5), cabinet(1.9, { colorWrite: false }), turned]) {
+    drawn.set('box', other);
+    expect(at()!.z).toBeGreaterThan(2);
+  }
+  // (All of the floor around a pool is a deck that is a little higher.)
+  furnish(piece('pool', 'lazy-pool'));
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(10.4, 0.157, 2.3), new THREE.MeshBasicMaterial());
+  deck.position.set(0, 0.0785, -4.05);
+  drawn.set('box', new THREE.Group().add(deck));
+  me.x = -4.5;
+  facing = Math.PI / 2;
+  expect(at()!.x).toBeGreaterThan(1);
+  furnish();
+  expect(at()).toBeNull();
+  facing = 0;
+  drawn.clear();
+  Object.assign(me, { x: 0, z: 0 });
 });
 
 it('is not in front of what the player looks at, unless there is no other', () => {
