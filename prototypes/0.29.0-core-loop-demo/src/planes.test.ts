@@ -1,0 +1,226 @@
+/**
+ * ✈️ Paper planes: how one flies (planes.ts), what it looks like (planeBuild.ts), that the page in it is thrown and picked up once (planesHere.ts, sackUI.ts), and
+ * what the PACK page says of it (planePanel.ts).
+ */
+import * as THREE from 'three';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
+
+const [me, said] = vi.hoisted(() => [{ key: 'ann-key', name: 'Ann' }, [] as string[]]);
+vi.mock('./identity', () => ({ getPlayerId: () => me.name, getPlayerName: () => me.name }));
+vi.mock('./keypair', () => ({ getIdentityPub: () => me.key, hasStoredIdentity: () => true }));
+vi.mock('./hud', () => ({ showHint: (text: string) => { said.push(text); }, updateDebugHUD: () => undefined }));
+
+import { PAPER, type PageKind } from './bookKinds';
+import { kindOfPrint } from './books';
+import { asCrateLabel, isPlane, isSack, nameOf, type Crate, type CrateLabel } from './crates';
+import { bindCratesDoc, crateOf, crates } from './cratesDoc';
+import { setRoomStateArrivedCheck } from './croupier';
+import { bindDoorLayoutDoc } from './doorLayoutDoc';
+import { bindFloorPlan } from './floorPlanDoc';
+import { FURNITURE, FURNITURE_DEFS, buildItemGroup, type FurnitureItem } from './furniture';
+import { bindFurnitureDoc, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
+import { bindModuleBuildDoc } from './moduleBuildDoc';
+import { rebuildObstacles } from './obstacles';
+import { noOre, type SomeOre } from './ore';
+import { PACK_LIMIT, readPack } from './orePack';
+import { rebakeWalkableGrid } from './pathfinding';
+import { PLANE, flyPlanes, showPlane } from './planeBuild';
+import { planePart, throwRefusal } from './planePanel';
+import { MOST_PLANES, headingOf, pickedUpWords, poseAt, secondsOf, type Way } from './planes';
+import { foldable, throwPlane } from './planesHere';
+import type { Player } from './player';
+import { goToSack } from './sackUI';
+import { whoseWords } from './sacks';
+import { tendSacks } from './sacksHere';
+
+const [ann, bo] = ['Ann', 'Bo'].map((name) => ({ key: `${name.toLowerCase()}-key`, name }));
+const SIGN = kindOfPrint({ what: 'sign', title: 'Bar <this> way', picto: 'left', ink: 'black', look: 'frame', by: ann }) as PageKind;
+const BOOK = kindOfPrint({ what: 'skill', skill: 'metalwork', vol: 1, title: 'Metalwork 1', by: ann, to: 5 } as never) as PageKind;
+
+const stores = new Map<string, Map<string, string>>();
+let full = false;
+function play(who: typeof ann, pack?: SomeOre): void {
+  Object.assign(me, who);
+  if (pack || !stores.has(who.key)) stores.set(who.key, new Map([['ssf-ore-pack', JSON.stringify({ ...noOre(), ...pack, id: who.name })]]));
+}
+/** As the room is drawn. */
+function follow(): void {
+  FURNITURE.splice(0, FURNITURE.length, ...[...readAllFurniture()].map(([id, { kind, x, z, rot, movable }]): FurnitureItem => ({ id, kind, pos: { x, z }, rot, movable })));
+  rebuildObstacles();
+  rebakeWalkableGrid();
+}
+const planes = (): Crate[] => crates().filter(({ id, stands }) => stands && isPlane(id));
+const [HERE, THERE] = [{ x: -4, z: -4 }, { x: 1, z: 0 }];
+const throws = (kind = SIGN, left = Infinity, now?: number) => throwPlane(kind, HERE, () => THERE, () => left, now);
+
+beforeEach(() => {
+  full = false;
+  said.length = 0;
+  stores.clear();
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => stores.get(me.key)!.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      if (full) throw new Error('quota');
+      stores.get(me.key)!.set(k, v);
+    },
+  });
+  vi.stubGlobal('navigator', {});
+  setRoomStateArrivedCheck(() => true);
+  const doc = new Y.Doc();
+  bindFloorPlan(doc); // 12 × 12 m
+  bindDoorLayoutDoc(doc);
+  bindFurnitureDoc(doc);
+  bindModuleBuildDoc(doc, 'home');
+  bindCratesDoc(doc);
+  writeFurnitureItem({ id: 'sofa', kind: 'sofa-back', pos: { x: 3, z: 3 }, rot: 0, movable: true });
+  play(ann, { [SIGN]: 2, [PAPER]: 3, [BOOK]: 1 });
+  follow();
+});
+
+describe('in the air', () => {
+  const ways: Way[] = [{ from: HERE, to: THERE }, { from: THERE, to: HERE }, { from: { x: 0, z: 0 }, to: { x: 0, z: 1 } }, { from: { x: 2, z: 2 }, to: { x: 2, z: 2 } }];
+  it('it goes from the paw to where it lies, straight ahead and never under the floor', () => {
+    for (const way of ways) {
+      const all = Array.from({ length: 101 }, (_, i) => poseAt(way, (i / 100) * secondsOf(way)));
+      expect([all[0], poseAt(way, -5)].map(({ x, y, z, lies }) => [x, y, z, lies])).toEqual([0, 1].map(() => [way.from.x, 1.15, way.from.z, false]));
+      expect(all[100]).toMatchObject({ x: way.to.x, z: way.to.z, pitch: 0, roll: 0, lies: true });
+      expect(poseAt(way, Infinity)).toEqual(all[100]);
+      const gone = all.map(({ x, z }) => Math.hypot(x - way.from.x, z - way.from.z));
+      for (let i = 1; i < all.length; i++) {
+        expect(gone[i]).toBeGreaterThanOrEqual(gone[i - 1]);
+        expect(all[i].y).toBeGreaterThanOrEqual(all[100].y - 1e-9);
+        // (No jump: nobody could follow it with their eyes.)
+        expect(Math.hypot(all[i].x - all[i - 1].x, all[i].y - all[i - 1].y, all[i].z - all[i - 1].z)).toBeLessThan(0.15);
+        expect(Math.abs(all[i].pitch)).toBeLessThanOrEqual(0.8);
+      }
+      expect(Math.max(...all.map(({ y }) => y))).toBeGreaterThan(1.15);
+    }
+    expect([headingOf({ from: { x: 0, z: 0 }, to: { x: 0, z: 3 } }), headingOf({ from: { x: 0, z: 0 }, to: { x: 3, z: 0 } })]).toEqual([0, Math.PI / 2]);
+  });
+
+  const drawn = () => {
+    const piece = buildItemGroup({ id: 'sack-plane_a', kind: 'paper-plane', pos: THERE, rot: 0, movable: true });
+    let plane: THREE.Object3D | null = null;
+    piece.traverse((part) => { if (part.userData.planeLook) plane = part; });
+    return { piece, plane: plane! as THREE.Object3D };
+  };
+  it('each game shows it fly once: as it was thrown, and not again when the room is drawn anew', () => {
+    const { piece, plane } = drawn();
+    const crate = (id: string, over: Partial<CrateLabel> = {}, ore: SomeOre = { [SIGN]: 1 }) => ({ id, label: { by: ann, at: Date.now(), opens: 'all', flew: HERE, ...over }, ore: { ...noOre(), ...ore }, owes: noOre(), stands: true }) as Crate;
+    const at = (of = plane) => [of.position.x, of.position.z].map((one) => Math.round(one * 100) / 100 + 0);
+    const one = crate('sack-plane_a');
+    showPlane(piece, one, 1_000);
+    expect([at(), plane.position.y]).toEqual([[-5, -4], 1.15]);
+    flyPlanes(2_500);
+    expect([at()[0] > -4 && at()[0] < 0, plane.position.y > 0.1, plane.rotation.y]).toEqual([true, true, headingOf({ from: HERE, to: THERE })]);
+    const anew = drawn();
+    showPlane(anew.piece, one, 2_600);
+    expect(at(anew.plane)[0]).toBeGreaterThan(at()[0]);
+    flyPlanes(9_000);
+    expect([at(anew.plane), anew.plane.position.y]).toEqual([[0, 0], 0.03]);
+    const third = drawn();
+    showPlane(third.piece, one, 9_100);
+    expect(at(third.plane)).toEqual([0, 0]);
+    // One that has lain there for long, or that nobody says was thrown, lies there.
+    for (const other of [crate('sack-plane_b', { at: Date.now() - 600_000 }), crate('sack-plane_c', { flew: undefined })]) {
+      const { piece: here, plane: lies } = drawn();
+      showPlane(here, other, 10_000);
+      expect([at(lies), lies.position.y]).toEqual([[0, 0], 0.03]);
+    }
+  });
+  it('it is no bigger than it says, and what is printed on the page is to be seen on its wings', () => {
+    const { piece, plane } = drawn();
+    const size = new THREE.Box3().setFromObject(plane).getSize(new THREE.Vector3());
+    expect([size.x, size.z].map((one) => Math.round(one * 100) / 100)).toEqual([PLANE.wide, PLANE.long]);
+    const printed = () => plane.children[1].visible;
+    const of = (ore: SomeOre) => showPlane(piece, { id: 'sack-plane_d', label: { by: ann, at: 1, opens: 'all' }, ore: { ...noOre(), ...ore }, owes: noOre(), stands: true } as Crate);
+    of({ [SIGN]: 1 });
+    expect(printed()).toBe(true);
+    of({ [PAPER]: 1 });
+    expect(printed()).toBe(false);
+    expect([FURNITURE_DEFS['paper-plane'].footprint, FURNITURE_DEFS['paper-plane'].device?.kind]).toEqual([null, 'giftSack']);
+  });
+});
+
+describe('in a room', () => {
+  const fox = () => {
+    let arrive = async (): Promise<void> => {};
+    const player = { getPosition: () => HERE, releaseDevice() {}, navigateToDevice: (_: unknown, hooks: { onArrived(): Promise<void> }) => { arrive = hooks.onArrived; } } as unknown as Player;
+    return { player, arrives: () => arrive() };
+  };
+
+  it('out of any loose page, and not out of the pages of a book', async () => {
+    expect(foldable()).toEqual([SIGN, PAPER]);
+    expect([await throws(BOOK), await throws(), readPack()[SIGN]]).toEqual(['gone', null, 1]);
+    const [{ id, label, ore }] = planes();
+    expect([isSack(id), nameOf(id), /^sack-\w{1,16}$/.test(id), readAllFurniture().get(id), whoseWords({ id, label }), ore[SIGN]]).toEqual([true, 'paper plane', true, expect.objectContaining({ kind: 'paper-plane', ...THERE }), 'Ann\'s paper plane', 1]);
+    expect(label).toEqual({ by: ann, at: expect.any(Number), opens: 'all', flew: HERE });
+    for (const flew of [7, null, {}, { x: 1 }, { x: '1', z: 2 }, { x: Infinity, z: 0 }, { x: 1e6, z: 0 }]) expect(asCrateLabel({ ...label, flew })).toEqual({ by: ann, at: label.at, opens: 'all' });
+  });
+
+  it('whoever clicks it goes there and has the page, and nobody has it twice', async () => {
+    await throws();
+    follow();
+    const [{ id }] = planes();
+    play(bo, {});
+    const { player, arrives } = fox();
+    goToSack(id, player);
+    await arrives();
+    expect([readPack()[SIGN], planes(), readAllFurniture().has(id), said.splice(0)]).toEqual([1, [], false, [expect.stringMatching(/^✈️ You unfolded a paper plane of Ann’s: 1 sign “Bar ‹this› way”. You have it in your pack\.$/)]]);
+    await arrives();
+    expect([readPack()[SIGN], said.splice(0)]).toEqual([1, ['Somebody else has picked it up already.']]);
+    // And throws it back: her own she only unfolds.
+    expect([await throws(), readPack()[SIGN] ?? 0]).toEqual([null, 0]);
+    follow();
+    const back = fox();
+    play(ann);
+    goToSack(planes()[0].id, back.player);
+    await back.arrives();
+    expect([readPack()[SIGN], said.splice(0)[0]]).toEqual([2, expect.stringMatching(/^✈️ You unfolded a paper plane of Bo’s/)]);
+    // With a full pack it stays where it is.
+    await throws(PAPER);
+    follow();
+    play(bo, { iron: PACK_LIMIT });
+    goToSack(planes()[0].id, back.player);
+    expect([said.splice(0), planes().length]).toEqual([['✈️ Your pack is full, so the paper plane stays where it is.'], 1]);
+  });
+
+  it('nobody is told that it is a present, and one that is empty is swept away', async () => {
+    await throws();
+    play(bo, {});
+    expect(tendSacks()).toEqual([]);
+    const [{ id }] = planes();
+    expect(crateOf(id)!.stands).toBe(true);
+    follow();
+    const { player, arrives } = fox();
+    goToSack(id, player);
+    await arrives();
+    play(ann);
+    expect(tendSacks()).toEqual([]);
+  });
+
+  it('not without a page, with a ship that is full, where there is no floor for it, or with too many here', async () => {
+    expect([await throws(SIGN, 0), await throwPlane(SIGN, HERE, () => null, () => Infinity)]).toEqual(['heavy', 'no floor']);
+    full = true;
+    expect([await throws(), planes()]).toEqual(['unsaved', []]);
+    full = false;
+    setRoomStateArrivedCheck(() => false);
+    expect(await throws()).toBe('coming');
+    setRoomStateArrivedCheck(() => true);
+    play(ann, { [PAPER]: MOST_PLANES + 1 });
+    for (let i = 0; i < MOST_PLANES; i++) expect(await throws(PAPER)).toBeNull();
+    expect([await throws(PAPER), readPack()[PAPER], planes().length]).toEqual(['many', 1, MOST_PLANES]);
+    expect((['gone', 'unsaved', 'heavy', 'many', 'no floor', 'coming', 'bare'] as const).map(throwRefusal).every((words) => words.length > 20 && !words.includes('undefined'))).toBe(true);
+  });
+});
+
+it('the PACK page asks which page, once one wants to fold one', () => {
+  const all: Array<{ kind: PageKind; title: string }> = [{ kind: SIGN, title: 'Bar <this> way' }, { kind: PAPER, title: '' }];
+  const words = (html: string): string => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const presses = (html: string): string[] => [...html.matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
+  expect([planePart({ all: [], picks: false, refused: '' }), presses(planePart({ all, picks: false, refused: '' }))]).toEqual(['', ['fold']]);
+  const asks = planePart({ all, picks: true, refused: 'No.' });
+  expect([words(asks), presses(asks)]).toEqual(['✈️ FOLD A PAPER PLANE Out of which page? It flies where your fox looks, and whoever picks it up has the page. BAR &lt;THIS&gt; WAY A BLANK PAGE No.', ['fold', `throw:${SIGN}`, `throw:${PAPER}`]]);
+  expect(pickedUpWords({ took: { ...noOre(), [PAPER]: 1 }, rest: noOre() }, { by: bo, at: 1, opens: 'all' }, true)).toBe('✈️ You unfolded your paper plane: 1 stack of paper.');
+});

@@ -19,7 +19,7 @@ import type { FurnitureItem, FurnitureKind } from './furniture';
 import { OBSTACLES, rebuildObstacles } from './obstacles';
 import { rebakeWalkableGrid } from './pathfinding';
 import { rebuildSeats } from './seats';
-import { findSpawnSpot, spotAtHand, spotFacingPlayer, spotForRug, spotOnWall, type SpotWanted } from './spawnSpot';
+import { findSpawnSpot, spotAhead, spotAtHand, spotFacingPlayer, spotForRug, spotOnWall, type SpotWanted } from './spawnSpot';
 import type { World } from './world';
 
 const piece = (id: string, kind: FurnitureKind, x = 0, z = 0): FurnitureItem => ({ id, kind, pos: { x, z }, rot: 0, movable: true });
@@ -97,7 +97,7 @@ it('has room around it for what nobody bumps into, if that is asked for', () => 
 it('is not where flowers stand, or a ball lies, for anything', () => {
   const near = { x: 2.5, z: 1.5 };
   const off = (at: { x: number; z: number } | null) => Math.max(Math.abs(at!.x - near.x), Math.abs(at!.z - near.z));
-  for (const small of ['rose-bouquet', 'beach-ball', 'casino-orb-lamp', 'gift-sack', 'swap-mat'] as const) {
+  for (const small of ['rose-bouquet', 'beach-ball', 'casino-orb-lamp', 'gift-sack', 'paper-plane', 'swap-mat'] as const) {
     furnish(piece('small', small, 2.5, 1.5));
     expect(off(spot('rose-bouquet', { near, pad: 0.35 }))).toBeGreaterThanOrEqual(0.7);
     expect(off(spot('lamp-table', { near }))).toBeGreaterThanOrEqual(0.85);
@@ -231,6 +231,26 @@ describe('something that one player gives another', () => {
     furnish({ ...piece('rail', 'sofa-back', 0, 0.6), footprintOverride: { x0: -6, x1: 6, z0: 0.45, z1: 0.75 } });
     expect(spotAtHand(world, sack)!.z).toBeLessThan(0.5);
   });
+});
+
+it('✈️ for a paper plane is as far ahead of the player as one flies, or nearer where something stands or a wall is', () => {
+  const plane = piece('new', 'paper-plane');
+  const at = () => spotAhead(world, plane);
+  Object.assign(me, { x: 0, z: -4.5 });
+  facing = 0;
+  expect(at()).toEqual({ x: 0, z: 2.5 });
+  furnish(piece('sofa', 'sofa-back', 0, 2.5));
+  const before = at()!;
+  expect([Math.abs(before.x) <= 1, before.z < 2.5 && before.z > 0]).toEqual([true, true]);
+  // (Nobody throws one through a wall.)
+  furnish();
+  facing = Math.PI / 2;
+  const side = at()!;
+  expect([side.x > 4 && side.x <= 5.5, Math.abs(side.z + 4.5) <= 0.6]).toEqual([true, true]);
+  facing = Math.PI;
+  expect(at()).toBeNull();
+  Object.assign(me, { x: 0, z: 0 });
+  facing = 0;
 });
 
 it('is not in front of what the player looks at, unless there is no other', () => {

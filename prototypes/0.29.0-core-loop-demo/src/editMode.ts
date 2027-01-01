@@ -2946,7 +2946,7 @@ class RoomEditController {
 
     // 5. Stow in the per-room furniture inventory. 📦 Not a crate: that has its owner's
     // name on it, and comes from the PACK page of a phone. (🛢️ So does a gas can, 🎁 a sack, 🤝 a mat, 🖼️ or a poster.)
-    const own = !['cargo-crate', 'gas-can', 'gift-sack', 'swap-mat', RUG, ...ON_WALLS].includes(item.kind);
+    const own = !['cargo-crate', 'gas-can', 'gift-sack', 'paper-plane', 'swap-mat', RUG, ...ON_WALLS].includes(item.kind);
     if (own) addToRoomInventory(activeRoomId(), item, isEmptyDock(item));
 
     // 6. The exact commit rebake pipeline (commitCarry's order — seats,

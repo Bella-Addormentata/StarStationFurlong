@@ -150,6 +150,7 @@ import { buildGasCan } from "./gasCanBuild";
 import { buildRack } from "./rackBuild";
 import { buildBookshelf } from "./bookshelfBuild";
 import { GUESTS_SIZE, GUESTS_Y, buildGuestBook } from "./guestBookBuild";
+import { buildPlane } from "./planeBuild";
 import { BANNER_SIZE, BANNER_Y, POSTER_SIZE, POSTER_Y, buildBanner, buildPoster } from "./posterBuild";
 import { asBay, highOf } from "./racks";
 import { buildMachineRack } from "./machineRackBuild";
@@ -291,6 +292,7 @@ export type FurnitureKind =
   | "banner"
   | "guest-book"
   | "gift-sack"
+  | "paper-plane"
   | "swap-mat"
   | "pallet-jack"
   | "faucet-dish"
@@ -5931,6 +5933,20 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       faceAngle: 0,
       eye: { x: 0, y: 1.6, z: -1.2 },
       anchor: { x: 0, y: 0.3, z: 0 },
+    },
+  },
+  // ✈️ And a paper plane, where it has come down (planesHere.ts): whoever clicks it picks it up.
+  "paper-plane": {
+    kind: "paper-plane",
+    build: buildPlane,
+    footprint: null,
+    functions: ["giftSack"],
+    device: {
+      kind: "giftSack",
+      front: { x: 0, z: -0.75 },
+      faceAngle: 0,
+      eye: { x: 0, y: 1.6, z: -1.2 },
+      anchor: { x: 0, y: 0.1, z: 0 },
     },
   },
   // 🤝 A mat that two players swap something on (swapsHere.ts), and as little for the DEV menu.

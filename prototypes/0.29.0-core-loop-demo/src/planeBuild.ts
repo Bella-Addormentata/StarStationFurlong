@@ -1,0 +1,105 @@
+/**
+ * ✈️ What a paper plane looks like (planes.ts), in the air and on the floor. World shows each with showPlane as soon as the room's record says that it lies
+ * there, and has those fly once a frame that were thrown just now (flyPlanes).
+ *
+ * Local frame: the nose is at +z, and the piece stands where it lies in the end. Pinned by planes.test.ts.
+ */
+
+import * as THREE from 'three';
+import type { Crate } from './crates';
+import type { BuildCtx } from './furniture';
+import { kindsIn } from './ore';
+import { headingOf, poseAt, type Way } from './planes';
+import { PAPER } from './bookKinds';
+
+/** How long it is, how wide, and how deep its keel, m. */
+export const PLANE = { long: 0.7, wide: 0.52, deep: 0.12 } as const;
+/** Who wants to click it need not aim that well. */
+const AROUND = { half: 0.38, tall: 0.26 } as const;
+
+/** Corners to triangles, each seen from both sides. */
+function triangles(...corners: ReadonlyArray<readonly [number, number, number]>): THREE.BufferGeometry {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(corners.flat(), 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(corners.flatMap(([x, , z]) => [x, z]), 2));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+interface PlaneLook { show(crate: Crate | undefined): void }
+
+export function buildPlane({ place, attach }: BuildCtx): void {
+  const paper = new THREE.MeshStandardMaterial({ color: 0xf4efe2, roughness: 0.95, side: THREE.DoubleSide });
+  const print = new THREE.MeshStandardMaterial({ color: 0x46424f, roughness: 0.95, side: THREE.DoubleSide });
+  const [z0, z1, top, half] = [-PLANE.long / 2, PLANE.long / 2, PLANE.deep, PLANE.wide / 2];
+  const plane = new THREE.Group();
+  const sides = [-1, 1].flatMap((side): Array<[number, number, number]> => [
+    // The keel, and the wing that is folded out of it, a little higher at its tip.
+    [0, top, z1], [0, 0, z0], [0.02 * side, top, z0], [0, top, z1], [0.02 * side, top, z0], [half * side, top + 0.035, z0],
+  ]);
+  plane.add(new THREE.Mesh(triangles(...sides), paper));
+  // What is printed on it: two lines on each wing.
+  const lines = [-1, 1].flatMap((side) => [0.3, 0.55].flatMap((out): Array<[number, number, number]> => {
+    const at = (along: number, more: number): [number, number, number] => [side * half * (out + more) * along, top + 0.006 + 0.035 * (out + more) * along, z1 - along * PLANE.long];
+    return [at(0.45, 0), at(0.9, 0), at(0.9, 0.09), at(0.45, 0), at(0.9, 0.09), at(0.45, 0.09)];
+  }));
+  const printed = new THREE.Mesh(triangles(...lines), print);
+  printed.visible = false;
+  plane.add(printed);
+  for (const mesh of plane.children) mesh.castShadow = true;
+  // Its folds: white paper on a light floor is hard to see otherwise.
+  const folds = new THREE.LineBasicMaterial({ color: 0x6b6474 });
+  plane.add(new THREE.LineSegments(new THREE.EdgesGeometry((plane.children[0] as THREE.Mesh).geometry, 5), folds));
+  attach(plane);
+  place(new THREE.CylinderGeometry(AROUND.half, AROUND.half, AROUND.tall, 8), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }), 0, AROUND.tall / 2, 0);
+  const look: PlaneLook = {
+    show(crate) {
+      const kind = crate && kindsIn(crate.ore).find((one) => crate.ore[one.kind] > 0);
+      printed.visible = kind !== undefined && kind.kind !== PAPER;
+      if (kind) print.color.set(kind.css);
+    },
+  };
+  plane.userData.planeLook = look;
+  plane.userData.disposeInstances = () => { for (const mesh of plane.children as THREE.Mesh[]) mesh.geometry.dispose(); for (const one of [paper, print, folds]) one.dispose(); };
+}
+
+const planeIn = (piece: THREE.Object3D): THREE.Object3D | undefined => {
+  let found: THREE.Object3D | undefined;
+  piece.traverse((part) => { if (part.userData.planeLook) found = part; });
+  return found;
+};
+/** Have it where it is after so long, s, in a piece that stands where it lies in the end. */
+function put(piece: THREE.Object3D, way: Way, s: number): boolean {
+  const plane = planeIn(piece);
+  const { x, y, z, pitch, roll, lies } = poseAt(way, s);
+  plane?.position.set(x - way.to.x, y, z - way.to.z);
+  plane?.rotation.set(-pitch, headingOf(way), roll, 'YXZ');
+  return lies;
+}
+
+/** One is in the air here if its thrower says that it was thrown just now, give or take what two clocks differ, ms. */
+const JUST_NOW = 60_000;
+/** …a moment after that, ms, so that they see it who still have their phone before them. */
+const SOON = 350;
+/** All that were shown in any room since the page was loaded: each flies once. */
+const seen = new Set<string>();
+const inAir = new Map<string, { piece: THREE.Object3D; way: Way; since: number }>();
+
+/** Show one: what is printed on it, and where it is. */
+export function showPlane(piece: THREE.Object3D, crate: Crate | undefined, now = performance.now()): void {
+  (planeIn(piece)?.userData.planeLook as PlaneLook | undefined)?.show(crate);
+  if (!crate) return;
+  const { id, label: { flew, at } } = crate;
+  const way: Way = { from: flew ?? { x: piece.position.x, z: piece.position.z - 1 }, to: { x: piece.position.x, z: piece.position.z } };
+  const flies = inAir.get(id);
+  // (The room may have been drawn anew meanwhile.)
+  if (flies) flies.piece = piece;
+  else if (!seen.has(id) && flew && Math.abs(Date.now() - at) < JUST_NOW) inAir.set(id, { piece, way, since: now + SOON });
+  seen.add(id);
+  const is = inAir.get(id);
+  put(piece, way, is ? (now - is.since) / 1_000 : Infinity);
+}
+/** Once a frame. */
+export function flyPlanes(now = performance.now()): void {
+  for (const [id, { piece, way, since }] of inAir) if (put(piece, way, (now - since) / 1_000)) inAir.delete(id);
+}
