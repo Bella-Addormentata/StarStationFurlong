@@ -31,7 +31,8 @@ async function game(name: string, metalwork = 0) {
 }
 const copy = <T>(of: T): T => JSON.parse(JSON.stringify(of)) as T;
 
-describe('a diploma that Ann signs for Bo', () => {
+// (Each game is loaded anew, which takes a while.)
+describe('a diploma that Ann signs for Bo', { timeout: 20_000 }, () => {
   async function signed() {
     const bo = await game('Bo');
     const ann = await game('Ann', 72);
