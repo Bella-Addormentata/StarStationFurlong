@@ -119,6 +119,11 @@ describe('what others wrote of one', () => {
     expect([copies([open], [shut]), copies([shut], [open]), copies([shut], [off]), copies([off], [open])]).toEqual([[shut], [shut], [off], [off]]);
     // Of one that the newer copy has nothing of: fitted since, or gone for good.
     expect([copies([], [shut]), copies([open], [hose('hose-2', 101)])]).toEqual([[], [hose('hose-2', 101), open]]);
+    // However often a list has the same one.
+    expect([copies([off, open], [shut]), copies([open], [off, shut])]).toEqual([[off, open], [off]]);
+    // And where there is no room for all, what came last in the newer one goes: words of tubes that are no more.
+    const gone = Array.from({ length: 31 }, (_, i) => bareDoor('a', `was-${i}`, 10 + i));
+    expect(copies([open, ...gone], [hose('hose-2', 101)])).toEqual([hose('hose-2', 101), open, ...gone.slice(0, 30)]);
     expect([copies(undefined, [shut]), copies([shut], undefined), copies(undefined, undefined)]).toEqual([[shut], [shut], undefined]);
   });
   it('goes on to the station without whose it is, those first that are on', () => {

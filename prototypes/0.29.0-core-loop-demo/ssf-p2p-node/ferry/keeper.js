@@ -8559,9 +8559,6 @@ ${err.toString()}`);
     { kind: "water", icon: "\u{1F4A7}", name: "water", color: 4169215 },
     { kind: "carbondioxide", icon: "\u{1F32B}\uFE0F", name: "CO\u2082", color: 13021951 }
   ];
-  var isOff = (word2) => "off" in word2;
-  var ALONG = "door-";
-  var isBare = (word2) => isOff(word2) && word2.id.startsWith(ALONG);
   var PORTS = 4;
   var MOST = 32;
   var FORGET_MS = 30 * 24 * 36e5;
@@ -8581,18 +8578,19 @@ ${err.toString()}`);
     const [a, b] = ends.map(asEnd);
     return a && b && a.room !== b.room ? { id: id2, at: at2, ends: [a, b], carries, to: to === 0 || to === 1 ? to : null } : null;
   }
-  function hoseNews(all2, beside2) {
-    const last2 = (one) => Number(isOff(one) && !(isBare(one) && (beside2?.has(one.id) ?? true)));
-    return [...all2].sort((a, b) => last2(a) - last2(b) || b.at - a.at).slice(0, MOST).map((one) => isOff(one) ? one : { id: one.id, at: one.at, ends: one.ends, carries: one.carries, to: one.to });
-  }
   var cleanHoses = (v) => Array.isArray(v) ? v.slice(0, MOST).flatMap((one) => asHoseWord(one) ?? []) : [];
   var isLater = (a, b) => !b || a.at > b.at || a.at === b.at && JSON.stringify(a) > JSON.stringify(b);
+  function lastOf(said2) {
+    const last2 = /* @__PURE__ */ new Map();
+    for (const one of said2) if (isLater(one, last2.get(one.id))) last2.set(one.id, one);
+    return last2;
+  }
   function laterHoses(newer2, madeAt2, older2) {
     if (!newer2 || !older2) return newer2 ?? older2;
-    const last2 = new Map(newer2.map((one) => [one.id, one]));
-    const more = older2.filter((one) => last2.has(one.id) ? isLater(one, last2.get(one.id)) : one.at > madeAt2);
-    for (const one of more) if (isLater(one, last2.get(one.id))) last2.set(one.id, one);
-    return more.length > 0 ? hoseNews([...last2.values()]) : newer2;
+    const has2 = lastOf(newer2);
+    const more = [...lastOf(older2).values()].filter((one) => has2.has(one.id) ? isLater(one, has2.get(one.id)) : one.at > madeAt2);
+    const ids = new Set(more.map(({ id: id2 }) => id2));
+    return more.length > 0 ? [...more, ...[...has2.values()].filter(({ id: id2 }) => !ids.has(id2))].slice(0, MOST) : newer2;
   }
 
   // src/stationMachines.ts
