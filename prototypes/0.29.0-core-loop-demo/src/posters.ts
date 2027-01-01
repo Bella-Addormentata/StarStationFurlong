@@ -43,8 +43,8 @@ const isMonth = (value: unknown): value is number => Number.isInteger(value) && 
 /** (White ink on white paper is none.) */
 export const INKS: readonly DyeId[] = ['black', ...DYES.map(({ id }) => id).filter((id) => id !== 'white' && id !== 'black')];
 
-/** What one is printed of: a stack of paper, and a unit of each ore that is in its ink. */
-export const needsOf = ({ ink }: Pick<Poster, 'ink'>): SomeOre => ({ [PAPER]: 1, ...Object.fromEntries(dyeOf(ink).ores.map((ore) => [ore, 1])) });
+/** What one is printed of, or 🎟️ a strip of tickets: a stack of paper, and a unit of each ore that is in its ink. */
+export const needsOf = ({ ink }: { ink: DyeId }): SomeOre => ({ [PAPER]: 1, ...Object.fromEntries(dyeOf(ink).ores.map((ore) => [ore, 1])) });
 
 // ── The picture ──────────────────────────────────────────────────────────────
 

@@ -5,12 +5,10 @@
  * What it says is pinned by letters.test.ts.
  */
 
-import { listContacts } from './contacts';
 import { button, el, pane } from './crtCad';
-import { press } from './crtPhotos';
+import { mountPeople } from './crtPeople';
 import type { SheetPage, SheetPageDeps } from './crtPoster';
-import { toPickFrom, type Named } from './crates';
-import { getIdentityPub } from './keypair';
+import type { Named } from './crates';
 import { MAX_LETTER, fitOn, howLong } from './letters';
 import { NO_LETTER, keepLetter, letterDraft, letterNow, type LetterDraft } from './lettersHere';
 
@@ -34,7 +32,11 @@ export function mountLetterPage({ changed, told, done }: SheetPageDeps, people: 
     change(NO_LETTER);
     text.focus({ preventScroll: true });
   });
-  const list = el('div', 'crtt-list');
+  const { list, show: showPeople } = mountPeople(people, NOBODY_TO_WRITE_TO, (to) => {
+    change({ to });
+    // (The arrow keys go from button to button: this is their way onto the sheet.)
+    text.focus({ preventScroll: true });
+  });
   const sheet = el('div', 'crtt-write');
   const [text, foot] = [el('textarea'), el('div', 'crtt-foot')];
   text.spellcheck = false;
@@ -58,32 +60,17 @@ export function mountLetterPage({ changed, told, done }: SheetPageDeps, people: 
   });
   sheet.append(text, foot);
 
-  let shown = '';
-  let all: Array<{ key: string; b: HTMLButtonElement }> = [];
-  function showPeople(to: Named | null): void {
-    // (Who it is for is on the list for as long as they are that, wherever they went.)
-    const known = toPickFrom(people(), [...listContacts().map(({ pub, name }) => ({ key: pub, name })), ...(to ? [to] : [])], getIdentityPub());
-    const now = JSON.stringify(known);
-    if (now !== shown) {
-      shown = now;
-      all = known.map((one) => ({ key: one.key, b: button(one.name.toUpperCase(), () => {
-        change({ to: one });
-        // (The arrow keys go from button to button: this is their way onto the sheet.)
-        text.focus({ preventScroll: true });
-      }) }));
-      list.replaceChildren(...(all.length > 0 ? all.map(({ b }) => b) : [el('span', 'crtd-dim', NOBODY_TO_WRITE_TO)]));
-    }
-    for (const { key, b } of all) press(b, key === to?.key);
-  }
   return {
     file: [head, anew],
     left: [pane('WHOM IS IT FOR', list)],
     sheet,
     refresh() {
-      const draft = letterDraft();
+      let draft = letterDraft();
+      const to = showPeople(draft.to);
+      // (They go by another name since.)
+      if (to?.name !== draft.to?.name) keepLetter(draft = { ...draft, to });
       if (document.activeElement !== text && text.value !== draft.text) text.value = draft.text;
       head.textContent = draft.to ? `A LETTER FOR ${draft.to.name.toUpperCase()}` : 'A LETTER';
-      showPeople(draft.to);
       foot.textContent = letterWords(draft, letterNow() !== null);
     },
     unmount() {},

@@ -7,12 +7,14 @@ import { beforeEach, expect, it, vi } from 'vitest';
 vi.mock('./identity', () => ({ getPlayerId: () => 'Ann', getPlayerName: () => 'Ann' }));
 vi.mock('./keypair', () => ({ getIdentityPub: () => 'ann-key', hasStoredIdentity: () => true }));
 
+import { PAPER } from './bookKinds';
 import type { CrtScreenSurface } from './crtDeskScreen';
-import { pageWords, paintTypeOnTube, printMs, printerWords, thingWords, volumeWords } from './crtTypeApp';
+import { nowWhat, pageWords, paintTypeOnTube, printMs, printerWords, takesOf, thingWords, volumeWords } from './crtTypeApp';
 import { KNITS } from './knitTestKit';
 import { thingKey } from './recipeBook';
 import { pickThing, recipeDraft, writeDown } from './recipeWriting';
 import { VOLUMES } from './books';
+import { ALL_SHEETS, stripOf } from './typeSheets';
 import { callIt, manuscript, writeOn } from './writingHere';
 import { noteFound } from './yarnsFound';
 
@@ -79,4 +81,18 @@ it('the tube in the room has the page and the bar, inside its window', () => {
   paintTypeOnTube(surface, rect);
   expect(boxes.length - few).toBeGreaterThan(few * 3);
   for (const [x, y, w, h] of boxes) expect(x >= rect.x && y >= rect.y && x + w <= rect.x + rect.w && y + h <= rect.y + rect.h, `${[x, y, w, h]}`).toBe(true);
+});
+
+it('says of every single sheet what there is to do with it, and how many come out at once', () => {
+  const by = { key: 'ann-key', name: 'Ann' };
+  const poster = { what: 'poster', title: 'X', ink: 'black', look: 'plain', by } as const;
+  const ticket = { what: 'ticket', good: 'party', title: 'X', ink: 'rust', day: 20_819, by, sig: 'x'.repeat(86) } as const;
+  const card = { what: 'bizcard', ink: 'black', by, sig: 'x'.repeat(86) } as const;
+  expect([nowWhat(poster, 1), nowWhat(poster, 5), nowWhat(ticket, 5), nowWhat(card, 1)]).toEqual([
+    'PRINTED. IT IS IN YOUR PACK: HANG IT UP FROM THE PACK PAGE OF YOUR PHONE', 'PRINTED. ALL 5 ARE IN YOUR PACK: HANG THEM UP FROM THE PACK PAGE OF YOUR PHONE',
+    'PRINTED. 25 TICKETS ARE IN YOUR PACK, TO GIVE AWAY OR TO SWAP', 'PRINTED. 5 CARDS ARE IN YOUR PACK, TO GIVE AWAY',
+  ]);
+  expect([takesOf(poster), takesOf(ticket), takesOf(card), stripOf(poster), stripOf(ticket)]).toEqual([{ [PAPER]: 1 }, { [PAPER]: 1, iron: 1 }, { [PAPER]: 1 }, 1, 5]);
+  // (A page that says nothing would be a button that nobody understands.)
+  for (const [, { button, called, then }] of ALL_SHEETS) expect([button, called, then].every((words) => words !== '' && words === words.toUpperCase())).toBe(true);
 });

@@ -175,7 +175,7 @@ describe('what there is to say of it', () => {
     const [mine, off] = [{ kind: race, poster, copies: 2 }, { id: 'poster-x', kind: moon, poster: { ...poster, title: 'To the moon' } }];
     const more = { looks: '', now: 0 } as const;
     const part = postersPart({ own: [mine], down: [off], hangs: true, ...more });
-    expect(words(part)).toBe('🖼️ POSTERS AND NEWSPAPERS Race &lt;night&gt; · 2 COPIES by Ann LOOK AT IT HANG IT UP To the moon by Ann It was taken off the wall here. LOOK AT IT HANG IT UP AGAIN TAKE IT');
+    expect(words(part)).toBe('🖼️ FOR A WALL Race &lt;night&gt; · 2 COPIES by Ann LOOK AT IT HANG IT UP To the moon by Ann It was taken off the wall here. LOOK AT IT HANG IT UP AGAIN TAKE IT');
     expect([...part.matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what)).toEqual([`look:${race}`, `hang:${race}`, `look:${moon}`, 'rehang:poster-x', 'unhang:poster-x']);
     expect(words(postersPart({ own: [mine], down: [off], hangs: false, ...more }))).toMatch(/by Ann LOOK AT IT To the moon by Ann It was taken off the wall here\. LOOK AT IT TAKE IT They are hung up by who may edit the room\.$/);
     expect(postersPart({ own: [], down: [], hangs: true, ...more })).toBe('');

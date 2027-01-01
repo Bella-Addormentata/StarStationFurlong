@@ -18299,6 +18299,17 @@ ${err.toString()}`);
     return big || small || picture || month ? { what, title: big, ...small && { line: small }, ink: inked, look: looks, ...picture !== void 0 && { picture }, ...month !== void 0 && { month }, by: who } : null;
   }
 
+  // src/cards.ts
+  var MAX_TRADE = 32;
+  var MAX_CARD_LINE = 64;
+  function asCard(value) {
+    const { what, by, title, line, ink, sig } = value ?? {};
+    if (what !== "bizcard") return null;
+    const [who, inked, does, more] = [asNamed(by), INKS.find((one) => one === ink), peerName(title, MAX_TRADE, ""), peerName(line, MAX_CARD_LINE, "")];
+    if (!who || !inked || typeof sig !== "string" || !/^[\w-]{86}$/.test(sig)) return null;
+    return { what, by: who, ...does && { title: does }, ...more && { line: more }, ink: inked, sig };
+  }
+
   // src/news.ts
   var MAX_PAPER = 28;
   var MAX_HEAD = 60;
@@ -18316,6 +18327,22 @@ ${err.toString()}`);
     if (!who || !name || !over || !sells || !brings || picture !== void 0 && !isPicture(picture)) return null;
     if (!isPrintDay(day)) return null;
     return { what, title: name, head: over, ...tells && { story: tells }, ...picture !== void 0 && { picture }, day, market: sells, jobs: brings, by: who };
+  }
+
+  // src/diplomas.ts
+  var DEGREES = [
+    { level: 25, name: "APPRENTICE" },
+    { level: 50, name: "CRAFTER" },
+    { level: 75, name: "EXPERT" },
+    { level: 100, name: "MASTER" }
+  ];
+  function asDiploma(value) {
+    const { what, to, skill, level, by, of, ink, day, sig } = value ?? {};
+    if (what !== "diploma") return null;
+    const [whom, who, on, is, inked] = [asNamed(to), asNamed(by), SKILLS.find((one) => one.skill === skill)?.skill, DEGREES.find((one) => one.level === level)?.level, INKS.find((one) => one === ink)];
+    if (!whom || !who || whom.key === who.key || !on || !is || !inked || !isPrintDay(day)) return null;
+    if (!Number.isInteger(of) || of < is || of > TOP || typeof sig !== "string" || !/^[\w-]{86}$/.test(sig)) return null;
+    return { what, to: whom, skill: on, level: is, by: who, of, ink: inked, day, sig };
   }
 
   // src/letters.ts
@@ -18384,6 +18411,26 @@ ${err.toString()}`);
     return [0, 1, 2, 3].filter((no) => counts2[no] > 0).sort((a, b) => counts2[b] - counts2[a]).map((no) => yarnLook(knit.yarns[no]).color);
   }
 
+  // src/tickets.ts
+  var GOOD_FOR = [
+    { good: "party", name: "A PARTY", icon: "\u{1F389}", says: "ADMIT ONE" },
+    { good: "ride", name: "A RIDE", icon: "\u{1F680}", says: "GOOD FOR ONE RIDE" },
+    { good: "drink", name: "A DRINK", icon: "\u{1F964}", says: "GOOD FOR ONE DRINK" },
+    { good: "thing", name: "SOMETHING ELSE", icon: "\u{1F381}", says: "GOOD FOR ONE" }
+  ];
+  var MAX_TICKET = 26;
+  var MAX_TICKET_LINE = 48;
+  function asTicket(value) {
+    const { what, good, title, line, ink, day, by, sig, punched } = value ?? {};
+    if (what !== "ticket") return null;
+    const [who, is, inked, name, more] = [asNamed(by), GOOD_FOR.find((one) => one.good === good), INKS.find((one) => one === ink), peerName(title, MAX_TICKET, ""), peerName(line, MAX_TICKET_LINE, "")];
+    if (!who || !is || !inked || !name || !isPrintDay(day) || typeof sig !== "string" || !/^[\w-]{86}$/.test(sig)) return null;
+    const { who: guest, day: then } = punched ?? {};
+    const came = punched === void 0 ? void 0 : asNamed(guest);
+    if (came === null || came && !isPrintDay(then)) return null;
+    return { what, good: is.good, title: name, ...more && { line: more }, ink: inked, day, by: who, sig, ...came && { punched: { who: came, day: then } } };
+  }
+
   // src/books.ts
   var VOLUMES = [
     { vol: 1, from: 0, to: 25, hours: 2, paper: 1 },
@@ -18413,9 +18460,9 @@ ${err.toString()}`);
     if (!Number.isInteger(to) || to < volume.from + LEAST_LEVELS || to > volume.to) return null;
     return { what, skill: on, vol: volume.vol, to, title: asTitle(title, { what, skill: on, vol: volume.vol }), by: who, ...bound && { cover: bound } };
   }
-  var isSheet = (print2) => print2.what === "poster" || print2.what === "news";
-  var isSlip = (print2) => print2.what === "letter";
-  var asPrint = (value) => asPoster(value) ?? asNews(value) ?? asLetter(value) ?? asBook(value);
+  var isSheet = (print2) => print2.what === "poster" || print2.what === "news" || print2.what === "diploma";
+  var isSlip = (print2) => print2.what === "letter" || print2.what === "ticket" || print2.what === "bizcard";
+  var asPrint = (value) => asPoster(value) ?? asNews(value) ?? asLetter(value) ?? asTicket(value) ?? asDiploma(value) ?? asCard(value) ?? asBook(value);
   var known3 = /* @__PURE__ */ new Map();
   var LETTERS3 = "abcdefghijklmnopqrstuvwxyz";
   function wordFor(text3) {
@@ -18429,7 +18476,7 @@ ${err.toString()}`);
     return Array.isArray(value) ? value.map((is) => inOrder(is, deep + 1)) : typeof value === "object" && value !== null ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : 1).map(([name, is]) => [name, inOrder(is, deep + 1)])) : value;
   }
   function nameFor2(print2) {
-    if (isSlip(print2)) return nameOfAny(print2);
+    if (isSlip(print2) || print2.what === "diploma") return nameOfAny(print2);
     const { what, title, by } = print2;
     const cover = isSheet(print2) ? void 0 : print2.cover;
     const about = print2.what === "skill" ? [print2.skill, print2.vol, print2.to] : print2.what === "recipes" ? [print2.things] : print2.what === "news" ? [print2.head, print2.story, print2.picture, print2.day, print2.market, print2.jobs] : [print2.line, print2.ink, print2.look, print2.picture, ...print2.month === void 0 ? [] : [print2.month]];
@@ -18441,6 +18488,11 @@ ${err.toString()}`);
     if (print2.what === "poster") callSheet(kind, print2.month === void 0 ? "poster" : "calendar", print2.title || print2.line || "", dyeOf(print2.ink).colors.normal);
     else if (print2.what === "news") callSheet(kind, "newspaper", print2.title, dyeOf("black").colors.pale);
     else if (print2.what === "letter") callSlip(kind, `letter for ${print2.to.name}`, `letters for ${print2.to.name}`, WAX);
+    else if (print2.what === "ticket") {
+      const is = `${print2.punched ? "punched " : ""}ticket`;
+      callSlip(kind, `${is} \u201C${print2.title}\u201D`, `${is}s \u201C${print2.title}\u201D`, dyeOf(print2.ink).colors.normal);
+    } else if (print2.what === "diploma") callSlip(kind, `diploma for ${print2.to.name}`, `diplomas for ${print2.to.name}`, dyeOf(print2.ink).colors.normal);
+    else if (print2.what === "bizcard") callSlip(kind, `card of ${print2.by.name}`, `cards of ${print2.by.name}`, dyeOf(print2.ink).colors.normal);
     else callPrint(kind, print2.title, coverColors(print2)[0]);
   }
   function learnPrint(kind, value) {
@@ -18453,7 +18505,7 @@ ${err.toString()}`);
     return true;
   }
   var later = /* @__PURE__ */ new Map();
-  var WHATS = ["skill", "recipes", "poster", "news", "letter"];
+  var WHATS = ["skill", "recipes", "poster", "news", "letter", "ticket", "diploma", "bizcard"];
   var MOST_LATER = 2e4;
   function learnLater(kind, value) {
     const what = value?.what;
