@@ -8,7 +8,7 @@ import { isPages, type PageKind } from './bookKinds';
 import { letterWords } from './crtLetter';
 import { ENVELOPE, paintEnvelope } from './letterPaint';
 import { lettersPart, postRefusal, signedWords, type OwnLetter } from './letterPanel';
-import { MAX_LETTER, MOST_ROWS, asLetter, textOf, writtenIn, type Letter } from './letters';
+import { MAX_LETTER, asLetter, textOf, writtenIn, type Letter } from './letters';
 import { peerText } from './peerName';
 
 const NOW = Date.UTC(2027, 0, 1, 12);
@@ -72,6 +72,8 @@ describe('a letter from Ann to Bo', () => {
     expect(opens({ ...letter, by: cy.me })).toBeNull();
     const at = letter.sealed.length - 9;
     expect(opens({ ...letter, sealed: `${letter.sealed.slice(0, at)}${letter.sealed[at] === 'A' ? 'B' : 'A'}${letter.sealed.slice(at + 1)}` })).toBeNull();
+    // A genuine one under another name opens, but that is not what she signed.
+    expect(opens({ ...letter, by: { ...letter.by, name: 'Dee' } })).toEqual({ text: TEXT, day: 20_819, signed: false });
     // And writes one that says that it is from Ann: sealed like any, but Cy has not her key.
     const { sealTo } = await import('./sealTo');
     const { sealedFor } = await import('./letters');
@@ -114,8 +116,8 @@ it('a record of one is only what makes sense', () => {
 it('the longest letter there can be fits into an envelope', async () => {
   const bo = await game('Bo');
   const ann = await game('Ann');
-  for (const sign of ['🦊', '"', 'x']) {
-    const text = Array.from({ length: MAX_LETTER }, () => sign).join('');
+  for (const sign of ['🦊', '"', 'x', 'x\n']) {
+    const text = Array.from({ length: MAX_LETTER }, () => sign).join('').slice(0, sign === '🦊' ? undefined : MAX_LETTER).trim();
     const letter = ann.letterNow({ to: bo.me, text }, NOW)!;
     who = 'Bo';
     expect(bo.openLetter(bo.kindOfPrint(letter) as PageKind)).toMatchObject({ text, signed: true });
@@ -124,10 +126,10 @@ it('the longest letter there can be fits into an envelope', async () => {
 });
 
 it('words in lines are as they were written, but for what can’t be seen', () => {
-  expect(peerText('  Hi \r\n\r\n\r\n\n there\u0000\tyou \n', 99, 9)).toBe('Hi\n\nthere you');
-  expect([peerText('a\nb\nc', 99, 2), peerText('abcdef', 3, 9), peerText(7, 9, 9), peerText(' \n ', 9, 9), peerText('👩\u200d🚀 \u202eevil', 99, 9)]).toEqual(['a\nb', 'abc', '', '', '👩\u200d🚀 evil']);
+  expect(peerText('  Hi \r\n\r\n\r\n\n there\u0000\tyou \n', 99)).toBe('Hi\n\nthere you');
+  expect([peerText('a\nb\nc', 4), peerText('abcdef', 3), peerText(7, 9), peerText(' \n ', 9), peerText('👩\u200d🚀 \u202eevil', 99)]).toEqual(['a\nb', 'abc', '', '', '👩\u200d🚀 evil']);
   const wild = '\n\n a \n\n\n\n b\u200b \n';
-  expect(peerText(peerText(wild, 99, MOST_ROWS), 99, MOST_ROWS)).toBe(peerText(wild, 99, MOST_ROWS));
+  expect(peerText(peerText(wild, 99), 99)).toBe(peerText(wild, 99));
 });
 
 it('what a game doesn’t know yet it takes along for those who do, and nobody can put another thing there', async () => {
@@ -150,6 +152,10 @@ it('what a game doesn’t know yet it takes along for those who do, and nobody c
   const doc = new Y.Doc();
   ann.tellBooksTo(doc, [kind]);
   expect(doc.getMap('books').toJSON()).toEqual({ [kind]: sheet });
+  // Nothing that would bring a game down: one that goes too deep, or can't be written down at all.
+  let deep: unknown = 1;
+  for (let i = 0; i < 3_900; i++) deep = [deep];
+  for (const wrong of [{ what: 'x', deep }, { what: 'x', big: 1n }, { what: 'x', long: 'x'.repeat(21_000) }]) expect(ann.learnPrint('pageaaaaaaaaaaaa', wrong)).toBe(false);
   // What it does know makes sense, or it is nothing.
   expect(ann.learnPrint(kind, { what: 'letter' })).toBe(true);
   expect(ann.learnPrint('pageaaaaaaaaaaaa', { what: 'letter' })).toBe(false);
@@ -159,7 +165,7 @@ describe('in words', () => {
   const [bo, ann] = [{ key: 'bo-key', name: 'Bo <b>' }, { key: 'ann-key', name: 'Ann' }];
   const letter: Letter = { what: 'letter', to: bo, sealed: 'x'.repeat(200), by: ann };
   const kind = 'pageabcdefghijkl' as PageKind;
-  const own = (over: Partial<OwnLetter> = {}): OwnLetter => ({ kind, letter, copies: 1, mine: false, known: true, here: false, ...over });
+  const own = (over: Partial<OwnLetter> = {}): OwnLetter => ({ kind, letter, copies: 1, mine: false, known: null, here: false, ...over });
   const says = (one: OwnLetter, refused = ''): string => lettersPart([one], refused).replace(/<style.*?<\/style>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
   it('TYPE says for whom it is, and that only those can open it', () => {
@@ -172,16 +178,17 @@ describe('in words', () => {
     expect(lettersPart([], 'x')).toBe('');
     expect(says(own())).toBe(' ✉️ LETTERS A letter for Bo &lt;b&gt; From Ann. Only Bo &lt;b&gt; can open it. PUT IT IN A CRATE FOR BO &lt;B&gt; Send the crate to the station where they are, and say what whoever brings it gets. Or take it there yourself. ');
     expect(says(own({ here: true }), 'No')).toContain('GIVE IT TO BO &lt;B&gt; No');
-    const mine = own({ mine: true, letter: { ...letter, to: ann, by: bo } });
+    // (Bo may write another name on it.)
+    const mine = own({ mine: true, known: 'Bobby <i>', letter: { ...letter, to: ann, by: bo } });
     expect(says(mine)).toBe(' ✉️ LETTERS A letter for you It says that it is from Bo &lt;b&gt;. OPEN IT ');
     const open = says({ ...mine, open: { is: { text: 'Hi <i>\nyou', day: 20_819, signed: true } } });
-    expect(open).toContain('PUT IT AWAY JANUARY 1, 2027 Hi &lt;i&gt; you ✓ Signed by Bo &lt;b&gt;, whom you know.');
+    expect(open).toContain('PUT IT AWAY JANUARY 1, 2027 Hi &lt;i&gt; you ✓ Signed by Bobby &lt;i&gt;, whom you know.');
     expect(says({ ...mine, open: { is: null } })).toContain('What is in it makes no sense');
   });
 
   it('whose word it is', () => {
-    const words = (signed: boolean, known: boolean): string => signedWords({ letter, known, open: { is: { text: 'Hi', day: 20_819, signed } } }).replace(/<[^>]+>/g, '');
-    expect([words(true, false), words(false, true)]).toEqual(['Signed by somebody who calls themselves Ann. They are not among your contacts.', 'It isn’t signed with the key of Ann, so it may not be from them.']);
+    const words = (signed: boolean, known: string | null): string => signedWords({ letter, known, open: { is: { text: 'Hi', day: 20_819, signed } } }).replace(/<[^>]+>/g, '');
+    expect([words(true, null), words(false, 'Ann')]).toEqual(['Signed by somebody who calls themselves Ann. They are not among your contacts.', 'It isn’t signed with the key of Ann, so it may not be from them.']);
     expect((['gone', 'unsaved', 'heavy', 'no floor'] as const).map(postRefusal)).toEqual(['It is not in your pack any more.', 'This browser can keep nothing, so it stays in your pack.', 'The ship can carry nothing more, not even a letter.', 'There is no free floor for a crate here.']);
   });
 

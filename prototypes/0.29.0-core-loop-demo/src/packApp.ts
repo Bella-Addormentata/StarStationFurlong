@@ -431,7 +431,7 @@ function letters(people: readonly Named[]): OwnLetter[] {
     const letter = letterIn(kind)!;
     const { to, by } = letter;
     return {
-      kind, letter, copies: pack[kind], mine: to.key === own, ...(open === kind && { open: { is: openLetter(kind) } }), known: by.key === own || getContact(by.key) !== undefined,
+      kind, letter, copies: pack[kind], mine: to.key === own, ...(open === kind && { open: { is: openLetter(kind) } }), known: by.key === own ? by.name : getContact(by.key)?.name ?? null,
       here: people.some(({ key }) => key === to.key),
     };
   });

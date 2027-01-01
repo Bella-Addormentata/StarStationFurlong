@@ -23,7 +23,6 @@ export interface Letter {
 }
 
 export const MAX_LETTER = 600;
-export const MOST_ROWS = 30;
 /** As long as the sealed text of one is: between none of the letters in it, and all of those of four bytes each. */
 const SEALED = /^[\w-]{80,4200}$/;
 
@@ -47,15 +46,16 @@ export interface Opened extends Written {
 
 /** For which letters it is sealed: for those of this key, so nobody can put it into an envelope of their own. */
 export const sealedFor = (from: string): string => `ssf-letter:v1 ${from}`;
-/** What the writer signs: all of it, and whom it is for, so that those can't pass it on as if it was for somebody else. */
-export const toSign = (from: string, to: string, { text, day }: Written): Uint8Array => new TextEncoder().encode(JSON.stringify(['ssf-letter:v1', from, to, day, text]));
+/** What the writer signs: all of it, and the envelope, so that nobody on the way puts another name on that, and who it is for can't pass it on as if it
+ *  was for somebody else. */
+export const toSign = (from: Named, to: Named, { text, day }: Written): Uint8Array => new TextEncoder().encode(JSON.stringify(['ssf-letter:v1', from.key, from.name, to.key, to.name, day, text]));
 
 export const textOf = ({ text, day }: Written, sig: string): string => JSON.stringify({ text, day, sig });
 /** What came out of an envelope. `isSigned`: is this the signature of who it is from? Null for anything that makes no sense. */
 export function writtenIn(sealed: string | null, isSigned: (written: Written, sig: string) => boolean): Opened | null {
   try {
     const { text, day, sig } = (JSON.parse(sealed ?? 'null') ?? {}) as Partial<Record<keyof Written | 'sig', unknown>>;
-    const says = peerText(text, MAX_LETTER, MOST_ROWS);
+    const says = peerText(text, MAX_LETTER);
     if (!says || !isPrintDay(day)) return null;
     return { text: says, day, signed: typeof sig === 'string' && text === says && isSigned({ text: says, day }, sig) };
   } catch {

@@ -143,8 +143,11 @@ function wordFor(text: string): string {
 /** What any record is called that has come to be one since there are letters: by all that is in it, in the order of the alphabet. So who doesn't
  *  know what it is can still tell that it is the one of that name. */
 const nameOfAny = (record: object): PageKind => `page${wordFor(JSON.stringify(inOrder(record)))}`;
-const inOrder = (value: unknown): unknown => (Array.isArray(value) ? value.map(inOrder)
-  : typeof value === 'object' && value !== null ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, is]) => [name, inOrder(is)])) : value);
+function inOrder(value: unknown, deep = 0): unknown {
+  if (deep > 12) throw new RangeError('no record goes that deep');
+  return Array.isArray(value) ? value.map((is) => inOrder(is, deep + 1))
+    : typeof value === 'object' && value !== null ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, is]) => [name, inOrder(is, deep + 1)])) : value;
+}
 
 function nameFor(print: Print): BookKind | PageKind {
   if (isSlip(print)) return nameOfAny(print);
@@ -188,10 +191,16 @@ export function learnPrint(kind: unknown, value: unknown): kind is BookKind | Pa
 const later = new Map<BookKind | PageKind, object>();
 const WHATS: ReadonlyArray<Print['what']> = ['skill', 'recipes', 'poster', 'news', 'letter'];
 /** As long as the record of one may be. */
-const MOST_LATER = 8_000;
+const MOST_LATER = 20_000;
 function learnLater(kind: BookKind | PageKind, value: unknown): boolean {
   const what = (value as { what?: unknown } | null | undefined)?.what;
-  if (typeof what !== 'string' || (WHATS as readonly string[]).includes(what) || JSON.stringify(value).length > MOST_LATER || nameOfAny(value as object) !== kind) return false;
+  if (typeof what !== 'string' || (WHATS as readonly string[]).includes(what)) return false;
+  try {
+    if (JSON.stringify(value).length > MOST_LATER || nameOfAny(value as object) !== kind) return false;
+  } catch {
+    // Nothing that can be written down.
+    return false;
+  }
   later.set(kind, value as object);
   return true;
 }

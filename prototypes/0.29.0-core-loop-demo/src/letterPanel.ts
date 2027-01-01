@@ -22,8 +22,9 @@ export interface OwnLetter {
   mine: boolean;
   /** It is open, with this in it, or null: it makes no sense… */
   open?: { is: Opened | null };
-  /** …and the writer's key is that of a contact of the player's, or their own. */
-  known: boolean;
+  /** …and what the player calls whom the writer's key is of, if that is a contact of theirs, or themselves. (Who it says on the envelope is only
+   *  what the writer says.) */
+  known: string | null;
   /** Who it is for is in this room. */
   here: boolean;
 }
@@ -35,7 +36,7 @@ const page = ({ text, day }: Opened): string => `<div style="padding:12px 14px; 
 export function signedWords({ letter: { by }, open, known }: Pick<OwnLetter, 'letter' | 'open' | 'known'>): string {
   const name = esc(by.name);
   if (!open?.is?.signed) return panelLine(`It isn’t signed with the key of ${name}, so it may not be from them.`, PANEL_BAD);
-  return known ? panelLine(`✓ Signed by ${name}, whom you know.`, 'color:#2fe6a0;') : panelLine(`Signed by somebody who calls themselves ${name}. They are not among your contacts.`);
+  return known !== null ? panelLine(`✓ Signed by ${esc(known)}, whom you know.`, 'color:#2fe6a0;') : panelLine(`Signed by somebody who calls themselves ${name}. They are not among your contacts.`);
 }
 
 function row(one: OwnLetter): string {

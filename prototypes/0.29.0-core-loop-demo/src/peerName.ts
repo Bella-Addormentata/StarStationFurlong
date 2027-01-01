@@ -7,11 +7,10 @@ export function peerName(value: unknown, most: number, fallback: string): string
   return [...line].slice(0, most).join('').trim() || fallback;
 }
 
-/** …and something longer that they wrote, in `rows` lines at most, none of them empty after another empty one; '' for nothing.
- *  (Of what can't be seen only what joins letters, or keeps them apart, stays.) */
-export function peerText(value: unknown, most: number, rows: number): string {
+/** …and something longer that they wrote, in lines, none of them empty after another empty one; '' for nothing. (Of what can't be seen only
+ *  what joins letters, or keeps them apart, stays.) */
+export function peerText(value: unknown, most: number): string {
   if (typeof value !== 'string') return '';
   const lines = value.slice(0, 4 * most).split(/\r\n|[\r\n]/).map((line) => line.replace(/(?![\u200c\u200d])[\p{C}\s]+/gu, ' ').trim());
-  const all = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim().split('\n').slice(0, rows).join('\n');
-  return [...all].slice(0, most).join('').trim();
+  return [...lines.join('\n').replace(/\n{3,}/g, '\n\n').trim()].slice(0, most).join('').trim();
 }

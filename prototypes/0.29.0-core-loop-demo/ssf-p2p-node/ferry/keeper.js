@@ -18407,7 +18407,10 @@ ${err.toString()}`);
     return word2;
   }
   var nameOfAny = (record) => `page${wordFor(JSON.stringify(inOrder(record)))}`;
-  var inOrder = (value) => Array.isArray(value) ? value.map(inOrder) : typeof value === "object" && value !== null ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : 1).map(([name, is]) => [name, inOrder(is)])) : value;
+  function inOrder(value, deep = 0) {
+    if (deep > 12) throw new RangeError("no record goes that deep");
+    return Array.isArray(value) ? value.map((is) => inOrder(is, deep + 1)) : typeof value === "object" && value !== null ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : 1).map(([name, is]) => [name, inOrder(is, deep + 1)])) : value;
+  }
   function nameFor2(print2) {
     if (isSlip(print2)) return nameOfAny(print2);
     const { what, title, by } = print2;
@@ -18434,10 +18437,15 @@ ${err.toString()}`);
   }
   var later = /* @__PURE__ */ new Map();
   var WHATS = ["skill", "recipes", "poster", "news", "letter"];
-  var MOST_LATER = 8e3;
+  var MOST_LATER = 2e4;
   function learnLater(kind, value) {
     const what = value?.what;
-    if (typeof what !== "string" || WHATS.includes(what) || JSON.stringify(value).length > MOST_LATER || nameOfAny(value) !== kind) return false;
+    if (typeof what !== "string" || WHATS.includes(what)) return false;
+    try {
+      if (JSON.stringify(value).length > MOST_LATER || nameOfAny(value) !== kind) return false;
+    } catch {
+      return false;
+    }
     later.set(kind, value);
     return true;
   }

@@ -12,7 +12,7 @@ import { asNamed, type CrateLabel, type Named } from './crates';
 import { writeCrate } from './cratesDoc';
 import { inTurn, me, newName, whereToStand, writeMove, type FindSpot } from './cratesHere';
 import { getIdentityPub, openedByIdentity, signIdentity, verifyIdentity } from './keypair';
-import { MAX_LETTER, MOST_ROWS, asLetter, sealedFor, textOf, toSign, writtenIn, type Letter, type Opened } from './letters';
+import { MAX_LETTER, asLetter, sealedFor, textOf, toSign, writtenIn, type Letter, type Opened } from './letters';
 import { buildRoomId } from './moduleBuildDoc';
 import { noOre, printsIn } from './ore';
 import { readPack } from './orePack';
@@ -48,12 +48,12 @@ export function keepLetter(draft: LetterDraft): boolean {
 let last: { of: string; is: Letter | null } | null = null;
 /** It sealed, as it would be printed now; null for as long as nothing is on it, or it is for nobody. */
 export function letterNow(draft = letterDraft(), now = Date.now()): Letter | null {
-  const [by, day, text] = [me(), rockDay(now), peerText(draft.text, MAX_LETTER, MOST_ROWS)];
+  const [by, day, text] = [me(), rockDay(now), peerText(draft.text, MAX_LETTER)];
   const of = JSON.stringify([by, draft.to, day, text]);
   // (To seal it takes a moment, and comes out in another way each time.)
   if (last?.of !== of) {
     const [to, written] = [draft.to, { text, day }];
-    const sealed = to && text ? sealTo(to.key, textOf(written, signIdentity(toSign(by.key, to.key, written))), sealedFor(by.key)) : null;
+    const sealed = to && text ? sealTo(to.key, textOf(written, signIdentity(toSign(by, to, written))), sealedFor(by.key)) : null;
     last = { of, is: asLetter({ what: 'letter', to, sealed, by }) };
   }
   return last!.is;
@@ -66,7 +66,7 @@ export function openLetter(kind: PageKind): Opened | null {
   if (!letter || letter.to.key !== getIdentityPub()) return null;
   if (!opened.has(kind)) {
     const { by, to, sealed } = letter;
-    opened.set(kind, writtenIn(openedByIdentity(sealed, sealedFor(by.key)), (written, sig) => verifyIdentity(by.key, toSign(by.key, to.key, written), sig)));
+    opened.set(kind, writtenIn(openedByIdentity(sealed, sealedFor(by.key)), (written, sig) => verifyIdentity(by.key, toSign(by, to, written), sig)));
   }
   return opened.get(kind)!;
 }
