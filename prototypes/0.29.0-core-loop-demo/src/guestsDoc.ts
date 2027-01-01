@@ -50,11 +50,15 @@ export const entriesIn = (book: PageKind): Array<[string, Entry]> => [...(guests
   return entry ? [[key, entry]] : [];
 });
 
-/** Write this one down, and take these out, all at once; and what is in no book at all. */
+/** Every book that something was written in here, whether it hangs here now or not. */
+export const booksHere = (): PageKind[] => [...new Set([...(guestsMap()?.keys() ?? [])].map(bookOf))].filter(isPages);
+
+/** Write this one down, and take these out, all at once; and what is in no book at all, or no record of anything. */
 export function noteEntries(put: ReadonlyArray<readonly [string, Entry]>, out: readonly string[]): void {
   const map = guestsMap();
   if (!map) return;
-  const lost = [...map.keys()].filter((key) => !isPages(bookOf(key)));
+  const lost = [...map.entries()].filter(([key, raw]) => !isPages(bookOf(key)) || !raw || typeof raw !== 'object').map(([key]) => key);
+  if (put.length + out.length + lost.length === 0) return;
   bound!.doc.transact(() => {
     for (const key of [...out, ...lost]) map.delete(key);
     for (const [key, entry] of put) {

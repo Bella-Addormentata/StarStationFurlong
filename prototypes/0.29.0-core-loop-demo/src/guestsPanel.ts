@@ -51,7 +51,7 @@ export function guestsListHtml({ crate, entries, me, edits, sure, refused, now }
 }
 
 const COMING = 'This room is still coming in: try again in a moment.';
-export const writeRefusal = (why: NonNullable<ReturnType<typeof writeIn>>): string => (why === 'coming' ? COMING : 'Write something first.');
+export const writeRefusal = (why: NonNullable<ReturnType<typeof writeIn>>): string => (why === 'coming' ? COMING : why === 'late' ? 'The book is full of what others wrote later than that. Is the clock of your computer right?' : 'Write something first.');
 export const tearRefusal = (why: NonNullable<ReturnType<typeof tearOut>>): string => (why === 'coming' ? COMING : 'Only who wrote it, or may edit this room, can tear it out.');
 
 /** What whoever hung it up is told. */

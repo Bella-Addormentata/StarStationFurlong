@@ -26,7 +26,7 @@ import { MAX_ENTRY, MOST_ENTRIES, PLAIN_GUESTS, asEntry, asGuestBook, entryBytes
 import { GUESTS, NAMES, paintGuestBook } from './guestPaint';
 import { bindGuestsDoc, isReading } from './guestsDoc';
 import { guestBookIn, guestsDraft, guestsNow, guestsOf, guestsSaid, keepGuests, noteSeen, ownToday, pagesOn, tearOut, tendGuests, writeIn } from './guestsHere';
-import { guestsHeadHtml, guestsListHtml, newGuestsWords, roomLeft } from './guestsPanel';
+import { guestsHeadHtml, guestsListHtml, newGuestsWords, roomLeft, writeRefusal } from './guestsPanel';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { noOre, type SomeOre } from './ore';
 import { rockDay } from './oreRocks';
@@ -178,6 +178,38 @@ describe('in a room', () => {
     expect([guestsOf(kind, now).length, guestsOf(kind, now)[0].text, await checked(kind, now), guestsOf(kind, now)[0].text, guestsOf(kind, now + DAY)[0].text, doc.getMap('guests').size]).toEqual([
       MOST_ENTRIES, `No. ${MOST_ENTRIES + 2}`, MOST_ENTRIES, `No. ${MOST_ENTRIES + 2}`, 'From tomorrow', MOST_ENTRIES + 1,
     ]);
+  });
+
+  it('what two wrote in the last place at the same time is no more than it holds either, and nobody sees the rest later', async () => {
+    const doc = enter(new Y.Doc(), 'full');
+    for (let i = 0; i < MOST_ENTRIES - 1; i++) writes({ key: `guest-${i}`, name: `Guest ${i}` }, `No. ${i}`, NOW + i * 1_000);
+    const now = NOW + MOST_ENTRIES * 1_000;
+    const elsewhere = new Y.Doc();
+    Y.applyUpdate(elsewhere, Y.encodeStateAsUpdate(doc));
+    writes(bo, 'Me first', now);
+    enter(elsewhere, 'full');
+    await checked(kind, now);
+    writes(cy, 'No, me', now + 1);
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(elsewhere));
+    enter(doc, 'full');
+    const map = doc.getMap('guests');
+    map.set(`${kind}:1:x`, 7);
+    map.set('x', { y: 1 });
+    expect(map.size).toBe(MOST_ENTRIES + 3);
+    // (Once a second, and as soon as the signatures of all are looked at.)
+    for (let i = 0; i < 4; i++) {
+      tendGuests(now + 2);
+      await checked(kind, now + 2);
+    }
+    expect([map.size, guestsOf(kind, now + 2).length, stands(now + 2).slice(0, 2), stands(now + 2).at(-1)]).toEqual([MOST_ENTRIES, MOST_ENTRIES, ['Cy: No, me', 'Bo <b>: Me first'], 'Guest 1: No. 1']);
+    play(ann);
+    tearOut(kind, guestsOf(kind, now + 2)[5].key, true, now + 2);
+    expect(stands(now + 2).at(-1)).toBe('Guest 1: No. 1');
+    // Whose clock is slow doesn't push out what is newer than theirs.
+    writes({ key: 'dee-key', name: 'Dee' }, 'Full again', now + 3);
+    const before = stands(now + 3);
+    expect([writes({ key: 'eve-key', name: 'Eve' }, 'I am late', NOW - 60_000), stands(now + 3)]).toEqual(['late', before]);
+    expect(writeRefusal('late')).toContain('clock');
   });
 
   it('it hangs on its ledge, and what is written in it is there again once it hangs there again', async () => {

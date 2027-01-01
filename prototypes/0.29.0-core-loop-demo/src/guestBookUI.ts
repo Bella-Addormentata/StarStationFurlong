@@ -11,14 +11,16 @@ import { me } from './cratesHere';
 import type { DeviceUI } from './devices';
 import { MAX_ENTRY } from './guestBook';
 import { guestsHeadHtml, guestsListHtml, roomLeft, tearRefusal, writeRefusal } from './guestsPanel';
+import { guestsRoom } from './guestsDoc';
 import { guestBookIn, guestsOf, guestsSaid, noteSeen, ownToday, tearOut, writeIn } from './guestsHere';
 import { PANEL_CSS, panelButton, showLive } from './machinePanel';
 import type { PosterUIDeps } from './posterUI';
 import { downRefusal, posterAwayWords } from './posterPanel';
 import { posterAt, takeDown } from './postersHere';
 
-/** What they began to write in one, and haven't put in it yet. */
+/** What they began to write in one, and haven't put in it yet: the same book in another room is another one. */
 const begun = new Map<string, string>();
+const draftOf = (kind: PageKind): string => `${guestsRoom()} ${kind}`;
 /** So long they have to press for the second time, ms. */
 const SURE_MS = 5_000;
 
@@ -38,7 +40,7 @@ export function createGuestBookUI({ itemId, editsRoom, done }: PosterUIDeps): De
       const book = (): PageKind | null => at()?.kind ?? null;
       const field = mountWriting('What you write in it', MAX_ENTRY, (text) => {
         const kind = book();
-        if (kind) begun.set(kind, text);
+        if (kind) begun.set(draftOf(kind), text);
         shows.forEach((show) => show());
       }, () => (document.activeElement as HTMLElement | null)?.blur());
       field.text.rows = 3;
@@ -49,12 +51,14 @@ export function createGuestBookUI({ itemId, editsRoom, done }: PosterUIDeps): De
       form.append(field.text, under);
       // (A click next to a button, or into the field, is none on the room: that would end it.)
       panel.addEventListener('click', (e) => e.stopPropagation());
+      // (From one button here to the next, and back to the field: elsewhere this key is the phone's.)
+      panel.addEventListener('keydown', (e) => { if (e.key === 'Tab') e.stopPropagation(); });
       panel.append(head, form, list);
       host.appendChild(panel);
       /** What they began to write, or else what they wrote in it today. */
       const fill = (anyway = false): void => {
         const kind = book();
-        if (kind) field.show(begun.get(kind) ?? ownToday(kind)?.text ?? '', anyway);
+        if (kind) field.show(begun.get(draftOf(kind)) ?? ownToday(kind)?.text ?? '', anyway);
       };
       let said = '';
       // (What book that is, and what stands in it, may be on its way here for a while yet.)
@@ -84,7 +88,7 @@ export function createGuestBookUI({ itemId, editsRoom, done }: PosterUIDeps): De
             const why = writeIn(kind, field.text.value);
             refused = why ? writeRefusal(why) : '';
             if (why) return;
-            begun.delete(kind);
+            begun.delete(draftOf(kind));
             fill(true);
           },
         }),

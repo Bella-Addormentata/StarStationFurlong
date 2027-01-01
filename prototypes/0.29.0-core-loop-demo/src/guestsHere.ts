@@ -15,7 +15,7 @@ import { crates } from './cratesDoc';
 import { isMine, me } from './cratesHere';
 import { roomStateHere } from './croupier';
 import { MAX_GUESTS, MOST_ENTRIES, asEntry, asGuestBook, entryBytes, entryKey, type Entry, type GuestBook } from './guestBook';
-import { entriesIn, guestsChanged, guestsRoom, noteEntries } from './guestsDoc';
+import { booksHere, entriesIn, guestsChanged, guestsRoom, isReading, noteEntries } from './guestsDoc';
 import { hash53 } from './hash53';
 import { keepDraft, keptDraft, keptWords } from './keptDraft';
 import { getIdentityPub, signIdentity } from './keypair';
@@ -53,6 +53,7 @@ const SKEW = 10 * 60_000;
 const LATER_MS = 30_000;
 
 export interface Written extends Entry { key: string }
+const lastFirst = (a: Written, b: Written): number => b.at - a.at || (a.key < b.key ? -1 : 1);
 interface Read { all: Written[]; spare: string[] }
 let read: { of: string; books: Map<string, Read> } | null = null;
 /** What stands in that one, the last first; `spare`: and what nobody sees of it, as there is so much that is newer. */
@@ -61,7 +62,7 @@ function look(book: PageKind, now: number): Read {
   if (read?.of !== of) read = { of, books: new Map() };
   let is = read.books.get(book);
   if (!is) {
-    const found = entriesIn(book).filter(([, { at }]) => at <= now + SKEW).map(([key, entry]): Written => ({ ...entry, key })).sort((a, b) => b.at - a.at || (a.key < b.key ? -1 : 1));
+    const found = entriesIn(book).filter(([, { at }]) => at <= now + SKEW).map(([key, entry]): Written => ({ ...entry, key })).sort(lastFirst);
     // (Of what was not there before, the signatures are looked at from now on: then it is read anew.)
     is = { all: found.slice(0, MOST_ENTRIES), spare: found.slice(MOST_ENTRIES).map(({ key }) => key) };
     read.books.set(book, is);
@@ -81,8 +82,8 @@ export function pagesOn(ore: OreCount | undefined, now = Date.now()): { book: Gu
 export const ownToday = (book: PageKind, now = Date.now()): Written | null =>
   look(book, now).all.find(({ by, at }) => by.key === getIdentityPub() && rockDay(at) === rockDay(now)) ?? null;
 
-/** Write that in it, in place of what they wrote there today. */
-export function writeIn(book: PageKind, text: string, now = Date.now()): 'coming' | 'nothing' | null {
+/** Write that in it, in place of what they wrote there today. 'late': by this clock it would be older than all that a full book holds. */
+export function writeIn(book: PageKind, text: string, now = Date.now()): 'coming' | 'nothing' | 'late' | null {
   const room = guestsRoom();
   if (!roomStateHere() || room === '') return 'coming';
   const plain = asEntry({ text, by: me(), at: now, sig: UNSIGNED });
@@ -91,9 +92,21 @@ export function writeIn(book: PageKind, text: string, now = Date.now()): 'coming
   const { all, spare } = look(book, now);
   const key = entryKey(book, entry);
   // (The book is full at some time: then the oldest goes.)
-  const old = all.filter((one) => one.key !== key).slice(MOST_ENTRIES - 1).map((one) => one.key);
+  const old = [...all.filter((one) => one.key !== key), { ...entry, key }].sort(lastFirst).slice(MOST_ENTRIES).map((one) => one.key);
+  if (old.includes(key)) return 'late';
   noteEntries([[key, entry]], [...spare, ...old].filter((one) => one !== key));
   return null;
+}
+/** 🧹 What nobody ever sees goes, as soon as all that is new was looked at: what two wrote at the same time in a book that is full, and what is no entry. Or
+ *  else it would be seen again once a newer one is torn out. */
+let swept = '';
+function sweep(now: number): void {
+  const of = (): string => `${guestsChanged()} ${guestsRoom()}`;
+  if (swept === of()) return;
+  const spare = booksHere().flatMap((book) => look(book, now).spare);
+  if (isReading()) return;
+  noteEntries([], spare);
+  swept = of();
 }
 /** Tear one out: their own, or, for who may edit the room, any. */
 export function tearOut(book: PageKind, key: string, editsRoom: boolean, now = Date.now()): 'coming' | 'not yours' | null {
@@ -137,6 +150,7 @@ export interface NewGuests { title: string; who: Named[] }
 /** Once a second (main.ts): who wrote something in a book that the player hung up here, and they haven't seen it yet. They hear of each once. */
 export function tendGuests(now = Date.now()): NewGuests[] {
   if (!roomStateHere() || guestsRoom() === '') return [];
+  sweep(now);
   return crates().filter((crate) => isGuestBook(crate.id) && crate.stands && isMine(crate)).flatMap(({ ore }) => {
     const book = bookOn(ore);
     if (!book) return [];
