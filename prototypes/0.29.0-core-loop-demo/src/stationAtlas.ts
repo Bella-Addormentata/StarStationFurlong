@@ -788,7 +788,7 @@ export function noteHosesInAtlas(roomId: string, hoses: readonly HoseWord[]): vo
   const atlas = readStoredAtlas();
   const entry = ownValue(atlas, roomId);
   if (!entry || entry.dismantledAt !== undefined) return;
-  const clean = cleanHoses(hoses);
+  const clean = heardHoses(hoses);
   if (JSON.stringify(entry.hoses ?? []) === JSON.stringify(clean)) return;
   entry.hoses = clean;
   entry.lastSeen = Math.min(entry.lastSeen + 1, Date.now() + MAX_GOSSIP_SKEW_MS);
@@ -2153,9 +2153,10 @@ const lacksOutside = (copy: { dismantledAt?: number; tanks?: unknown; panels?: u
 function buildsSpread(builds: readonly BuildNews[] | undefined): { builds?: BuildNews[] } {
   return builds !== undefined ? { builds: cleanNews(builds) } : {};
 }
-/** 🪢 The same for the hoses on it. */
+/** 🪢 The same for the hoses on it: without those dated further ahead than any honest clock, which nobody's later word would ever replace. */
+const heardHoses = (hoses: unknown): HoseWord[] => cleanHoses(hoses).filter(({ at }) => isGossipTime(at));
 function hosesSpread(hoses: readonly HoseWord[] | undefined): { hoses?: HoseWord[] } {
-  return hoses !== undefined ? { hoses: cleanHoses(hoses) } : {};
+  return hoses !== undefined ? { hoses: heardHoses(hoses) } : {};
 }
 
 /** ⚡ A module's power as a peer or the store has it. (One dated further ahead
@@ -2206,7 +2207,7 @@ const GASES = ['hydrogen', 'co2'] as const;
 const madeAt = ({ updatedAt, lastSeen = 0 }: DatedWords): number => updatedAt ?? lastSeen;
 /** 🪢 Of what two copies of a module say of the hoses on it, the later, hose by hose (hoseLine.ts laterHoses): nothing where neither copy knows. */
 function hosesOf(ours: DatedWords = {}, theirs: DatedWords = {}): HoseWord[] | undefined {
-  const [a, b] = [ours, theirs].map(({ hoses }) => (hoses === undefined ? undefined : cleanHoses(hoses)));
+  const [a, b] = [ours, theirs].map(({ hoses }) => (hoses === undefined ? undefined : heardHoses(hoses)));
   const [ourTime, theirTime] = [madeAt(ours), madeAt(theirs)];
   return ourTime >= theirTime ? laterHoses(a, ourTime, b) : laterHoses(b, theirTime, a);
 }
@@ -2246,8 +2247,9 @@ function takeLaterWords(entry: AtlasEntry, theirs: DatedWords | undefined): bool
     entry.rocks = rocks;
     took = true;
   }
-  const hoses = hosesOf(entry, theirs);
-  if (hoses && JSON.stringify(hoses) !== JSON.stringify(entry.hoses)) {
+  // (🪢 Hose by hose, and nothing is taken out: what is on it at all goes with the copy itself, and with the room's own records.)
+  const hoses = theirs?.hoses === undefined ? entry.hoses : laterHoses(entry.hoses, madeAt(entry), heardHoses(theirs.hoses));
+  if (JSON.stringify(hoses) !== JSON.stringify(entry.hoses)) {
     entry.hoses = hoses;
     took = true;
   }

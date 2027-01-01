@@ -1325,12 +1325,35 @@ describe('🪢 the last word on each of a module’s hoses travels with the atla
     expect(readAtlas()['module-a'].hoses).toEqual([shut]);
   });
 
-  it('but in the room itself it is what its own records say', () => {
+  it('but in the room itself it is what its own records say, whatever a copy next door still has', () => {
     known(100, open);
     bind('module-a');
     harvestIntoAtlas({ roomId: 'module-a', name: 'A', doors: [], hoses: [] });
     pushAtlasToDoc();
+    notePowerInAtlas({ 'module-a': { lastSeen: Date.now() + 1000, hoses: [open] } });
+    pushAtlasToDoc();
     expect([readAtlas()['module-a'].hoses, published().hoses]).toEqual([[], []]);
+  });
+
+  it('and out of a room next door each is later or nothing: which there are at all goes with the copy', () => {
+    doc.getMap('atlas').set('module-a', copy(100, open));
+    bind();
+    notePowerInAtlas({ 'module-a': { lastSeen: 110, hoses: [] } });
+    expect([readAtlas()['module-a'].hoses, published().hoses]).toEqual([[open], [open]]);
+    doc.getMap('atlas').set('module-a', copy(110));
+    expect(readAtlas()['module-a'].hoses).toEqual([]);
+  });
+
+  it('unless it is from further ahead than any honest clock, which nobody could ever shut again', () => {
+    const ahead = { ...open, at: Date.now() + 1e12 };
+    known(100, shut);
+    for (const at of [90, 110]) {
+      doc.getMap('atlas').set('module-a', copy(at, ahead, { ...shut, id: 'hose-2' }));
+      expect(withSharedAtlasOf(doc, readAtlas(), 'module-a')['module-a'].hoses).not.toContainEqual(ahead);
+      bind();
+      notePowerInAtlas({ 'module-a': { lastSeen: at, hoses: [ahead] } });
+      expect(readAtlas()['module-a'].hoses).not.toContainEqual(ahead);
+    }
   });
 });
 

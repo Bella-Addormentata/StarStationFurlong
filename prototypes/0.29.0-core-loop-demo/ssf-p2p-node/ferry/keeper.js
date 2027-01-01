@@ -9386,8 +9386,9 @@ ${err.toString()}`);
   function buildsSpread(builds) {
     return builds !== void 0 ? { builds: cleanNews(builds) } : {};
   }
+  var heardHoses = (hoses) => cleanHoses(hoses).filter(({ at: at2 }) => isGossipTime(at2));
   function hosesSpread(hoses) {
-    return hoses !== void 0 ? { hoses: cleanHoses(hoses) } : {};
+    return hoses !== void 0 ? { hoses: heardHoses(hoses) } : {};
   }
   function heardPower(news) {
     const power = cleanPower(news);
@@ -9409,7 +9410,7 @@ ${err.toString()}`);
   var GASES = ["hydrogen", "co2"];
   var madeAt = ({ updatedAt, lastSeen = 0 }) => updatedAt ?? lastSeen;
   function hosesOf(ours = {}, theirs = {}) {
-    const [a, b] = [ours, theirs].map(({ hoses }) => hoses === void 0 ? void 0 : cleanHoses(hoses));
+    const [a, b] = [ours, theirs].map(({ hoses }) => hoses === void 0 ? void 0 : heardHoses(hoses));
     const [ourTime, theirTime] = [madeAt(ours), madeAt(theirs)];
     return ourTime >= theirTime ? laterHoses(a, ourTime, b) : laterHoses(b, theirTime, a);
   }
@@ -9442,8 +9443,8 @@ ${err.toString()}`);
       entry.rocks = rocks;
       took = true;
     }
-    const hoses = hosesOf(entry, theirs);
-    if (hoses && JSON.stringify(hoses) !== JSON.stringify(entry.hoses)) {
+    const hoses = theirs?.hoses === void 0 ? entry.hoses : laterHoses(entry.hoses, madeAt(entry), heardHoses(theirs.hoses));
+    if (JSON.stringify(hoses) !== JSON.stringify(entry.hoses)) {
       entry.hoses = hoses;
       took = true;
     }
