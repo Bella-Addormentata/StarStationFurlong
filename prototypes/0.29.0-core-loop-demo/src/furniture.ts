@@ -15346,6 +15346,11 @@ export function deviceFrontFor(
 
 /** 🎉 From where a banner is looked at: as near as there is floor to stand on beside whatever stands under it. */
 const OVER_IT = [1.5, 2, 2.5, 3, 3.5, 4].flatMap((z) => [0, -1, 1].map((x) => ({ x, z })));
+/** …in the room, of one that hangs here, the best first. Any of them will do: World has the fox go to the first that it gets to (rackFloor.ts). */
+export const viewsOf = (pos: { x: number; z: number }, rot: Rot): Array<{ x: number; z: number }> => OVER_IT.map(({ x, z }) => {
+  const at = rotXZ(x, z, rot);
+  return { x: pos.x + at.x, z: pos.z + at.z };
+});
 /** 🔌 A device's template, for one that can be used from either side the other
  *  way round where there is no floor to stand on at the first. */
 function deviceSide(
@@ -15353,11 +15358,8 @@ function deviceSide(
 ): DeviceTemplate | undefined {
   const t = FURNITURE_DEFS[kind].device;
   if (t && hangsAbove(kind)) {
-    const at = OVER_IT.find(({ x, z }) => {
-      const fr = rotXZ(x, z, rot);
-      return isWalkable(pos.x + fr.x, pos.z + fr.z);
-    });
-    return at ? { ...t, front: at } : t;
+    const at = viewsOf(pos, rot).findIndex(({ x, z }) => isWalkable(x, z));
+    return at < 0 ? t : { ...t, front: OVER_IT[at] };
   }
   if (!t?.mirrored) return t;
   const there = (x: number): boolean => {
@@ -15486,7 +15488,7 @@ export function buildDeviceList(
       // the edit-mode placement gate calls it to predict where this line will
       // put the stand-point after a commit, and that prediction is only worth
       // anything while both sides are literally the same code.
-      // (🏬 At a rack, and at what stands in one, World has the fox elsewhere: rackFloor.ts.)
+      // (🏬 At a rack, at what stands in one, 🎉 and before a banner, World has the fox elsewhere: rackFloor.ts.)
       front: deviceFrontFor(item.kind, item.pos, item.rot, itemAabb(item), isWalkable)!,
       faceAngle: normalizeAngle(t.faceAngle + item.rot * (Math.PI / 2)),
       eye: new THREE.Vector3(item.pos.x + eye.x, t.eye.y, item.pos.z + eye.z),

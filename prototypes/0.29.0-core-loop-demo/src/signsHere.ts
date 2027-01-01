@@ -12,8 +12,8 @@ import { isCrate, isPile, type Crate, type CrateLabel } from './crates';
 import { crateOf, writeCrate } from './cratesDoc';
 import { inTurn, isMine, me, writeMove } from './cratesHere';
 import { keepDraft, keptDraft, keptWords } from './keptDraft';
-import { noOre, printsIn } from './ore';
-import { readPack, turnInto } from './orePack';
+import { noOre, printsIn, type SomeOre } from './ore';
+import { readPack } from './orePack';
 import { LOOKS } from './posters';
 import {
   BANNER_LOOKS, MAX_BANNER, MAX_DISH, MAX_MENU, MAX_PRICE, MAX_SIGN, MAX_SIGN_LINE, MOST_DISHES, PICTOS, asBanner, asMenu, asSign, asTag,
@@ -94,9 +94,7 @@ export const takesTag = (crate: Crate): boolean => isCrate(crate.id) && crate.st
 export const stickOn = (id: string, kind: PageKind): Promise<'coming' | 'gone' | 'unsaved' | null> => inTurn(() => {
   const [crate, tag] = [crateOf(id), tagIn(kind)];
   if (!crate || !tag || !takesTag(crate) || (readPack()[kind] ?? 0) < 1) return 'gone';
-  if (!relabel(id, { ...crate.label, tag: asTagWords(tag)! })) return 'unsaved';
-  turnInto({ [kind]: 1 }, {});
-  return null;
+  return relabel(id, { ...crate.label, tag: asTagWords(tag)! }, { [kind]: 1 }) ? null : 'unsaved';
 });
 /** …and take it off again: it is of no more use then. */
 export const peelOff = (id: string): Promise<'coming' | 'unsaved' | null> => inTurn(() => {
@@ -105,5 +103,6 @@ export const peelOff = (id: string): Promise<'coming' | 'unsaved' | null> => inT
   const { tag: _, ...label } = crate.label;
   return relabel(id, label) ? null : 'unsaved';
 });
-/** (Their pack is to know it as well, or it would be as before again should this room lose its records.) */
-const relabel = (id: string, label: CrateLabel): boolean => writeMove({ id, label }, 'out', noOre(), { also: () => writeCrate(id, label) });
+/** (Their pack is to know it as well, or it would be as before again should this room lose its records. And what it `uses` is out of there at once.) */
+const relabel = (id: string, label: CrateLabel, uses: SomeOre = {}): boolean =>
+  writeMove({ id, label }, 'out', noOre(), { along: { uses }, also: () => writeCrate(id, label) });

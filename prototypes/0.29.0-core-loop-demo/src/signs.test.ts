@@ -188,6 +188,21 @@ describe('🏷️ a label', () => {
     expect(kept()).toEqual({ title: 'Ice', ink: 'blue' });
     expect([await peelOff(id), crateOf(id)!.label, ownTags(), kept()]).toEqual([null, { by: ann, at: 5, opens: [] }, [], undefined]);
   });
+  it('is on the crate and out of the pack at once, or neither', async () => {
+    play(ann, { [kind]: 1 });
+    room();
+    const id = crate();
+    const kept = stores.get(ann.key)!;
+    const set = kept.set.bind(kept);
+    let [writes, most] = [0, 0];
+    kept.set = (key, value) => {
+      if (key === 'ssf-ore-pack' && ++writes > most) throw new Error('full');
+      return set(key, value);
+    };
+    expect([await stickOn(id, kind), crateOf(id)!.label.tag, readPack()[kind]]).toEqual(['unsaved', undefined, 1]);
+    [writes, most] = [0, 1];
+    expect([await stickOn(id, kind), crateOf(id)!.label.tag?.title, readPack()[kind] ?? 0, writes]).toEqual([null, 'Copper <ore>', 0, 1]);
+  });
   it('goes on nobody else’s, nor on what is no crate, and stays in the pack then', async () => {
     play(ann, {});
     const doc = room();
