@@ -28,6 +28,20 @@ const OWN_LIGHT = 0.3;
 /** Its corners curl a little. */
 const CURL = 0.02;
 
+/** Have that on the paper, or nothing. */
+export function paperLook(look: THREE.MeshStandardMaterial, canvas: HTMLCanvasElement | null): void {
+  look.map?.dispose();
+  const map = canvas && new THREE.CanvasTexture(canvas);
+  if (map) {
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 4;
+  }
+  [look.map, look.emissiveMap] = [map, map];
+  look.color.set(map ? 0xffffff : 0xf4efe2);
+  look.emissiveIntensity = map ? OWN_LIGHT : 0;
+  look.needsUpdate = true;
+}
+
 export const buildPoster = (ctx: BuildCtx): void => buildSheet(ctx, POSTER_SIZE, POSTER_Y);
 export const buildBanner = (ctx: BuildCtx): void => buildSheet(ctx, BANNER_SIZE, BANNER_Y);
 
@@ -64,16 +78,7 @@ function buildSheet({ m, place }: BuildCtx, { w, h }: { w: number; h: number }, 
       part.scale.x = wide;
       part.position.y = y + (end * high * h) / 2;
     }
-    look.map?.dispose();
-    const map = canvas && new THREE.CanvasTexture(canvas);
-    if (map) {
-      map.colorSpace = THREE.SRGBColorSpace;
-      map.anisotropy = 4;
-    }
-    [look.map, look.emissiveMap] = [map, map];
-    look.color.set(map ? 0xffffff : 0xf4efe2);
-    look.emissiveIntensity = map ? OWN_LIGHT : 0;
-    look.needsUpdate = true;
+    paperLook(look, canvas);
   };
   face.userData.poster = { show };
 }

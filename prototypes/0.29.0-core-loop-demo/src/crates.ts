@@ -157,6 +157,8 @@ export const isShelf = (id: string): boolean => id.startsWith('shelf-');
 export const isPoster = (id: string): boolean => id.startsWith('poster-');
 /** …🎉 and is that a wide one, a banner? (An older version of the game takes it for any other poster.) */
 export const isBanner = (id: string): boolean => id.startsWith('poster-wide_');
+/** …📒 or a guest book on its ledge? */
+export const isGuestBook = (id: string): boolean => id.startsWith('poster-book_');
 /** Is it the room's, for everybody to put something in, and take out again what they put in themselves? */
 export const isShared = (id: string): boolean => isTrunk(id) || isShelf(id);
 export const isShare = (id: string): boolean => id.startsWith('share-');

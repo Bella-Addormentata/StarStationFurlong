@@ -339,6 +339,10 @@ import { showTrunk } from "./trunkBuild";
 import { showShelf } from "./bookshelfBuild";
 import { showPoster } from "./posterBuild";
 import { createPosterUI } from "./posterUI";
+import { showGuestBook } from "./guestBookBuild";
+import { createGuestBookUI } from "./guestBookUI";
+import { guestsChanged } from "./guestsDoc";
+import { pagesOn } from "./guestsHere";
 import { shelfAt } from "./shelfHere";
 import { createShelfUI } from "./shelfUI";
 import { PART_NAMES, isSuitPart, missingOf } from "./suit";
@@ -631,6 +635,7 @@ const SHOWS: { [kind in FurnitureKind]?: (piece: THREE.Group, id: string) => voi
   "bookshelf": (piece, id) => showShelf(piece, shelfAt(id)?.ore),
   "poster": (piece, id) => showPoster(piece, crateOf(id)?.ore),
   "banner": (piece, id) => showPoster(piece, crateOf(id)?.ore),
+  "guest-book": (piece, id) => showGuestBook(piece, pagesOn(crateOf(id)?.ore)),
   "cargo-rack": (piece, id) => showRack(piece, freeBays(id), isMarkedOut(id)),
   "machine-rack": (piece, id) => showSlots(piece, emptySlots(id)),
   "suit-stand": (piece, id) => showSuitStand(piece, suitAt(id), wearerOf(id) !== null, suitAt(id).has("life-pack") ? gasIn(id) : null),
@@ -5230,6 +5235,8 @@ export class World {
   private cratesShown: readonly Crate[] = [];
   private swapsShown = -1;
   private racksShown = -1;
+  /** 📒 …and who wrote in a guest book. */
+  private guestsShown = -1;
   /** 📦 What each loader robot is at, and at which door each ferry docked last. */
   private loaderWalks: ReadonlyMap<string, Walk> = new Map();
   private readonly shipDoors = new Map<string, string>();
@@ -5238,9 +5245,9 @@ export class World {
   /** 👩‍🚀 How each SUIT STAND looks that is drawn: somebody getting into a suit changes no crate. */
   private readonly standsDrawn = new Map<string, string>();
   private updateCrates(): void {
-    const [now, said, sells, racks] = [crates(), swapsChanged(), stallChanged(), racksChanged()];
-    const same = now === this.cratesShown && said === this.swapsShown && sells === this.stallShown && racks === this.racksShown;
-    [this.cratesShown, this.swapsShown, this.stallShown, this.racksShown] = [now, said, sells, racks];
+    const [now, said, sells, racks, guests] = [crates(), swapsChanged(), stallChanged(), racksChanged(), guestsChanged()];
+    const same = now === this.cratesShown && said === this.swapsShown && sells === this.stallShown && racks === this.racksShown && guests === this.guestsShown;
+    [this.cratesShown, this.swapsShown, this.stallShown, this.racksShown, this.guestsShown] = [now, said, sells, racks, guests];
     // (What a suit is made of may come in after somebody who is in it.)
     if (!same && [...this.remotePlayers.keys()].some((id) => this.peerLook(id)?.suit)) this.refreshPeerLooks();
     for (const { id, kind } of FURNITURE) {
@@ -8648,7 +8655,8 @@ export class World {
     if (device.kind === "poster") {
       const at = this.atRack(device);
       if (!at) return;
-      deviceFocus.beginFocus(this.player, at, createPosterUI({
+      const isBook = FURNITURE.find(({ id }) => id === deviceId)?.kind === "guest-book";
+      deviceFocus.beginFocus(this.player, at, (isBook ? createGuestBookUI : createPosterUI)({
         itemId: deviceId, editsRoom: () => canEditRoom().ok, done: (text) => deviceFocus.releaseThen(() => showHint(text)),
       }));
       return;

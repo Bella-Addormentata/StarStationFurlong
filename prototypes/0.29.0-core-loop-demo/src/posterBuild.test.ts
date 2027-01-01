@@ -79,3 +79,31 @@ it('🎉 a banner hangs over doors, on a wall that is high enough, and nothing e
   const [poster, small] = [sizeOn('banner', race), sizeOn('poster', banner)];
   expect([poster.high <= BANNER_SIZE.h + 0.03, near(small.wide, POSTER_SIZE.w), small.high < 0.2]).toEqual([true, true, true]);
 });
+
+it('📒 a guest book lies open on a ledge at the height of a fox’s paws, and its pages are new only when somebody has written in it', async () => {
+  const { GUESTS_SIZE, GUESTS_Y, showGuestBook } = await import('./guestBookBuild');
+  const group = buildItemGroup({ ...hung(), kind: 'guest-book' });
+  const box = new THREE.Box3().setFromObject(group);
+  expect([box.min.z > -0.02, box.max.z < 0.5, box.max.x - box.min.x < GUESTS_SIZE.w + 0.2, box.min.y > 0.8, box.max.y < 1.5, FURNITURE_DEFS['guest-book'].footprint]).toEqual([true, true, true, true, true, null]);
+  const face = (): THREE.Mesh => {
+    let found: THREE.Mesh | null = null;
+    group.traverse((part) => { if (part.userData.guests) found = part as THREE.Mesh; });
+    return found!;
+  };
+  const map = () => (face().material as THREE.MeshStandardMaterial).map;
+  // Its pages look up, and into the room.
+  const normal = new THREE.Vector3().fromBufferAttribute(face().geometry.attributes.normal as THREE.BufferAttribute, 12);
+  expect([normal.y > 0.5, normal.z > 0.3, GUESTS_Y]).toEqual([true, true, 1.12]);
+  const book = { what: 'guests', title: 'Ours', ink: 'black', day: 20_000, by: { key: 'ann-key', name: 'Ann' } } as const;
+  showGuestBook(group, { book: null, names: [] });
+  expect(map()).toBeNull();
+  showGuestBook(group, { book, names: [] });
+  const first = map()!;
+  expect((first.image as HTMLCanvasElement).width).toBe(352);
+  showGuestBook(group, { book: { ...book }, names: [] });
+  expect(map()).toBe(first);
+  showGuestBook(group, { book, names: ['Bo'] });
+  expect(map()).not.toBe(first);
+  showGuestBook(group, { book: null, names: [] });
+  expect(map()).toBeNull();
+});

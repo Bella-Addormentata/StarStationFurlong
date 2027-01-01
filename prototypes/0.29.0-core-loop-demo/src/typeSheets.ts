@@ -14,10 +14,11 @@ import { mountDiplomaPage } from './crtDiploma';
 import { mountLetterPage } from './crtLetter';
 import { mountNewsPage } from './crtNews';
 import { mountPosterPage, type SheetPage, type SheetPageDeps } from './crtPoster';
-import { mountBannerPage, mountMenuPage, mountSignPage, mountTagPage } from './crtSigns';
+import { mountBannerPage, mountGuestsPage, mountMenuPage, mountSignPage, mountTagPage } from './crtSigns';
 import { mountStoryPage } from './crtStory';
 import { mountTicketPage } from './crtTicket';
 import { diplomaNow } from './diplomasHere';
+import { guestsNow } from './guestsHere';
 import { letterNow } from './lettersHere';
 import { newsNow } from './newsHere';
 import { drafted, posterDraft } from './posterDraft';
@@ -100,6 +101,11 @@ export const SHEETS: Readonly<Record<SheetOn, OneSheet>> = {
     button: 'BANNER', called: 'BANNER', now: () => bannerNow(), mount: mountBannerPage,
     then: 'HANG IT UP FROM THE PACK PAGE OF YOUR PHONE, IN A ROOM THAT YOU MAY EDIT. IT GOES HIGH UP ON A WALL, OVER ALL THAT IS THERE.',
     printed: (many) => `${onWall(many)}HANG ${many > 1 ? 'THEM' : 'IT'} UP ${PHONE}`,
+  },
+  guests: {
+    button: 'GUEST BOOK', called: 'GUEST BOOK', now: () => guestsNow(), mount: mountGuestsPage, one: true,
+    then: 'HANG IT UP FROM THE PACK PAGE OF YOUR PHONE, IN A ROOM THAT YOU MAY EDIT. EVERYBODY WHO COMES BY CAN WRITE IN IT, AND YOU HEAR OF IT.',
+    printed: () => `PRINTED. IT IS IN YOUR PACK: HANG IT UP ${PHONE}`,
   },
   tag: {
     button: 'LABELS FOR CRATES', called: 'LABEL', now: () => tagNow(), mount: mountTagPage, strip: A_STRIP,

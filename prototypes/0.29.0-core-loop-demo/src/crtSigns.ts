@@ -1,5 +1,5 @@
 /**
- * 🪧 TYPE's pages for signs, 🍹 menus, 🎉 banners and 🏷️ labels on the computer desk (signs.ts). The sheet in the middle is how each comes out of the printer.
+ * 🪧 TYPE's pages for signs, 🍹 menus, 🎉 banners and 🏷️ labels on the computer desk (signs.ts), 📒 and for a guest book (guestBook.ts). The sheet in the middle is how each comes out of the printer.
  *
  * What they say is pinned by signs.test.ts.
  */
@@ -8,6 +8,8 @@ import { button, el, nameInput, pane } from './crtCad';
 import { press } from './crtPhotos';
 import { inkName, mountSheet, type SheetPage, type SheetPageDeps } from './crtPoster';
 import { MAX_TAG, MAX_TAG_LINE } from './crateTag';
+import { MAX_GUESTS, PLAIN_GUESTS } from './guestBook';
+import { NEW_GUESTS, guestsDraft, guestsNow, keepGuests, type GuestsDraft } from './guestsHere';
 import { LOOKS } from './posters';
 import { BANNER_LOOKS, MAX_BANNER, MAX_DISH, MAX_MENU, MAX_PRICE, MAX_SIGN, MAX_SIGN_LINE, MOST_DISHES, PICTOS, PLAIN_MENU } from './signs';
 import {
@@ -85,6 +87,28 @@ export function mountBannerPage(deps: SheetPageDeps): SheetPage {
       looks.show(draft.look);
       inks.show(draft.ink);
       show(bannerNow(draft));
+    },
+    unmount() {},
+  };
+}
+
+/** 📒 */
+export function mountGuestsPage(deps: SheetPageDeps): SheetPage {
+  const change = changing<GuestsDraft>(deps, guestsDraft, keepGuests);
+  const big = line('What is on it', PLAIN_GUESTS, MAX_GUESTS, 2, (title) => change({ title }), deps.done);
+  const anew = button('A NEW ONE', () => {
+    change(NEW_GUESTS);
+    big.focus({ preventScroll: true });
+  });
+  const inks = ofInk((ink) => change({ ink }));
+  const { sheet, show } = mountSheet();
+  return {
+    file: [big, anew], left: [pane('INK', inks.list)], sheet,
+    refresh() {
+      const draft = guestsDraft();
+      fill([[big, draft.title]]);
+      inks.show(draft.ink);
+      show(guestsNow(draft));
     },
     unmount() {},
   };
