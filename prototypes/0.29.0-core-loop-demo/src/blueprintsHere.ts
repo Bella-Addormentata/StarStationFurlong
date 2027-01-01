@@ -30,8 +30,9 @@ export interface PlanDeps {
   /** What it is called, and how it looks. */
   name(): string;
   theme(): RoomTheme;
-  /** Could they put a piece there, as the room is now with all in FURNITURE? (Asked once for each time that something is built.) */
-  gate(): (piece: FurnitureItem) => boolean;
+  /** Could they put a piece there, as the room is now with all in FURNITURE? Asked for once each time that something is built; `anew`: it was arranged for a room of
+   *  another size. */
+  gate(anew: boolean): (piece: FurnitureItem) => boolean;
   /** There is new furniture. */
   built(): void;
 }
@@ -80,8 +81,12 @@ function rowsHere(): PlanRow[] {
 
 const DRAFT = 'ssf-plan';
 export interface PlanDraft { title: string }
-export const planDraft = (): PlanDraft => ({ title: keptWords(keptDraft<PlanDraft>(DRAFT).title, MAX_PLAN) });
-export const keepPlan = (draft: PlanDraft): boolean => keepDraft(DRAFT, draft);
+/** (A name that they gave it is for this room alone.) */
+export function planDraft(): PlanDraft {
+  const { title, room } = keptDraft<PlanDraft & { room: string }>(DRAFT);
+  return { title: room === buildRoomId() ? keptWords(title, MAX_PLAN) : '' };
+}
+export const keepPlan = ({ title }: PlanDraft): boolean => keepDraft(DRAFT, { title, room: buildRoomId() });
 
 /** Why there is no blueprint of this room. */
 export type NoPlan = 'not yours' | 'coming' | 'empty' | 'many';
@@ -120,6 +125,8 @@ export interface Fitted {
   unknown: number;
 }
 
+/** 🏝️ The sea, a river: what they take up follows from the room. */
+const isWater = (kind: FurnitureKind): boolean => FURNITURE_DEFS[kind].footprint === null && FURNITURE_DEFS[kind].obstacleBoxes !== undefined;
 const areaOf = (box: PlanBox | null): number => (box ? (box.x1 - box.x0) * (box.z1 - box.z0) : 0);
 const overlap = (a: PlanBox | null, b: PlanBox | null): boolean => a !== null && b !== null && a.x0 < b.x1 && a.x1 > b.x0 && a.z0 < b.z1 && a.z1 > b.z0;
 /** How near one of the same kind has to be to be that one, m. */
@@ -133,9 +140,9 @@ export function fitHere(plan: Blueprint): Fitted {
   const toMake = new Map<string, number>();
   const out = { items: [] as FurnitureItem[], there: 0, noRoom: 0, toMake, unknown: 0 };
   const before = [...FURNITURE];
-  const isOpen = deps!.gate();
-  // (What is biggest first: in a smaller room the rest finds its place around that, or none.)
-  const all = piecesOn(plan).map((was) => ({ was, is: movedTo(was, plan.half, half), box: boxAround(was) })).sort((a, b) => areaOf(b.box) - areaOf(a.box));
+  const isOpen = deps!.gate(!sameSize);
+  // (What is biggest first: in a smaller room the rest finds its place around that, or none. 🌉 But a bridge before its river, or that cuts the room in two.)
+  const all = piecesOn(plan).map((was) => ({ was, is: movedTo(was, plan.half, half), box: boxAround(was) })).sort((a, b) => Number(b.is.kind === 'plank-bridge') - Number(a.is.kind === 'plank-bridge') || areaOf(b.box) - areaOf(a.box));
   /** All in the room that is on the blueprint, and where it stood over there. */
   const stand = new Map<FurnitureItem, PlanBox | null>();
   const standing = all.map(({ is: { kind, x, z, rot }, box }) => {
@@ -158,9 +165,9 @@ export function fitHere(plan: Blueprint): Fitted {
       }
       else {
         const item: FurnitureItem = { id: `plan-${kind}-${out.items.length}`, kind, pos: { x, z }, rot, movable: true };
-        // What stood in one another over there may do so here: a stool under a counter.
-        FURNITURE.splice(0, FURNITURE.length, ...room.filter((one) => !overlap(stand.get(one) ?? null, box)));
-        const isFull = (boardKindOf(kind) && countBoards(FURNITURE) >= MAX_BOARDS_PER_ROOM) || (isChalkboardKind(kind) && countChalkboards(FURNITURE) >= MAX_CHALKBOARDS_PER_ROOM);
+        // What stood in one another over there may do so here: a stool under a counter. But not in water, whose box is one around all of it, dry sand as well.
+        FURNITURE.splice(0, FURNITURE.length, ...room.filter((one) => isWater(one.kind) || isWater(kind) || !overlap(stand.get(one) ?? null, box)));
+        const isFull = (boardKindOf(kind) && countBoards(room) >= MAX_BOARDS_PER_ROOM) || (isChalkboardKind(kind) && countChalkboards(room) >= MAX_CHALKBOARDS_PER_ROOM);
         if (isFull || (isRoomAnchoredKind(kind) && !sameSize) || !isOpen(item)) out.noRoom += 1;
         else {
           stand.set(item, box);

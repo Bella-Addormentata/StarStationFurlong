@@ -16,21 +16,22 @@ vi.mock('./keypair', () => ({ getIdentityPub: () => me.key, hasStoredIdentity: (
 import { MAX_PLAN, MOST_PIECES, asBlueprint, boxAround, countOf, movedTo, piecesOn, sizeWords, turnedBox, type Blueprint } from './blueprints';
 import { buildHere, drawUp, fitHere, initBlueprints, isToMake, keepPlan, planNow, type Fitted } from './blueprintsHere';
 import { kindOfPrint, learnPrint, printIn } from './books';
+import { MAX_CHALKBOARDS_PER_ROOM, isChalkboardKind } from './chalkDoc';
 import { LEFT_OUT, NO_PLAN, planFacts } from './crtPlan';
 import { setRoomStateArrivedCheck } from './croupier';
 import { rebuildDevices } from './devices';
 import { bindDoorLayoutDoc, readAllDoorLayout, writeDoorLayout } from './doorLayoutDoc';
 import { rebuildDoors } from './doors';
 import { bindFloorPlan, writeRoomDims } from './floorPlanDoc';
-import { FURNITURE, itemAabb, rotXZ, type FurnitureItem, type FurnitureKind, type RoomTheme } from './furniture';
+import { FURNITURE, FURNITURE_DEFS, itemAabb, rotXZ, snapInteriorWall, type FurnitureItem, type FurnitureKind, type RoomTheme } from './furniture';
 import { bindFurnitureDoc, readAllFurniture, replaceAllFurniture } from './furnitureDoc';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
-import { rebuildObstacles } from './obstacles';
-import { rebakeWalkableGrid } from './pathfinding';
+import { playerFitsAt, rebuildObstacles } from './obstacles';
+import { rebakeWalkableGrid, walkCanEndAt } from './pathfinding';
 import { paintPlan, planScale } from './planPaint';
 import { buildRefusal, builtWords, fitLines, planAsks } from './planPanel';
 import { ROOM_TEMPLATES, setRoomThemeWriter, templateItemsFor } from './roomTemplates';
-import { rebuildSeats } from './seats';
+import { SEATS, rebuildSeats } from './seats';
 import { SHEET } from './sheetKit';
 import { placementGate } from './spawnSpot';
 import type { World } from './world';
@@ -53,13 +54,13 @@ function follow(): void {
 const piece = (kind: FurnitureKind, x = 0, z = 0, rot: FurnitureItem['rot'] = 0): FurnitureItem => ({ id: `${kind}-${x}-${z}`, kind, pos: { x, z }, rot, movable: true });
 const COMPUTER: FurnitureItem = { id: 'wall-computer', kind: 'wall-computer', pos: { x: 1.8, z: 5.97 }, rot: 2, movable: true };
 /** Another room, with a door in its west wall, its computer and these. */
-function room(items: readonly FurnitureItem[] = [], id = 'room'): void {
+function room(items: readonly FurnitureItem[] = [], id = 'room', door = 0): void {
   const doc = new Y.Doc();
   bindFloorPlan(doc);
   bindDoorLayoutDoc(doc);
   bindFurnitureDoc(doc);
   bindModuleBuildDoc(doc, id);
-  writeDoorLayout({ id: 'door', wall: 'x-', lateral: 0, size: 'large' });
+  writeDoorLayout({ id: 'door', wall: 'x-', lateral: door, size: 'large' });
   replaceAllFurniture([COMPUTER, ...items]);
   [theme, built, fox] = ['interior', 0, { x: 0, z: 5 }];
   follow();
@@ -77,7 +78,7 @@ beforeEach(() => {
   setRoomStateArrivedCheck(() => true);
   setRoomThemeWriter((is) => { theme = is; });
   [edits, name] = [true, 'The bar'];
-  initBlueprints({ edits: () => edits, name: () => name, theme: () => theme, gate: () => placementGate(world), built: () => { built += 1; } });
+  initBlueprints({ edits: () => edits, name: () => name, theme: () => theme, gate: (anew) => placementGate(world, anew), built: () => { built += 1; } });
   room();
 });
 
@@ -142,6 +143,11 @@ describe('drawing up a room', () => {
     keepPlan({ title: 'Ann’s own' });
     expect(plan().title).toBe('Ann’s own');
     expect(planNow()).toEqual(plan());
+    // (That name is for this room alone.)
+    const here = plan();
+    room([piece('armchair-left')], 'another');
+    expect([plan().title, here.title]).toEqual(['The bar', 'Ann’s own']);
+    keepPlan({ title: '' });
     // It is drawn anew as soon as something moves.
     FURNITURE.find(({ kind }) => kind === 'armchair-left')!.pos.x = 1;
     expect(piecesOn(plan()).some(({ kind, x }) => kind === 'armchair-left' && x === 1)).toBe(true);
@@ -172,17 +178,19 @@ describe('building from one', () => {
       const items = templateItemsFor(template);
       if (items.every(({ kind }) => kind === 'wall-computer')) continue;
       room(items.filter(({ kind }) => kind !== 'wall-computer'));
-      // (The fox stands where nothing will be: but the sea is all around.)
-      const free = [[0, 5], [3, -3.5], [-2.5, 3], [0, 0], [5, 5], [-5, 5], [5, 2.5]].find(([x, z]) => !FURNITURE.some((item) => { const box = itemAabb(item); return box && x > box.x0 - 0.5 && x < box.x1 + 0.5 && z > box.z0 - 0.5 && z < box.z1 + 0.5; }))!;
-      const [was, from] = [layout(), plan()];
-      room();
+      // (The fox stands where nothing will be, not even water.)
+      const takes = FURNITURE.flatMap((item) => itemAabb(item) ?? FURNITURE_DEFS[item.kind].obstacleBoxes?.(item, FURNITURE) ?? []);
+      const free = [[0, 5], [3, -3.5], [-2.5, 3], [0, 0], [5, 5], [-5, 5], [5, 2.5], [2, 2]].find(([x, z]) => !takes.some((box) => x > box.x0 - 0.5 && x < box.x1 + 0.5 && z > box.z0 - 0.5 && z < box.z1 + 0.5))!;
+      const from = plan();
+      const was = piecesOn(from).map(({ kind, x, z, rot }) => `${kind} ${x} ${z} ${rot}`);
+      room([], 'other', -3);
       fox = { x: free[0], z: free[1] };
       const is = fitted(from);
       const toMake = [...is.toMake].reduce((sum, [, many]) => sum + many, 0);
-      const left = is.noRoom;
-      expect([template.id, is.items.length + toMake + left, is.unknown, is.there]).toEqual([template.id, countOf(from), 0, 0]);
-      // One may be too near to this room's door, and the sea has no place around somebody.
-      expect([template.id, left <= 1]).toEqual([template.id, true]);
+      expect([template.id, is.items.length + toMake + is.noRoom, is.unknown, is.there]).toEqual([template.id, countOf(from), 0, 0]);
+      // Nothing is missing but what would stand before the door of this room.
+      const missing = was.filter((one) => !layout().includes(one) && !isToMake(one.split(' ')[0]));
+      expect([template.id, missing.length, missing.filter((one) => { const [, x, z] = one.split(' ').map(Number); return x > -2.9 || Math.abs(z + 3) > 1.9; })]).toEqual([template.id, is.noRoom, []]);
       const now = layout();
       expect([template.id, now.filter((one) => !was.includes(one))]).toEqual([template.id, []]);
       expect(now.length).toBe(is.items.length);
@@ -221,6 +229,43 @@ describe('building from one', () => {
     fitted(from);
     expect(layout()).toEqual(['armchair-left 0 5 0', 'cherry-tree 0 -5.5 0']);
   });
+  it('has a river with its bridge, and nobody’s chair in that', () => {
+    room([piece('beach-river', 0, 1.5), piece('plank-bridge', 0, 1.5), piece('armchair-left', 3, -4)], 'room', -4);
+    const [from, was] = [plan(), layout()];
+    for (const z of [-5, 5]) {
+      room([], 'other', -4);
+      fox = { x: 4.5, z };
+      expect(fitted(from).noRoom).toBe(0);
+      expect(layout()).toEqual(was);
+    }
+    // In a larger room it is a wider one: what stood beside it there has no place in it here.
+    const near = { ...from, rows: [...from.rows.filter(({ kind }) => kind !== 'armchair-left'), { kind: 'armchair-left', box: { x0: -0.5, z0: -0.5, x1: 0.5, z1: 0.5 }, at: [-4, -2, 0, 2, 4].flatMap((x) => [0, 1, 2, 3].map((z) => [x, z, 0] as const)) }] };
+    room([], 'wide', -12);
+    writeRoomDims(5, 5);
+    fox = { x: 0, z: -12 };
+    follow();
+    const is = fitted(near);
+    const river = FURNITURE.find(({ kind }) => kind === 'beach-river')!;
+    const water = FURNITURE_DEFS['beach-river'].obstacleBoxes!(river, FURNITURE);
+    expect([is.noRoom > 0, water.length > 0]).toEqual([true, true]);
+    for (const item of FURNITURE.filter(({ kind }) => kind === 'armchair-left')) {
+      const box = itemAabb(item)!;
+      expect(water.some((one) => box.x0 < one.x1 && box.x1 > one.x0 && box.z0 < one.z1 && box.z1 > one.z0)).toBe(false);
+    }
+  });
+  it('is never before a door, and in another room one gets to each seat of it', () => {
+    const table = { kind: 'game-table', box: { x0: -1, z0: -0.5, x1: 1, z1: 0.5 }, at: [[-4.5, 0.5, 1]] as const };
+    expect([fitted({ ...some, rows: [table] }).noRoom, layout()]).toEqual([1, []]);
+    // All around a bench, in a smaller room: what would shut it in is left out.
+    const around = [-1, 0, 1].flatMap((x) => [-1, 0, 1].map((z) => [x * 1.1, z * 1.1, 0] as const)).filter(([x, z]) => x !== 0 || z !== 0);
+    const shut: Blueprint = { ...some, half: [9, 9], rows: [{ kind: 'casino-booth', box: { x0: -1, z0: -0.5, x1: 1, z1: 0.5 }, at: [[0, 0, 0]] }, { kind: 'armchair-left', box: { x0: -0.45, z0: -0.45, x1: 0.45, z1: 0.45 }, at: around.map(([x, z]) => [Math.round(x * 180) / 100, Math.round(z * 120) / 100, 0] as const) }] };
+    room();
+    const is = fitted(shut);
+    expect([kinds().includes('casino-booth'), is.noRoom > 0]).toEqual([true, true]);
+    const booth = SEATS.filter(({ id }) => id.includes('casino-booth'));
+    expect(booth.length).toBeGreaterThan(0);
+    for (const { front } of booth) expect(walkCanEndAt(front.x, front.z) && playerFitsAt(front.x, front.z)).toBe(true);
+  });
   it('says what is to make at a workbench, and never makes it', () => {
     room([piece('storage-trunk', 2, 2), piece('storage-trunk', -2, 2), piece('bookshelf', 4, -4), piece('armchair-left')]);
     const from = plan();
@@ -228,6 +273,11 @@ describe('building from one', () => {
     const is = fitted(from);
     expect([kinds(), [...is.toMake], is.there]).toEqual([['armchair-left', 'storage-trunk'], [['storage-trunk', 1], ['bookshelf', 1]], 1]);
     expect(isToMake('storage-trunk') && !isToMake('armchair-left') && !isToMake('toString')).toBe(true);
+  });
+  it('hangs no more boards than a room may have', () => {
+    const at = [[-3, -6], [3, -6], [6, -3], [6, 3]].map(([x, z]) => snapInteriorWall('chalkboard', x, z)!).map((wall) => [Math.round(wall.x * 100) / 100, Math.round(wall.z * 100) / 100, wall.rot] as const);
+    const is = fitted({ ...some, rows: [{ kind: 'chalkboard', box: { x0: -6, z0: -6, x1: 6, z1: 6 }, at }] });
+    expect([is.items.length, is.noRoom, FURNITURE.filter(({ kind }) => isChalkboardKind(kind)).length]).toEqual([MAX_CHALKBOARDS_PER_ROOM, 2, MAX_CHALKBOARDS_PER_ROOM]);
   });
   it('leaves out what may not be on one, and what this game doesn’t know', () => {
     const at = [[1, 1, 0]] as const;
@@ -289,6 +339,11 @@ describe('what is said and shown of it', () => {
     const boxes: number[][] = [];
     paintPlan({ fillStyle: '', fillRect: (...box: number[]) => { boxes.push(box); } } as never, bar);
     // The booth of 2 x 1 m around (2, 2): its upper edge.
+    // What stands in the box around something larger isn't painted over, whichever came first.
+    const small = bar.rows.filter(({ kind }) => kind === 'casino-booth');
+    const last = (rows: Blueprint['rows']): number[] => { const all: number[][] = []; paintPlan({ fillStyle: '', fillRect: (...box: number[]) => { all.push(box); } } as never, { ...bar, rows }); return all.at(-12)!; };
+    const sea = { kind: 'beach-sea', box: { x0: -5, z0: -5, x1: 5, z1: 5 }, at: [[0, 0, 0]] as const };
+    expect(last([...small, sea])).toEqual(last([sea, ...small]));
     expect(boxes.some(([left, top, wide]) => Math.abs(left - (x + 7 * by)) <= 1 && Math.abs(top - (y + 7.5 * by)) <= 1 && Math.abs(wide - 2 * by) <= 1.5)).toBe(true);
   });
 });

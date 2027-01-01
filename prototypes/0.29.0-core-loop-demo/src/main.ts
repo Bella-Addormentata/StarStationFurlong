@@ -4599,7 +4599,7 @@ async function joinRoomAtEpoch(
       edits: () => canEditRoom().ok,
       name: () => roomNameNow(activeBootstrap?.roomId ?? ""),
       theme: () => (yjsSync?.doc.getMap("roomInfo").get("theme") as RoomTheme | undefined) ?? "interior",
-      gate: () => (world ? placementGate(world) : () => false),
+      gate: (anew) => (world ? placementGate(world, anew) : () => false),
       built: () => {
         world?.reconcileDoorPlacements();
         world?.updateSideWallCoverage();

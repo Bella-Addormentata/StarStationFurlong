@@ -5,7 +5,7 @@
  * Pinned by blueprints.test.ts.
  */
 
-import { boxAround, countOf, piecesOn, sizeWords, type Blueprint } from './blueprints';
+import { boxAround, countOf, piecesOn, sizeWords, type Blueprint, type PlanBox } from './blueprints';
 import { PIXEL_LINE, type PixelSurface } from './pixelFont';
 import { SHEET, heightOf, penOn, setIn, type Colours } from './sheetKit';
 
@@ -44,8 +44,9 @@ export function paintPlan(c2d: PixelSurface, plan: Blueprint, { paper, ink }: Co
   for (let i = 1; i < 2 * halfX; i++) for (let j = 1; j < 2 * halfZ; j++) pen.fill(ink, Math.round(x + i * by), Math.round(y + j * by), 1, 1);
   frame(x - WALL, y - WALL, wide + 2 * WALL, high + 2 * WALL, WALL);
   const clip = (at: number, most: number): number => Math.max(0, Math.min(most, Math.round(at)));
-  for (const piece of piecesOn(plan)) {
-    const box = boxAround(piece);
+  // (The largest first: what stands on the sand by the sea is within the box around all of that.)
+  const areaOf = (box: PlanBox | null): number => (box ? (box.x1 - box.x0) * (box.z1 - box.z0) : 0);
+  for (const { piece, box } of piecesOn(plan).map((one) => ({ piece: one, box: boxAround(one) })).sort((a, b) => areaOf(b.box) - areaOf(a.box))) {
     if (!box) {
       // A lamp or a tree, that nobody bumps into.
       const [cx, cy] = [x + clip((piece.x + halfX) * by, wide), y + clip((piece.z + halfZ) * by, high)];
