@@ -44,7 +44,7 @@ import { ownThings } from './recipesHere';
 import { callRecipes, isWrittenDown, partOfThing, pickThing, recipeDraft, writeDown, type RecipeDraft } from './recipeWriting';
 import { SKILLS } from './skills';
 import { A_STRIP } from './tickets';
-import { ticketNow } from './ticketsHere';
+import { ticketNow, ticketsPrinted } from './ticketsHere';
 import { skillLevel } from './skillsHere';
 import { bestVolume, callIt, isWritten, manuscript, spanOf, writeOn, type Manuscript, type Which } from './writingHere';
 import { spun, yarnName } from './yarn';
@@ -440,6 +440,7 @@ export function mountCrtType(host: HTMLElement, deps: CrtTypeDeps): CrtTypeApp {
     endPrint('');
     const gives = { [kindOfPrint(is)]: copies * madeOf(is) };
     const out = await withPack(() => (turnInto(takes, gives) ? '' : roomFor(takes, gives) ? `YOUR PACK HAS NO PAPER${Object.keys(takes).length > 1 ? ' OR INK' : ''} FOR IT ANY MORE` : NO_ROOM));
+    if (!out && is.what === 'ticket') ticketsPrinted(is, copies * A_STRIP);
     said = out || nowWhat(is, copies);
   }
 

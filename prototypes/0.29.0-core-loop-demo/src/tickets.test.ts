@@ -7,6 +7,7 @@ import type { PageKind } from './bookKinds';
 import { TICKET, paintTicket } from './ticketPaint';
 import { handedInWords, punchRefusal, punchedWords, ticketsPart, type OwnTicket } from './ticketPanel';
 import { GOOD_FOR, asTicket, type Ticket } from './tickets';
+import type { Came } from './ticketsHere';
 
 const NOW = Date.UTC(2027, 0, 1, 12);
 const stores = new Map<string, Map<string, string>>();
@@ -50,6 +51,8 @@ describe('a ticket of Ann’s', () => {
     for (const other of [{ title: 'To the sun' }, { line: undefined }, { good: 'party' }, { ink: 'blue' }, { day: 20_820 }, { by: { ...ann.me, name: 'Cy' } }] as Array<Partial<Ticket>>) expect(ann.isGenuine({ ...ticket, ...other })).toBe(false);
   });
 
+  const tells = (all: Came[]) => all.map((one) => [one.who.name, one.ticket.title, one.many, one.over]);
+
   it('is good once: it is a punched one then, and she hears of it, once', async () => {
     const { ann, bo, ticket, kind } = await printed();
     expect([bo.ownTickets(), bo.handedIn(NOW)]).toEqual([[kind], null]);
@@ -58,35 +61,69 @@ describe('a ticket of Ann’s', () => {
     expect([bo.readPack()[kind], bo.readPack()[stub], new Set(bo.ownTickets())]).toEqual([1, 1, new Set([kind, stub])]);
     // What is left of it is good for nothing more.
     expect(await bo.handIn(stub, NOW)).toBe('gone');
-    const said = copy(bo.handedIn(NOW + 5_000));
-    expect(bo.handedIn(NOW + bo.SAID_MS)).toBeNull();
+    const all = [{ who: bo.me, said: copy(bo.handedIn(NOW + 5_000)) }, { who: { key: 'cy', name: 'Cy' }, said: undefined }];
     who = 'Ann';
-    const all = [{ who: bo.me, said }, { who: { key: 'cy', name: 'Cy' }, said: undefined }];
-    expect(ann.hearOfTickets(all).map(({ who: guest, ticket: { title } }) => [guest.name, title])).toEqual([['Bo', 'To the moon']]);
-    expect(ann.hearOfTickets(all)).toEqual([]);
-    // Another one, later.
+    expect(tells(ann.hearOfTickets(all, NOW))).toEqual([['Bo', 'To the moon', 1, false]]);
+    expect(ann.hearOfTickets(all, NOW)).toEqual([]);
+    // Nor once more after she loaded the page anew.
+    const again = await game('Ann');
+    expect(again.hearOfTickets(all, NOW)).toEqual([]);
+    expect(again.ticketsCame()).toEqual([{ title: 'To the moon', printed: 0, by: [{ name: 'Bo', many: 1 }] }]);
     who = 'Bo';
-    expect(await bo.handIn(kind, NOW + 60_000)).toBeNull();
-    expect([await bo.handIn(kind, NOW), bo.readPack()[stub]]).toEqual(['gone', 2]);
-    const next = copy(bo.handedIn(NOW + 60_000));
-    expect([await bo.throwAway(stub), await bo.throwAway(stub), await bo.throwAway(stub), bo.ownTickets()]).toEqual([true, true, false, []]);
-    who = 'Ann';
-    expect(ann.hearOfTickets([{ who: bo.me, said: next }])).toHaveLength(1);
+    expect([await bo.throwAway(stub), await bo.throwAway(stub), bo.ownTickets()]).toEqual([true, false, [kind]]);
   });
 
-  it('nobody else hears of it, nor does she of one that she never made', async () => {
+  it('two at once, or while she is away from her screen: she hears of each', async () => {
+    const { ann, bo, kind } = await printed();
+    expect([await bo.handIn(kind, NOW), await bo.handIn(kind, NOW), await bo.handIn(kind, NOW)]).toEqual([null, null, 'gone']);
+    expect(bo.handedIn(NOW + bo.SAID_MS - 1)).toHaveLength(2);
+    const said = copy(bo.handedIn(NOW + 60_000));
+    expect(bo.handedIn(NOW + bo.SAID_MS + 1)).toBeNull();
+    who = 'Ann';
+    expect(tells(ann.hearOfTickets([{ who: bo.me, said }], NOW + 60_000))).toEqual([['Bo', 'To the moon', 1, false], ['Bo', 'To the moon', 2, false]]);
+  });
+
+  it('a browser that hands in the same one again: she is told that there are too many', async () => {
+    const { ann, bo, ticket, kind } = await printed();
+    who = 'Ann';
+    ann.ticketsPrinted(ticket, 1);
+    who = 'Bo';
+    for (const at of [NOW, NOW + 1_000]) await bo.handIn(kind, at);
+    const said = copy(bo.handedIn(NOW + 2_000));
+    who = 'Ann';
+    expect(tells(ann.hearOfTickets([{ who: bo.me, said }], NOW))).toEqual([['Bo', 'To the moon', 1, false], ['Bo', 'To the moon', 2, true]]);
+    expect(ann.ticketsCame()).toEqual([{ title: 'To the moon', printed: 1, by: [{ name: 'Bo', many: 2 }] }]);
+  });
+
+  it('nobody else hears of it, nor does she of one that she never made, or that Bo never handed in', async () => {
     const { ann, bo, ticket, kind } = await printed();
     await bo.handIn(kind, NOW);
     const said = copy(bo.handedIn(NOW))!;
-    expect(bo.hearOfTickets([{ who: { key: 'cy', name: 'Cy' }, said }])).toEqual([]);
+    const cy = { key: 'cy', name: 'Cy' };
+    expect(bo.hearOfTickets([{ who: cy, said }], NOW)).toEqual([]);
     who = 'Ann';
-    const wrong = [{ ...said, is: { ...said.is, title: 'Free ice' } }, { ...said, is: ticket }, { ...said, is: 7 }, { at: 'x', is: said.is }, 7, null];
-    expect(wrong.flatMap((one, i) => ann.hearOfTickets([{ who: { key: `k${i}`, name: 'Cy' }, said: one }]))).toEqual([]);
+    const [one] = said;
+    const wrong = [{ ...one, is: { ...one.is, title: 'Free ice' } }, { ...one, is: ticket }, { ...one, is: 7 }, { ...one, at: 'x' }, { ...one, at: one.at + 1 }, { ...one, sig: 'x' }, { ...one, sig: undefined }, 7, null];
+    expect(ann.hearOfTickets([...wrong.map((of) => ({ who: bo.me, said: [of] })), ...[7, null, one, {}].map((of) => ({ who: bo.me, said: of })), { who: cy, said }], NOW)).toEqual([]);
+    // What is days old is no news. And all of that hides nothing.
+    expect(ann.hearOfTickets([{ who: bo.me, said }], NOW + 2 * 86_400_000)).toEqual([]);
+    expect(ann.hearOfTickets([{ who: bo.me, said }], NOW)).toHaveLength(1);
     // And his own game doesn't punch one that is not signed.
     who = 'Bo';
     const forged = bo.kindOfPrint({ ...ticket, title: 'Free ice' }) as PageKind;
     bo.stowAll({ [forged]: 1 });
     expect([await bo.handIn(forged, NOW), bo.readPack()[forged]]).toEqual(['gone', 1]);
+  });
+
+  it('what is kept of them stays small, and nonsense is nothing', async () => {
+    const { ann, ticket } = await printed();
+    who = 'Ann';
+    for (let i = 0; i < 60; i++) ann.ticketsPrinted({ ...ticket, sig: `${i}` }, 5);
+    expect(JSON.parse(stores.get('Ann')!.get('ssf-tickets-made')!)).toHaveLength(40);
+    for (const wrong of ['{', '7', '[1, [2], ["x", {}], ["y", {"came": 7}]]']) {
+      stores.get('Ann')!.set('ssf-tickets-made', wrong);
+      expect(ann.ticketsCame()).toEqual([]);
+    }
   });
 });
 
@@ -102,11 +139,11 @@ it('a record of one is only what makes sense', () => {
 describe('in words', () => {
   const kind = 'pageabcdefghijkl' as PageKind;
   const own = (over: Partial<OwnTicket> = {}): OwnTicket => ({ kind, ticket, copies: 1, genuine: true, mine: false, here: false, sure: false, ...over });
-  const says = (all: OwnTicket[], refused = ''): string => ticketsPart(all, refused).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  const says = (all: OwnTicket[], refused = ''): string => ticketsPart(all, [], refused).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   const punched = { ...ticket, title: 'Old one', punched: { who: { key: 'bo-key', name: 'Bo' }, day: 20_819 } };
 
   it('it is handed in where who made it is, at the second press', () => {
-    expect(ticketsPart([], 'x')).toBe('');
+    expect(ticketsPart([], [], 'x')).toBe('');
     expect(says([own({ copies: 3 })])).toBe(' 🎟️ TICKETS One &lt;tea&gt; · 3 TICKETS 🥤 Good for one drink: at the bar Hand it in where Ann &lt;b&gt; is. ');
     expect(says([own({ here: true })])).toContain('HAND IT IN TO ANN &lt;B&gt;');
     expect(says([own({ here: true, sure: true })])).toContain('PRESS AGAIN: IT IS PUNCHED THEN');
@@ -118,7 +155,17 @@ describe('in words', () => {
     expect(['Here', 'One', 'Mine', 'Old one · 2 PUNCHED ONES', 'Punched on JANUARY 1, 2027, and a keepsake now. THROW IT AWAY'].map((one) => all.indexOf(one)).every((at, i, every) => at >= 0 && (i === 0 || at > every[i - 1]))).toBe(true);
   });
   it('both hear of it', () => {
-    expect([punchedWords(ticket), handedInWords({ key: 'bo-key', name: 'Bo' }, ticket), punchRefusal('gone')]).toEqual(['🎟️ Your ticket “One <tea>” is punched, and Ann <b> knows. What is left of it is in your pack, to keep.', '🎟️ Bo handed in a ticket of yours, “One <tea>”: good for one drink.', 'It is not in your pack any more.']);
+    const bo = { key: 'bo-key', name: 'Bo' };
+    expect([punchedWords(ticket), handedInWords({ who: bo, ticket, many: 1, over: false }), punchRefusal('gone')]).toEqual(['🎟️ Your ticket “One <tea>” is punched, and Ann <b> hears of it. What is left of it is in your pack, to keep.', '🎟️ Bo handed in a ticket of yours, “One <tea>”: good for one drink.', 'It is not in your pack any more.']);
+    // (Never the same words twice: a hint leaves out what it says already.)
+    expect(handedInWords({ who: bo, ticket, many: 2, over: true })).toBe('🎟️ Bo handed in a ticket of yours, “One <tea>”: good for one drink. That is number 2 from them. Take care: more of these came in than you ever printed.');
+  });
+  it('and she can look who came', () => {
+    const came = (printed: number, by: Array<[string, number]>) => ticketsPart([], [{ title: 'One <tea>', printed, by: by.map(([name, many]) => ({ name, many })) }], '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    expect(came(5, [['Bo', 2], ['C<y>', 1]])).toBe(' 🎟️ TICKETS One &lt;tea&gt; : 3 handed in to you, by Bo (2), C&lt;y&gt;. You printed 5. ');
+    expect(came(0, [['Bo', 1]])).toContain(': 1 handed in to you, by Bo.');
+    expect(came(1, [['Bo', 2]])).toContain('Somebody hands in the same ticket again.');
+    expect(came(20, Array.from({ length: 14 }, (_, i) => [`F${i}`, 1]))).toContain('F13 and 2 more.');
   });
   it('and its picture stays within it', () => {
     for (const { good } of GOOD_FOR) {

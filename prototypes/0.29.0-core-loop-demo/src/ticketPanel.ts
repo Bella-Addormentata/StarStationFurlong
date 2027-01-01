@@ -6,12 +6,12 @@
  */
 
 import type { PageKind } from './bookKinds';
-import type { Named } from './crates';
 import { escapeHtml as esc } from './htmlEscape';
 import { PANEL_BAD, panelChip, panelChips, panelLine, panelTitle } from './machinePanel';
 import { dateOf } from './news';
 import { sheetImage } from './posterPaint';
 import { goodFor, type Ticket } from './tickets';
+import type { Came, CameIn } from './ticketsHere';
 
 export interface OwnTicket {
   kind: PageKind;
@@ -42,17 +42,26 @@ function row({ kind, ticket, copies, genuine, mine, here, sure }: OwnTicket): st
   return `<div style="display:flex; gap:10px; align-items:flex-start;">${sheetImage(kind, 96)}<div style="flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:3px;">${words.join('')}${chips.length > 0 ? panelChips(chips) : ''}</div></div>`;
 }
 
-/** `refused`: why nothing came of the last button, if so. */
-export function ticketsPart(all: readonly OwnTicket[], refused: string): string {
-  if (all.length === 0) return '';
+/** What was handed in to the player, as they see it at the door: of each of the last few kinds how many, and by whom. */
+function cameRow({ title, printed, by }: CameIn): string {
+  const many = by.reduce((sum, one) => sum + one.many, 0);
+  const [names, more] = [by.slice(-12), by.length - 12];
+  const who = `${names.map((one) => `${esc(one.name)}${one.many > 1 ? ` (${one.many})` : ''}`).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+  return panelLine(`<b>${esc(title)}</b>: ${many} handed in to you, by ${who}.${printed > 0 ? ` You printed ${printed}.` : ''}`) + (printed > 0 && many > printed ? panelLine('Somebody hands in the same ticket again.', PANEL_BAD) : '');
+}
+
+/** `came`: what was handed in to them. `refused`: why nothing came of the last button, if so. */
+export function ticketsPart(all: readonly OwnTicket[], came: readonly CameIn[], refused: string): string {
+  if (all.length === 0 && came.length === 0) return '';
   // (Those first that are good for something here, and last what is only a keepsake.)
   const rank = ({ ticket, here, mine }: OwnTicket): number => (ticket.punched ? 3 : mine ? 2 : here ? 0 : 1);
-  return panelTitle('🎟️ TICKETS') + [...all].sort((a, b) => rank(a) - rank(b)).map(row).join('') + (refused ? panelLine(refused, PANEL_BAD) : '');
+  return panelTitle('🎟️ TICKETS') + [...all].sort((a, b) => rank(a) - rank(b)).map(row).join('') + came.slice(0, 6).map(cameRow).join('') + (refused ? panelLine(refused, PANEL_BAD) : '');
 }
 
 /** Why one isn't punched. */
 export const punchRefusal = (why: 'gone' | 'unsaved'): string => (why === 'gone' ? 'It is not in your pack any more.' : 'This browser can keep nothing, so your ticket stays as it is.');
 /** What the one hears who handed it in… */
-export const punchedWords = ({ title, by }: Ticket): string => `🎟️ Your ticket “${title}” is punched, and ${by.name} knows. What is left of it is in your pack, to keep.`;
+export const punchedWords = ({ title, by }: Ticket): string => `🎟️ Your ticket “${title}” is punched, and ${by.name} hears of it. What is left of it is in your pack, to keep.`;
 /** …and who made it. */
-export const handedInWords = (who: Named, { title, good }: Ticket): string => `🎟️ ${who.name} handed in a ticket of yours, “${title}”: ${goodFor(good).says.toLowerCase()}.`;
+export const handedInWords = ({ who, ticket: { title, good }, many, over }: Came): string =>
+  `🎟️ ${who.name} handed in a ticket of yours, “${title}”: ${goodFor(good).says.toLowerCase()}.${many > 1 ? ` That is number ${many} from them.` : ''}${over ? ' Take care: more of these came in than you ever printed.' : ''}`;

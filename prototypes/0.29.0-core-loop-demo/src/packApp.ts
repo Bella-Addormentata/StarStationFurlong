@@ -80,7 +80,7 @@ import { swapLines } from './swapPanel';
 import { layOut, swaps } from './swapsHere';
 import type { Swap } from './swapsHere';
 import { punchRefusal, punchedWords, ticketsPart, type OwnTicket } from './ticketPanel';
-import { handIn, isGenuine, ownTickets, throwAway, ticketIn } from './ticketsHere';
+import { handIn, isGenuine, ownTickets, throwAway, ticketIn, ticketsCame, type CameIn } from './ticketsHere';
 import { emptyTrunk, trunksAway } from './trunksHere';
 import { roomsShare } from './warehouseHere';
 import { yarnInfo } from './yarn';
@@ -137,8 +137,9 @@ export interface PackPage {
   /** ✉️ Their letters, and why one isn't in a crate. */
   letters: readonly OwnLetter[];
   notPosted: string;
-  /** 🎟️ Their tickets, and why one isn't punched. */
+  /** 🎟️ Their tickets, what was handed in of those that they made, and why one isn't punched. */
   tickets: readonly OwnTicket[];
+  cameIn: readonly CameIn[];
   notPunched: string;
   /** 📈 How many pieces they made, of each skill, 📖 and up to which level those count twice just now. */
   pieces: Pieces;
@@ -321,7 +322,7 @@ export function packPageHtml(page: PackPage): string {
     rollPart(page),
     booksPart(page),
     lettersPart(page.letters, page.notPosted),
-    ticketsPart(page.tickets, page.notPunched),
+    ticketsPart(page.tickets, page.cameIn, page.notPunched),
     postersPart(page.posters),
     held > 0 ? '' : panelLine(`It is empty. Ore is dug ${whereToDig()}.`),
     ...left.map((crate) => leftCard(crate, page)),
@@ -463,7 +464,7 @@ function page(): PackPage {
     pack: readPack(), paws: inPaws(), ravels: ravels !== '' && ravels === inPaws(), lays: deps.laysRugs(), arms: inArms(), people, to: whom, amount, gives: (kind) => (whom ? givable(whom.key, kind, () => room) : 0), left: room,
     swaps: swaps().filter(({ out, lie, waits }) => out || [lie, waits].some(({ a, b }) => oreTotal(a) + oreTotal(b) > 0)), noMat,
     crates: crates(), bays: bayNumbers(), along: takenAlong().map((one) => freightWords({ kind: 'took', ...one }, getIdentityPub())), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), share: deps.editsRoom() ? roomsShare().ore : noOre(), earned: earned(), paid: paidHere(),
-    clothes: clothes(), hand: inHand(), waits: waitingHere(), elsewhere: waitElsewhere(), books: ownBooks(), posters: posters(), letters: letters(people), notPosted, tickets: tickets(people), notPunched, twice: Object.fromEntries(SKILLS.flatMap(({ skill }) => { const at = twiceAt(skill, levelOf(piecesOf(skill))); return at ? [[skill, at.to]] : []; })),
+    clothes: clothes(), hand: inHand(), waits: waitingHere(), elsewhere: waitElsewhere(), books: ownBooks(), posters: posters(), letters: letters(people), notPosted, tickets: tickets(people), cameIn: ticketsCame(), notPunched, twice: Object.fromEntries(SKILLS.flatMap(({ skill }) => { const at = twiceAt(skill, levelOf(piecesOf(skill))); return at ? [[skill, at.to]] : []; })),
     pieces: { metalwork: piecesOf('metalwork'), assembly: piecesOf('assembly'), tailoring: piecesOf('tailoring'), electronics: piecesOf('electronics') }, me: getIdentityPub(), mayTake: (crate) => allowanceOf(crate).day > 0, mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
   };
 }

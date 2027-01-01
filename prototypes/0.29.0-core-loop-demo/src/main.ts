@@ -3511,14 +3511,13 @@ function tellWhatIsNew(): void {
   tendMachining(beside);
   tendPiles();
   tendPosters(edits);
-  for (const { who, ticket } of hearOfTickets(ticketsSaid())) tellNews([{ says: handedInWords(who, ticket) }]);
   tendOwnSuit();
   tendLoads(beside);
   const news = [
     own && `🧬 ${waitsHere(own)}`,
     left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())), ...tendMakes(), ...tendSpinning(), ...tendKnitting(beside), ...tendSkills(),
     taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), shelf && shelfNews(shelf), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
-    came && tanksNews(came), paid && paidNews(paid), ...tendAsks(isSoldHere).map(askWords), ...tendJobs().map(jobWords), ...ridesNews(),
+    came && tanksNews(came), paid && paidNews(paid), ...tendAsks(isSoldHere).map(askWords), ...tendJobs().map(jobWords), ...ridesNews(), ...hearOfTickets(ticketsSaid()).map(handedInWords),
     ...newsToTell().map(({ text }) => text),
   ].filter((words) => typeof words === "string");
   tellNews(news.map((says) => ({ says })));
@@ -8086,8 +8085,8 @@ interface PlayerEntry {
   phone?: boolean;
   /** 🍅 What the fox is eating, while it does (snack.ts). */
   snack?: Eating;
-  /** 🎟️ They just handed in a ticket (ticketsHere.ts). */
-  ticket?: HandedIn;
+  /** 🎟️ The tickets that they handed in these last minutes (ticketsHere.ts). */
+  tickets?: HandedIn[];
   /** ✋ What the fox has in its arms (arms.ts). */
   arms?: Held;
   /** 🧵 The spool of yarn or roll of fabric in its paws, if it has nothing in its arms (spoolHere.ts). */
@@ -8258,7 +8257,7 @@ function updateLocalPlayerEntry(): void {
   const savedLook = loadSavedLook();
   const held = arms?.shown();
   const pack = ownPack();
-  const ticket = handedIn();
+  const tickets = handedIn();
   const entry: PlayerEntry = {
     name,
     joinedAt: typeof prev?.joinedAt === "number" ? prev.joinedAt : Date.now(),
@@ -8271,7 +8270,7 @@ function updateLocalPlayerEntry(): void {
     ...(savedLook ? { look: savedLook } : {}),
     ...(onPhoneCall ? { phone: true } : {}),
     ...(eating ? { snack: eating.snack } : {}),
-    ...(ticket ? { ticket } : {}),
+    ...(tickets ? { tickets } : {}),
     ...(held ? { arms: held } : arms?.yarn ? { yarn: arms.yarn, ...(arms.reads ? { reads: true as const } : {}) } : arms?.blocks ? { blocks: stockSaid(arms.blocks) } : {}),
     ...(fitting ? { fits: fitting } : {}),
     ...(pack ? { pack } : {}),
@@ -14582,10 +14581,10 @@ function foxesHere(): Map<string, Named> {
 
 /** 🎟️ What the entries of those who are in the room say of tickets. */
 function ticketsSaid(): Array<{ who: Named; said: unknown }> {
-  const said = ([...(yjsSync?.doc.getMap("players").values() ?? [])] as Array<Partial<PlayerEntry> | null>).filter((entry) => entry?.ticket);
+  const said = ([...(yjsSync?.doc.getMap("players").values() ?? [])] as Array<Partial<PlayerEntry> | null>).filter((entry) => entry?.tickets);
   if (said.length === 0) return [];
   const here = othersToGive();
-  return said.flatMap((entry) => { const who = here.find(({ key }) => key === entry!.keyB64); return who ? [{ who, said: entry!.ticket }] : []; });
+  return said.flatMap((entry) => { const who = here.find(({ key }) => key === entry!.keyB64); return who ? [{ who, said: entry!.tickets }] : []; });
 }
 
 /** 🎁 Those to give something to (packApp.ts)… */
