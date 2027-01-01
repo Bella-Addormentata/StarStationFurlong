@@ -1,4 +1,4 @@
-<!-- Written 2027-01-01 against main @ 1b83b6c. The owner, that day: "How do we plan to control material scarcity? After we retire the DEV menu that creates items for free, we want to transition to a method where everything is mined and then crafted." And: "Yes please write up the plan, also consider other catch 22s". And later that day, on the first home: "Players should be assigned a bunkbed and [given] a new storage trunk on SSF station. The bunk should be reserved by the storage trunk that is stored at the bunk. Owning a module will be a big goal and hard to achieve. Players might join someone else's ship and work for them, they can take their trunk with them." And an hour later: "Maybe let's drop the trunk idea. It seems too complicated to carry around, we can just have them available as short term storage for new players. Maybe we could have an NFC style tap on the locker to lock and unlock and also reserve and release the locker. Perhaps we can let new users use one of the SSF modules for storage of materials, this way they can save up materials for a module or other uses and not require an area of their own to store it". -->
+<!-- Written 2027-01-01 against main @ 1b83b6c. The owner, that day: "How do we plan to control material scarcity? After we retire the DEV menu that creates items for free, we want to transition to a method where everything is mined and then crafted." And: "Yes please write up the plan, also consider other catch 22s". And later that day, on the first home: "Players should be assigned a bunkbed and [given] a new storage trunk on SSF station. The bunk should be reserved by the storage trunk that is stored at the bunk. Owning a module will be a big goal and hard to achieve. Players might join someone else's ship and work for them, they can take their trunk with them." And an hour later: "Maybe let's drop the trunk idea. It seems too complicated to carry around, we can just have them available as short term storage for new players. Maybe we could have an NFC style tap on the locker to lock and unlock and also reserve and release the locker. Perhaps we can let new users use one of the SSF modules for storage of materials, this way they can save up materials for a module or other uses and not require an area of their own to store it". Then: "How can we let module owners operate a storage room like this too? Almost like a bank account?" -->
 
 # Everything mined, then crafted: the plan for after the DEV menu
 
@@ -6,7 +6,7 @@
 
 ## 0. In short
 
-1. **If the DEV menu went today, nobody new could make anything.** Ore takes a ship, a ship takes machines, and machines take ore. It is one chain of circles, and §2 lists all that I found: 12 that are there now, 12 that the new rules would bring if nobody thought of them, and 13 that come with bunks, lockers, a store and crews.
+1. **If the DEV menu went today, nobody new could make anything.** Ore takes a ship, a ship takes machines, and machines take ore. It is one chain of circles, and §2 lists all that I found: 12 that are there now, 12 that the new rules would bring if nobody thought of them, and 17 that come with bunks, lockers, stores and crews.
 2. **A new player gets a bunk and a locker, not a module.** They hold their phone to a free locker at SSF‑WELCOME, and it is theirs, with the bunk of the same number. That bunk is home (§3).
 3. **They save up in the store**, one of the station's modules, where each new player has an account for up to 1,000 units of materials. So nobody needs a room of their own to save for one.
 4. **They can work on somebody else's ship**, and sign on there with the same tap. A crew digs farther out, where there is more. **A module of one's own is the big goal:** about three weeks alone, or nine days in a crew, for the smallest. It costs ten times what it does now.
@@ -80,7 +80,7 @@ Little. Fuel for long trips, clones (from January 11), yarn, paper and ink, and 
 | 23 | **Copper.** It is 24 % of what the smallest ship takes (§3), and 9 % of what the rocks hold. | The mix in everybody's own rock goes by what is needed. |
 | 24 | **What was made for free.** If it all stays, its owners have no need to mine for a long time. If it goes, half-built homes stand still. | The owner's choice (§8). |
 
-### What bunks, lockers, a store and crews would bring
+### What bunks, lockers, stores and crews would bring
 
 | | The circle | What breaks it |
 |---|---|---|
@@ -97,6 +97,10 @@ Little. Fuel for long trips, clones (from January 11), yarn, paper and ink, and 
 | 35 | **An empty hold.** A wage that the ship can't pay. | The usual pay is a share of what you dig, which is yours as you dig it. A wage comes out of the ship's stores, and the sign at the berth shows what is in them. |
 | 36 | **What you bring aboard becomes the ship's.** A machine that is unpacked belongs to the room. | Your locker and crates stay yours wherever they are. A machine stays in its box, or the captain buys it. |
 | 37 | **A small module made long.** If only building costs more, everybody builds 6 × 6 m and has it lengthened. | Every metre of hull costs the same, whichever way it gets there. |
+| 38 | **Closing a store.** As it is now, whoever takes a module apart does away with the crates in it. And if that weren't allowed while anything of others is there, one customer with three units who never comes back would block it for good. | The owner gives notice. From then on nothing goes in, and for 30 days everybody can fetch theirs. What is left then goes into crates with their names on them, sent to SSF‑WELCOME. |
+| 39 | **Shut out of your own account**, by a locked door, or because the module has an engine and flew away. | A door lets in whoever has something in the store behind it. A store on a ship says so at the hatch. A changed game can break both, so the hatch also shows how long the store is open and how many use it. |
+| 40 | **Paying twice with the same units**, to two players who hadn't heard from each other. | Paying is done at the hatch, and counts once it is in the store's own record. The lines of an account are numbered and signed, so two with one number show who cheated. |
+| 41 | **More in the store than fits**, as two players put something in at the same time. | What is in stays in. The hatch takes nothing more until there is room again. |
 
 ### Looked like circles, and aren't
 
@@ -190,6 +194,25 @@ There are two more ways to a module, and both are there already. Companies sell 
 
 To stop giving modules away, a module that is taken apart gives back **what its building record says went into it** (§5). One without such a record gives nothing.
 
+### 3.6 A store of one's own, for others
+
+Whoever owns a module, or a company that does, can run a store like the one at SSF‑WELCOME. They need racks, and a **HATCH**. Customers hold their phone to it and have an account there.
+
+| The owner sets | How | What there is already |
+|---|---|---|
+| **Who may use it** | Everybody, or only those they name | The same, for the racks of a room |
+| **How much space there is** | By the racks: 200 units each, so 3,600 in a standard module full of them. Whoever wants to offer more builds more. | Four crates of 50 in each |
+| **How much each customer may have** | A number, or no limit | |
+| **The fee** | One unit in 10 or 20 of what goes in, or rent: one unit in 100 a week, say | The first of the two. Taking out costs nothing, ever. |
+
+- **The owner can't touch what is in the accounts.** They see who has how much, and the fees go into an account of their own.
+- **Rent needs nobody to collect it.** It is worked out from the clock the next time an account is opened.
+- **Paying each other.** A customer can move units from their account to another one in the same store: for a purchase, a wage, a delivery. Nothing is carried for that. This is what makes it like a bank.
+- **Unlike a bank**, nothing is lent out. What the accounts say is there, so everybody can take out all of theirs on the same day.
+- **Each store is a place.** Units in one can't be paid into another, somebody has to bring them there. So ore far out is cheaper than ore at SSF‑WELCOME, and hauling it pays.
+
+It doesn't compete with the store at SSF‑WELCOME, which is free but small, and only for players without a module. What owners can offer is space, a place near the far fields, and customers who trade with each other. It shouldn't be called a bank, as the game has one, for coins.
+
 ## 4. Where ore comes from
 
 ### 4.1 Your own rock
@@ -251,6 +274,7 @@ Each can be merged by itself. Rules that all games have to agree on begin on a s
 | **8. Claims** | The study of the list, then §4.2. | Two ships that never met share one Ring. Two that staked the same seam without a connection both keep what they dug. |
 | **9. More far fields** | §4.3. | A trip there and back takes ice, and pays. |
 | **10. Wear** | §5, if the owner wants it. | A month away costs nothing. A busy workshop asks for a part now and then. |
+| **Any time after 2: stores of players** | §3.6. First accounts, space, fee and notice. Then paying each other. | A store with two customers works while its owner is offline. One pays the other. The owner gives notice, and nobody loses anything. |
 
 Steps 1 to 4 are good for new players even if the DEV menu stays for a while. Step 2 can be played as soon as it is built, and needs nothing of the rest. Between steps 6 and 8 each ship still digs its own copy, so ore is plentiful then. That is a gentle start, and no harm.
 
@@ -273,6 +297,7 @@ Each has what this plan goes by until the owner says otherwise.
 6. **Does a module pay rent at SSF‑WELCOME?** The first month is free. Then a high rent in ore, as in the design document, so that players move on.
 7. **Does plain furniture cost anything?** Yes, a little. Otherwise a home is furnished for nothing, and only machines are crafted.
 8. **Do machines wear out?** Yes, lightly, and last of all.
-9. **When does the DEV menu go?** When step 5 has been played through on two computers.
+9. **May customers of a store pay each other out of their accounts?** Yes, as a second step. It makes ore something like money, which is a bigger change than storage.
+10. **When does the DEV menu go?** When step 5 has been played through on two computers.
 
 All other numbers in here are opening guesses, to be tuned after some play.
