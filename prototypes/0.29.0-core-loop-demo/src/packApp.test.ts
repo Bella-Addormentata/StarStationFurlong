@@ -37,7 +37,7 @@ import { useTrunk } from './trunksHere';
 const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo <b>' }];
 const crate = (id: string, over: Partial<Crate> = {}): Crate => ({ id, label: { by: ann, at: 1, opens: [] }, ore: noOre(), owes: noOre(), stands: true, ...over });
 const page = (over: Partial<PackPage> = {}): PackPage => ({
-  pack: noOre(), paws: null, ravels: false, lays: true, arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), earned: crate('pay-1'), paid: noOre(), waits: [], elsewhere: [], clothes: [], hand: null, pieces: { metalwork: 0, assembly: 0, tailoring: 0, electronics: 0 }, books: [], posters: { own: [], down: [], hangs: true, looks: '', now: 0 }, twice: {}, me: ann.key, mayTake: () => false, mayPutOut: () => false, notGiven: '', refused: '', ...over,
+  pack: noOre(), paws: null, ravels: false, lays: true, arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), earned: crate('pay-1'), paid: noOre(), waits: [], elsewhere: [], clothes: [], hand: null, pieces: { metalwork: 0, assembly: 0, tailoring: 0, electronics: 0 }, books: [], posters: { own: [], down: [], hangs: true, looks: '', now: 0 }, letters: [], notPosted: '', twice: {}, me: ann.key, mayTake: () => false, mayPutOut: () => false, notGiven: '', refused: '', ...over,
 });
 const words = (over?: Partial<PackPage>): string => packPageHtml(page(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<PackPage>): string[] => [...packPageHtml(page(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
@@ -414,6 +414,19 @@ describe('the page as it is on the phone', () => {
     expect(host.innerHTML).toContain('In your arms: a parasol.');
     await press('new');
     expect([crates().map(({ stands }) => stands), deps.done.mock.calls.length, deps.pick.mock.calls.length]).toEqual([[true], 1, 1]);
+  });
+
+  it('✉️ says why a letter isn’t handed over: the ship is full, and not the sack', async () => {
+    const kind = kindOfPrint({ what: 'letter', to: ann, sealed: 'x'.repeat(90), by: ann }) as PageKind;
+    store.set('ssf-ore-pack', JSON.stringify({ id: 'p', [kind]: 1 }));
+    let room = 0;
+    const { show } = phone({ people: () => [ann], left: () => room });
+    show();
+    await press(`hand:${kind}`);
+    expect([reads().includes('The ship can carry nothing more, not even a letter.'), reads().includes('is full'), readPack()[kind]]).toEqual([true, false, 1]);
+    room = 5;
+    await press(`hand:${kind}`);
+    expect([reads().includes('The ship can carry nothing more'), readPack()[kind] ?? 0]).toEqual([false, 0]);
   });
 
   it('🖼️ hangs a poster up, takes back one that somebody took off the wall, and hangs that up again', async () => {

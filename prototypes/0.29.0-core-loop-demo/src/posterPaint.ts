@@ -1,15 +1,16 @@
 /**
  * 🖼️ What a poster looks like (posters.ts), on a wall (posterBuild.ts), on panels, and on the page of TYPE as the player makes it (crtPoster.ts).
  * Its big letters are as big as fit. 🗓️ With a month on it, it is a calendar (almanac.ts): what the player put on it is over that, and what there
- * is rare to dig is under it. (📰 A newspaper is newsPaint.ts's.)
+ * is rare to dig is under it. (📰 A newspaper is newsPaint.ts's, ✉️ and a letter's envelope letterPaint.ts's.)
  *
  * Pinned by posters.test.ts.
  */
 
 import { WEEKDAYS, monthName, rareIn, rareWords, weeksOf } from './almanac';
 import type { BookKind, PageKind } from './bookKinds';
-import { sheetIn, type Sheet } from './books';
+import { isSheet, isSingle, printIn, type Single } from './books';
 import { escapeHtml as esc } from './htmlEscape';
+import { ENVELOPE, paintEnvelope } from './letterPaint';
 import { paintNews } from './newsPaint';
 import { PIXEL_ADVANCE, PIXEL_CAP, PIXEL_LINE, fitPixelText, pixelTextWidth, type PixelSurface } from './pixelFont';
 import { DOTS, type Poster } from './posters';
@@ -102,17 +103,22 @@ function paintMonth(pen: Pen, month: number, letters: string, ground: string, al
   return top;
 }
 
-/** One of any kind. */
-export function paintSheet(c2d: PixelSurface, sheet: Sheet, colours?: Colours): void {
+/** How big one of any kind is, in pixels… */
+export const sizeOf = (sheet: Single): { w: number; h: number } => (isSheet(sheet) ? SHEET : ENVELOPE);
+/** …and all of it. `colours`: paper and ink of a screen. */
+export function paintSheet(c2d: PixelSurface, sheet: Single, colours?: Colours): void {
   if (sheet.what === 'news') paintNews(c2d, sheet, colours);
+  else if (sheet.what === 'letter') paintEnvelope(c2d, sheet, colours && { ...colours, wax: colours.ink });
   else paintPoster(c2d, sheet, colours);
 }
+const ALT: Readonly<Record<Single['what'], string>> = { news: 'A newspaper', letter: 'A letter', poster: 'A poster' };
 
 /** …on a canvas of its own; null where there is none. */
-export function sheetCanvas(sheet: Sheet, colours?: Colours): HTMLCanvasElement | null {
+export function sheetCanvas(sheet: Single, colours?: Colours): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
-  [canvas.width, canvas.height] = [SHEET.w, SHEET.h];
+  const { w, h } = sizeOf(sheet);
+  [canvas.width, canvas.height] = [w, h];
   const c2d = canvas.getContext('2d');
   if (!c2d) return null;
   paintSheet(c2d, sheet, colours);
@@ -123,13 +129,13 @@ const pictures = new Map<string, string>();
 const MOST_PICTURES = 40;
 /** …and on a panel. '' for one that nobody has told this game of. */
 export function sheetImage(kind: BookKind | PageKind, wide = 48): string {
-  const sheet = sheetIn(kind);
-  if (!sheet) return '';
+  const sheet = printIn(kind);
+  if (!sheet || !isSingle(sheet)) return '';
   let src = pictures.get(kind);
   if (src === undefined) {
     src = sheetCanvas(sheet)?.toDataURL() ?? '';
     if (pictures.size >= MOST_PICTURES) pictures.clear();
     if (src) pictures.set(kind, src);
   }
-  return src ? `<img src="${esc(src)}" alt="${sheet.what === 'news' ? 'A newspaper' : sheet.month === undefined ? 'A poster' : 'A calendar'}" width="${wide}" height="${Math.round((wide * SHEET.h) / SHEET.w)}" style="flex:none; display:block; border-radius:2px;">` : '';
+  return src ? `<img src="${esc(src)}" alt="${sheet.what === 'poster' && sheet.month !== undefined ? 'A calendar' : ALT[sheet.what]}" width="${wide}" height="${Math.round((wide * sizeOf(sheet).h) / sizeOf(sheet).w)}" style="flex:none; display:block; border-radius:2px;">` : '';
 }

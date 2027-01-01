@@ -6,3 +6,11 @@ export function peerName(value: unknown, most: number, fallback: string): string
   const line = value.slice(0, 4 * most).replace(/[\p{C}\s]+/gu, ' ').trim();
   return [...line].slice(0, most).join('').trim() || fallback;
 }
+
+/** …and something longer that they wrote, in lines, none of them empty after another empty one; '' for nothing. (Of what can't be seen only
+ *  what joins letters, or keeps them apart, stays.) */
+export function peerText(value: unknown, most: number): string {
+  if (typeof value !== 'string') return '';
+  const lines = value.slice(0, 4 * most).split(/\r\n|[\r\n]/).map((line) => line.replace(/(?![\u200c\u200d])[\p{C}\s]+/gu, ' ').trim());
+  return [...lines.join('\n').replace(/\n{3,}/g, '\n\n').trim()].slice(0, most).join('').trim();
+}
