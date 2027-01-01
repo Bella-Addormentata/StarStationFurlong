@@ -32,6 +32,7 @@ import { PIXEL_ADVANCE, PIXEL_LINE, drawPixelText } from './pixelFont';
 import { createPrinterSound, type PrinterSound } from './printerSound';
 import type { Named } from './crates';
 import { paintSheetOnTube, type SheetPage, type SheetPageDeps } from './crtPoster';
+import { mountFaxPane } from './crtFax';
 import { paintStoryOnTube } from './crtStory';
 import { needsOf } from './posters';
 import { MOST_THINGS, thingKey, type Thing } from './recipeBook';
@@ -314,7 +315,12 @@ export function mountCrtType(host: HTMLElement, deps: CrtTypeDeps): CrtTypeApp {
   const [print, printMany] = [button('PRINT A COPY', () => startPrint(1)), button(`PRINT ${STACK}`, () => startPrint(STACK))];
   const right = el('div', 'crtk-col');
   const [then, ink] = [el('span'), el('span', 'crtd-dim')];
-  right.append(pane('PRINTER', has, how, drawer, print, printMany), pane('THEN', then, ink));
+  // 📠 Or out of a printer somewhere else.
+  const fax = mountFaxPane(deps.itemId, {
+    told: sheetDeps.told,
+    sent: (is, many) => { if (isSingle(is)) SHEETS[is.what].done?.(is, many); },
+  });
+  right.append(pane('PRINTER', has, how, drawer, print, printMany), ...fax.all, pane('THEN', then, ink));
 
   const status = el('div', 'crtk-status');
   root.append(file, left, field, right, status);
@@ -359,6 +365,8 @@ export function mountCrtType(host: HTMLElement, deps: CrtTypeDeps): CrtTypeApp {
     const strip = (sheet && SHEETS[sheet].strip) ?? 1;
     [print.textContent, printMany.textContent] = [strip > 1 ? `PRINT ${strip}` : 'PRINT A COPY', `PRINT ${STACK * strip}`];
     printMany.disabled = print.disabled || whyNot(state, pack, takes && timesMany(takes, STACK), STACK * makes) !== '';
+    const faxes = now && takes && !prints && printerWords(state, n, takes[PAPER] ?? 0) === '' && inkWords(takes, pack) === '';
+    fax.refresh(faxes ? { is: now, takes, many: makes, ms: printMs(takes[PAPER] ?? 1), sheets: takes[PAPER] ?? 1 } : null);
     const is = isOneSheet(which) ? null : draftOf(which);
     status.replaceChildren(...statusLine([
       is ? ['BOOK', plainTitle(is)] : calledNow(which as SheetOn), ['AUTHOR', me().name.toUpperCase()],
@@ -474,6 +482,7 @@ export function mountCrtType(host: HTMLElement, deps: CrtTypeDeps): CrtTypeApp {
       for (const stop of stops) stop();
       if (prints) stopPrinting(deps.itemId, prints.told);
       endPrint('');
+      fax.unmount();
       for (const [, page] of pages) page.unmount();
       host.classList.remove('cad');
       box.remove();

@@ -115,6 +115,8 @@ export interface CrateLabel {
   tag?: TagWords;
   /** ✈️ It is a paper plane, and was thrown from there `to` where it came down. (It may lie somewhere else since.) */
   flew?: { x: number; z: number; to: { x: number; z: number } };
+  /** 📠 It is a fax, and came out of the printer on this desk (faxHere.ts). */
+  tray?: string;
 }
 
 /** 🧶 As many rolls lie in a pile. */
@@ -172,6 +174,10 @@ export const isSwap = (id: string): boolean => id.startsWith('swap-');
 export const isTill = (id: string): boolean => id.startsWith('sale-');
 /** 🚕 …or the fare of a ride? */
 export const isFare = (id: string): boolean => id.startsWith('fare-');
+/** 📠 …and a fax, that lies in a printer until somebody takes it (faxHere.ts)? */
+export const isFax = (id: string): boolean => id.startsWith('fax-');
+/** As many lie in the printers of a room. */
+export const MOST_FAXES = 12;
 /** What players call a piece like that. */
 export const nameOf = (id: string): string => (isCan(id) ? 'gas can' : isPlane(id) ? 'paper plane' : isSack(id) ? 'sack' : isPoster(id) ? 'poster' : 'crate');
 /** 🧶 Is it a pile of fabric? (Who plays an older version may have put something else in it: then it is a crate, with all that.) */
@@ -334,14 +340,14 @@ const isPlaceOnFloor = (value: unknown): value is { x: number; z: number } => [(
 
 /** A crate's label out of a room's record, or null for anything else. */
 export function asCrateLabel(value: unknown): CrateLabel | null {
-  const { by, at, opens, berth, turn, to, pays, came, paid, left, co, holds, pile, fare, tag, flew } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
+  const { by, at, opens, berth, turn, to, pays, came, paid, left, co, holds, pile, fare, tag, flew, tray } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
   const [owner, sent] = [calledUpTo(co === true ? MAX_COMPANY : MAX_NAME, by), asSent(to)];
   if (!owner || !isTime(at)) return null;
   const [pay, brought, got, boxed, rides, says, thrown] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid), asHolds(holds), asFare(fare), asTagWords(tag), asFlew(flew)];
   return {
     by: owner, at, opens: co === true ? [] : asOpens(opens), ...(isBerth(berth) && { berth }), ...(isTurn(turn) && { turn }),
     ...(sent && { to: sent }), ...(brought ? { came: brought } : pay && oreTotal(pay) > 0 && { pays: pay }), ...(got && { paid: got }), ...(left === true && { left }), ...(co === true && { co }),
-    ...(boxed && { holds: boxed }), ...(pile === true && { pile }), ...(rides && { fare: rides }), ...(says && { tag: says }), ...(thrown && { flew: thrown }),
+    ...(boxed && { holds: boxed }), ...(pile === true && { pile }), ...(rides && { fare: rides }), ...(says && { tag: says }), ...(thrown && { flew: thrown }), ...(typeof tray === 'string' && tray.length <= 128 && { tray }),
   };
 }
 

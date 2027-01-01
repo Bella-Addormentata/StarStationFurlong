@@ -116,14 +116,14 @@ export function readDeskPlaces(itemId: string): DeskPlaces {
   return settlePlaces(places, movedAt);
 }
 
-/** The places as written in the room's document, before settling, and when
- *  each was written. */
-function readWrittenPlaces(itemId: string): { places: DeskPlaces; movedAt: Partial<Record<DeskItem, number>> } {
+/** The places as written in the room's document (📠 or in that of another
+ *  room), before settling, and when each was written. */
+function readWrittenPlaces(itemId: string, map: Y.Map<unknown> | null = docAlive() ? gearMap : null): { places: DeskPlaces; movedAt: Partial<Record<DeskItem, number>> } {
   const out: DeskPlaces = { ...DEFAULT_PLACES };
   const movedAt: Partial<Record<DeskItem, number>> = {};
-  if (!docAlive() || !itemId) return { places: out, movedAt };
+  if (!map || !itemId) return { places: out, movedAt };
   for (const kind of DESK_ITEMS) {
-    const rec = gearMap!.get(deskGearKey(itemId, kind));
+    const rec = map.get(deskGearKey(itemId, kind));
     if (typeof rec !== 'object' || rec === null) continue;
     const r = rec as { itemId?: unknown; item?: unknown; place?: unknown; t?: unknown };
     if (r.itemId !== itemId || r.item !== kind) continue;
@@ -213,10 +213,21 @@ export function readPrinting(itemId: string): Printing | null {
   return Number.isInteger(r.sheets) && (r.sheets as number) > 0 && (r.sheets as number) <= 20 ? { t: r.t as number, ms: r.ms as number, sheets: r.sheets as number } : null;
 }
 /** It begins to print now, for everybody in the room to see. What stopPrinting needs to know which that was. */
-export function tellPrinting(itemId: string, ms: number, sheets: number, t = Date.now()): number {
+export function tellPrinting(itemId: string, ms: number, sheets: number, t = Date.now(), doc: Y.Doc | null = null): number {
   if (boundDoc === null) bindDeskGearDoc(new Y.Doc());
-  if (docAlive() && itemId) gearMap!.set(deskPrintKey(itemId), { itemId, t, ms, sheets });
+  if (itemId && (doc || docAlive())) (doc?.getMap<unknown>('deskGear') ?? gearMap!).set(deskPrintKey(itemId), { itemId, t, ms, sheets });
   return t;
+}
+/** 📠 The desks that have a printer on them for whoever looks at them, in this room or that of another doc. (This file can't ask whether such a desk is there: furniture.ts has its
+ *  desk from crtDeskBuild.ts, and that reads from here. So faxHere.ts asks.) */
+export function desksWithPrinter(doc: Y.Doc | null = docAlive() ? boundDoc : null): string[] {
+  const map = doc?.getMap<unknown>('deskGear');
+  return [...map?.entries() ?? []].flatMap(([key, value]) => {
+    const { itemId, item } = (value ?? {}) as Partial<Record<'itemId' | 'item', unknown>>;
+    if (item !== 'printer' || typeof itemId !== 'string' || key !== deskGearKey(itemId, item)) return [];
+    const { places, movedAt } = readWrittenPlaces(itemId, map);
+    return settlePlaces(places, movedAt).printer.at === 'desk' ? [itemId] : [];
+  }).sort();
 }
 /** …and does no longer, unless somebody else has begun something on it since. */
 export function stopPrinting(itemId: string, t: number): void {

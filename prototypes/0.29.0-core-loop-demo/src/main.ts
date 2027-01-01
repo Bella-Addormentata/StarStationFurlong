@@ -430,6 +430,9 @@ import { tendHomes } from "./homesHere";
 import { newsToTell, tendShares } from "./sharesHere";
 import { jobWords, tendJobs } from "./jobsHere";
 import { initFares, type FareDeps } from "./faresHere";
+import { initFaxes, tendFaxes } from "./faxHere";
+import { faxNews } from "./faxPanel";
+import { hearPrinter } from "./printerSound";
 import { initRideGates, passFromRide } from "./rideGates";
 import { initRides, ridesNews, type RidesHere } from "./ridesApp";
 import { bindStallDoc } from "./stallDoc";
@@ -3386,6 +3389,12 @@ const rideLink = createGateLink({
   ship: () => "",
 });
 
+/** 📠 And so has TYPE on a desk computer, to the room that something is to be faxed to (faxHere.ts). */
+const faxLink = createGateLink({
+  open: (address) => (roomSessionDeps ? openRoomSession(roomSessionDeps, address) : Promise.resolve(null)),
+  ship: () => "",
+});
+
 /** ⛽ And so has a ship that fills up by itself at a station of its owner's (autoRefuel.ts), to the
  *  modules there. (Not while the title is up: the player would hear nothing of it.) */
 const refuelLink = createGateLink({
@@ -3519,7 +3528,7 @@ function tellWhatIsNew(): void {
     own && `🧬 ${waitsHere(own)}`,
     left.length > 0 && leftForYou(left, getIdentityPub()), ...tendFreight().map((one) => freightWords(one, getIdentityPub())), ...tendMakes(), ...tendSpinning(), ...tendKnitting(beside), ...tendSkills(),
     taken.length > 0 && takenWords(taken), drawer && drawerNews(drawer), trunk && trunkNews(trunk), shelf && shelfNews(shelf), share && shareNews(share), pay && `📮 ${restWords(pay)}`,
-    came && tanksNews(came), paid && paidNews(paid), ...tendAsks(isSoldHere).map(askWords), ...tendJobs().map(jobWords), ...ridesNews(), ...hearOfTickets(ticketsSaid()).map(handedInWords), ...tendGuests().map(newGuestsWords),
+    came && tanksNews(came), paid && paidNews(paid), ...tendAsks(isSoldHere).map(askWords), ...tendJobs().map(jobWords), ...ridesNews(), ...hearOfTickets(ticketsSaid()).map(handedInWords), ...tendGuests().map(newGuestsWords), ...tendFaxes().map(faxNews),
     ...newsToTell().map(({ text }) => text),
   ].filter((words) => typeof words === "string");
   tellNews(news.map((says) => ({ says })));
@@ -4581,6 +4590,8 @@ async function joinRoomAtEpoch(
     };
     initRideGates({ ...toModules, playerName: getPlayerName });
     initFares(toModules);
+    // 📠 And a fax comes out of a printer in another room, often one of a friend's that the player only visited: the atlas has the way there.
+    initFaxes({ passTo: async (roomId) => (await resolveOwnRoomAddress(roomId)) ?? localSeedForRoom?.(roomId) ?? null, visit: (room, change) => (room.roomId === activeBootstrap?.roomId ? toModules.visit(room, change) : faxLink.visit(room, change)), link: faxLink, nameOf: roomNameNow, hear: hearPrinter });
     // 🚀 The books of the player's companies, each a shared document of its own as well.
     initCompanyBooks({ resolve: resolveBridgeBootstrap, hints: knownHints });
     setModuleChatSource({
@@ -5017,6 +5028,7 @@ async function joinRoomAtEpoch(
   refuelLink.wake();
   flowLink.wake();
   rideLink.wake();
+  faxLink.wake();
   lastRouteShipStatus = "";
   planetSummaryBeat = 0;
   shipFlightWatch = window.setInterval(() => {
@@ -5884,6 +5896,7 @@ async function leaveRoomNow(closed: () => void): Promise<void> {
   refuelLink.close(); // ⛽ …and the one that fills up the ship
   flowLink.close(); // 🪢 …and the one of the hoses outside
   rideLink.close(); // 🚕 …and the one to the gates of a ride
+  faxLink.close(); // 📠 …and the one to where something is faxed to
   lastRouteShipStatus = "";
   boardWalkCaches.clear();
   // Invalidate any in-flight joinRoom (see the sessionEpoch declaration).

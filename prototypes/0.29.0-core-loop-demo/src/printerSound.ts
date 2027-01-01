@@ -1,6 +1,6 @@
 /**
  * 🔊 The noise of the desk's PRINTER (deskPrinterBuild.ts), made on the spot: its needles buzz along a line, and it goes on to the next one with a
- * clack. Only the player who prints hears it, and nothing needs it: a browser that gives no sound just stays quiet.
+ * clack. Only the player who prints hears it, 📠 and whoever is in the room as a fax comes out. Nothing needs it: a browser that gives no sound just stays quiet.
  */
 
 import { LINE_S } from './deskPrinterBuild';
@@ -59,4 +59,11 @@ export function createPrinterSound(): PrinterSound {
       void audio.close().catch(() => {});
     },
   };
+}
+
+/** 📠 One that prints for so long, ms, and is through with it. */
+export function hearPrinter(ms: number): void {
+  const sound = createPrinterSound();
+  sound.print(ms);
+  setTimeout(() => sound.dispose(), ms + 500);
 }

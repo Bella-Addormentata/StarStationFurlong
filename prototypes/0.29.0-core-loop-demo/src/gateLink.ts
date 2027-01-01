@@ -279,6 +279,8 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
       const next = new Map(roomsLookedAt(rooms.filter((r) => r.roomId && r.address)).map((r) => [r.roomId, r]));
       for (const line of [...lines.values()]) {
         line.wanted = next.has(line.room.roomId);
+        // (The next call goes by the way there as it is known now.)
+        line.room = next.get(line.room.roomId) ?? line.room;
         if (line.wanted && line.hangUp) {
           clearTimeout(line.hangUp);
           line.hangUp = null;
@@ -297,8 +299,17 @@ export function createGateLink(deps: GateLinkDeps): GateLink {
       if (asleep || !room.roomId || !room.address) return false;
       const line = lines.get(room.roomId) ?? start(room, false);
       return holding(line, async () => {
-        if (line.state === 'failed') call(line);
+        const callAgain = (): void => {
+          line.room = room;
+          call(line);
+        };
+        if (line.state === 'failed') callAgain();
         await line.called;
+        // It was calling already, by another way there than this one.
+        if (line.state === 'failed' && !line.closed && line.room.address !== room.address) {
+          callAgain();
+          await line.called;
+        }
         return write(line, change);
       });
     },

@@ -55,6 +55,8 @@ import { isMade, listed, noOre, oreList, oreName, oreTotal, printsIn, rollsIn, s
 import type { OreCount, OreKind } from './ore';
 import { MAX_CLOTHES, PACK_LIMIT, inArms, packRoom, readPack } from './orePack';
 import type { Waiting } from './orePack';
+import { faxesHere } from './faxHere';
+import { faxesPart } from './faxPanel';
 import { planePart, throwRefusal, type OwnPages } from './planePanel';
 import { THROWN } from './planes';
 import { foldable, throwPlane } from './planesHere';
@@ -153,6 +155,8 @@ export interface PackPage {
   notPunched: string;
   /** ✈️ What they can fold a paper plane out of. */
   planes: OwnPages;
+  /** 📠 What lies in the printers of this room. */
+  faxes: readonly Crate[];
   /** 📇 Their business cards, and those of others. */
   cards: readonly OwnCard[];
   /** 🏷️ The labels that they have for crates. */
@@ -195,7 +199,7 @@ const card = (title: string, crate: Crate, parts: readonly string[]): string =>
 function crateCard(crate: Crate, { me, bays, mayPutOut: may }: PackPage): string {
   const { id, label, ore, stands } = crate;
   const [held, sack, bay, rug] = [oreTotal(ore), isSack(id), bays.get(id), isRug(id)];
-  return card(isPlane(id) ? (label.by.key === me ? 'YOUR PAPER PLANE' : `A PAPER PLANE OF ${esc(upper(label.by.name))}’S`) : sack ? sackTitle(label, me) : crateTitle(crate, me), crate, [
+  return card(isPlane(id) ? (label.by.key === me ? 'YOUR PAPER PLANE' : `A PAPER PLANE OF ${esc(label.by.name.toUpperCase())}’S`) : sack ? sackTitle(label, me) : crateTitle(crate, me), crate, [
     rug ? panelLine('🧶 It lies here as a rug.') : stands ? (sack ? '' : panelLine(esc(opensLine(label, me)))) : sack && held === 0 ? '' : panelLine(`It was put away${held > 0 ? ', with what is in it' : ''}.`, PANEL_BAD),
     goesLine(crate),
     bay === undefined ? '' : panelLine(`It stands in a rack, ${bay < BAYS.length ? `in bay ${bay + 1}` : 'on top'}.`),
@@ -363,6 +367,7 @@ export function packPageHtml(page: PackPage): string {
     tagsPart(page.tags),
     postersPart(page.posters),
     planePart(page.planes),
+    faxesPart(page.faxes, me),
     held > 0 ? '' : panelLine(`It is empty. Ore is dug ${whereToDig()}.`),
     ...left.map((crate) => leftCard(crate, page)),
     ...page.waits.filter(({ worn }) => worn === undefined).map((one) => waitCard(one, page)),
@@ -530,7 +535,7 @@ function page(): PackPage {
     pack: readPack(), paws: inPaws(), ravels: ravels !== '' && ravels === inPaws(), lays: deps.laysRugs(), arms: inArms(), people, to: whom, amount, gives: (kind) => (whom ? givable(whom.key, kind, () => room) : 0), left: room,
     swaps: swaps().filter(({ out, lie, waits }) => out || [lie, waits].some(({ a, b }) => oreTotal(a) + oreTotal(b) > 0)), noMat,
     crates: crates(), bays: bayNumbers(), along: takenAlong().map((one) => freightWords({ kind: 'took', ...one }, getIdentityPub())), drawers: ownDrawers(), freeDrawer: deps.freeDrawer(), trunks: trunksAway(), share: deps.editsRoom() ? roomsShare().ore : noOre(), earned: earned(), paid: paidHere(),
-    clothes: clothes(), hand: inHand(), waits: waitingHere(), elsewhere: waitElsewhere(), books: ownBooks(), posters: posters(), letters: letters(people), notPosted, tickets: tickets(people), cameIn: ticketsCame(), notPunched, planes: planes(), cards: cards(), tags: ownTags(), twice: Object.fromEntries(SKILLS.flatMap(({ skill }) => { const at = twiceAt(skill, levelOf(piecesOf(skill))); return at ? [[skill, at.to]] : []; })),
+    clothes: clothes(), hand: inHand(), waits: waitingHere(), elsewhere: waitElsewhere(), books: ownBooks(), posters: posters(), letters: letters(people), notPosted, tickets: tickets(people), cameIn: ticketsCame(), notPunched, planes: planes(), faxes: faxesHere(), cards: cards(), tags: ownTags(), twice: Object.fromEntries(SKILLS.flatMap(({ skill }) => { const at = twiceAt(skill, levelOf(piecesOf(skill))); return at ? [[skill, at.to]] : []; })),
     pieces: { metalwork: piecesOf('metalwork'), assembly: piecesOf('assembly'), tailoring: piecesOf('tailoring'), electronics: piecesOf('electronics') }, me: getIdentityPub(), mayTake: (crate) => allowanceOf(crate).day > 0, mayPutOut: (crate) => mayPutOut(crate, deps.editsRoom()), notGiven, refused,
   };
 }

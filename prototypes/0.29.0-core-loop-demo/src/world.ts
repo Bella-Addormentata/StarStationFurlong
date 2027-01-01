@@ -234,7 +234,7 @@ import { boardKindOf, readBoardScreen } from "./boardDoc";
 import { lookBoardPhotos } from "./boardPhotos";
 import { createBoardUI } from "./boardUI";
 import type { ChalkboardHandle } from "./chalkboardBuild";
-import { deskPrograms, type CrtDeskHandle } from "./crtDeskBuild";
+import { deskPrograms, showFaxed, type CrtDeskHandle } from "./crtDeskBuild";
 import { createCrtDeskUI } from "./crtDeskUI";
 import { readDeskPlaces, readDrawerLocked, readPrinting, subscribeDeskGear } from "./deskGearDoc";
 import { createChalkboardUI } from "./chalkSession";
@@ -342,6 +342,7 @@ import { showPoster } from "./posterBuild";
 import { createPosterUI } from "./posterUI";
 import { showGuestBook } from "./guestBookBuild";
 import { flyPlanes, showPlane } from "./planeBuild";
+import { faxesOn } from "./faxHere";
 import { createGuestBookUI } from "./guestBookUI";
 import { guestsSaid, pagesOn } from "./guestsHere";
 import { shelfAt } from "./shelfHere";
@@ -640,6 +641,7 @@ const SHOWS: { [kind in FurnitureKind]?: (piece: THREE.Group, id: string) => voi
   "guest-book": (piece, id) => showGuestBook(piece, pagesOn(crateOf(id)?.ore)),
   "cargo-rack": (piece, id) => showRack(piece, freeBays(id), isMarkedOut(id)),
   "machine-rack": (piece, id) => showSlots(piece, emptySlots(id)),
+  "computer-desk": (piece, id) => showFaxed(piece, faxesOn(id).length > 0),
   "suit-stand": (piece, id) => showSuitStand(piece, suitAt(id), wearerOf(id) !== null, suitAt(id).has("life-pack") ? gasIn(id) : null),
 };
 
