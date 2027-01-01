@@ -1,4 +1,4 @@
-<!-- Written 2027-01-01 against main @ 1b83b6c. The owner, that day: "How do we plan to control material scarcity? After we retire the DEV menu that creates items for free, we want to transition to a method where everything is mined and then crafted." And: "Yes please write up the plan, also consider other catch 22s". And later that day, on the first home: "Players should be assigned a bunkbed and [given] a new storage trunk on SSF station. The bunk should be reserved by the storage trunk that is stored at the bunk. Owning a module will be a big goal and hard to achieve. Players might join someone else's ship and work for them, they can take their trunk with them." And an hour later: "Maybe let's drop the trunk idea. It seems too complicated to carry around, we can just have them available as short term storage for new players. Maybe we could have an NFC style tap on the locker to lock and unlock and also reserve and release the locker. Perhaps we can let new users use one of the SSF modules for storage of materials, this way they can save up materials for a module or other uses and not require an area of their own to store it". Then: "How can we let module owners operate a storage room like this too? Almost like a bank account?" -->
+<!-- Written 2027-01-01 against main @ 1b83b6c. The owner, that day: "How do we plan to control material scarcity? After we retire the DEV menu that creates items for free, we want to transition to a method where everything is mined and then crafted." And: "Yes please write up the plan, also consider other catch 22s". And later that day, on the first home: "Players should be assigned a bunkbed and [given] a new storage trunk on SSF station. The bunk should be reserved by the storage trunk that is stored at the bunk. Owning a module will be a big goal and hard to achieve. Players might join someone else's ship and work for them, they can take their trunk with them." And an hour later: "Maybe let's drop the trunk idea. It seems too complicated to carry around, we can just have them available as short term storage for new players. Maybe we could have an NFC style tap on the locker to lock and unlock and also reserve and release the locker. Perhaps we can let new users use one of the SSF modules for storage of materials, this way they can save up materials for a module or other uses and not require an area of their own to store it". Then: "How can we let module owners operate a storage room like this too? Almost like a bank account?" And: "Yes let's make this part of the plan. We want to minimize the number of special rules in place for SSF. People should be able to replicate SSF station and it would work the same way." -->
 
 # Everything mined, then crafted: the plan for after the DEV menu
 
@@ -13,7 +13,8 @@
 5. **Most of it hangs on one machine.** With one public WORKSHOP and some ore, all 51 machines and parts that have a recipe can be made. Without one, none can.
 6. **Materials aren't scarce today**, because every ship digs its own copy of the day's rocks, and the DEV menu isn't the only free source (§1).
 7. **The plan for ore:** everybody has a small rock of their own each day, which only their own paws can dig. The big rocks are there once, for all players and their robots, and ships stake claims on them (§4).
-8. **Order:** the missing recipes, then bunks, lockers and the store, the public start, crews. Then the free sources are closed, then the DEV menu goes, then the rocks are shared (§7).
+8. **No special rules for SSF‑WELCOME.** All of this is settings and furniture that any station can have, so whoever builds the same station gets the same (§3.7).
+9. **Order:** the missing recipes, then bunks, lockers and the store, the public start, crews. Then the free sources are closed, then the DEV menu goes, then the rocks are shared (§7).
 
 ## 1. How it is now
 
@@ -88,16 +89,16 @@ Little. Fuel for long trips, clones (from January 11), yarn, paper and ink, and 
 | 26 | **Nobody hires.** At the start hardly anybody has a ship, and a captain isn't always there. | Going alone always works, only slower: public ferry, near rock, public hall. And a captain can leave a berth open for whoever comes. |
 | 27 | **A crew that pays less than going alone.** With the same rock for everybody, a ship's share would only make one poorer. | The rock of your own is three times as big in the far fields, where the public ferry doesn't go (§4.1). |
 | 28 | **The ship leaves without you.** You were on the station, or beamed somewhere. | START AT HOME takes you to your bunk aboard, for nothing, as it does now with a module of your own. Your computer has the ship's rooms as you last saw them, so nobody else has to be online. |
-| 29 | **The ship never comes back**, or the captain gives your bunk to somebody else. | Your savings are in the store, so at most a locker's 50 units are at stake. If a captain frees your bunk, they go into a crate that is sent to SSF‑WELCOME, as a delivery is now. |
+| 29 | **The ship never comes back**, or the captain gives your bunk to somebody else. | Your savings are in the store, so at most a locker's 50 units are at stake. If a captain frees your bunk, they go into a crate that is sent to your home, as a delivery is now. |
 | 30 | **Two taps on one locker**, by players whose computers hadn't heard from each other yet. | The first one counts, by the rule that the drawers under bunks have today. The other is shown the next free one. |
-| 31 | **A full dormitory**, with the lockers of players who stopped playing. | Only when nobody finds a free one, the locker of whoever was away longest is released, and only after 14 days. What was in it waits for them on the PACK page. If all 24 are in use, a new player wakes up at the vat, as now, and has the store all the same. |
-| 32 | **A free warehouse for whoever is rich already.** | The store is for players without a module of their own, and up to 1,000 units. Whoever has one can take out as long as they like, but put nothing more in. |
+| 31 | **A full dormitory**, with the lockers of players who stopped playing. | Only when nobody finds a free one, the locker of whoever was away longest is released, and only after as many days as the station's owner sets, 14 say. What was in it waits for them on the PACK page. If all 24 are in use, a new player wakes up at the vat, as now, and has the store all the same. |
+| 32 | **A free warehouse for whoever is rich already.** | The owner of a store sets whom it is for and how much each may have. At SSF‑WELCOME that is players without a module of their own, and 1,000 units. Whoever has one can take out as long as they like, but put nothing more in. |
 | 33 | **Three weeks of savings in a room that everybody can write to.** | Each account is signed by its owner, so nobody else can change it. If a changed game deletes one, the owner's computer has a copy and puts it back. |
 | 34 | **Fifteen walks.** 750 ore through a pack of 50, out of the store to the WORKSHOP and back. | The benches of the hall and the yard take what they need out of your account, and put what you made into it. |
 | 35 | **An empty hold.** A wage that the ship can't pay. | The usual pay is a share of what you dig, which is yours as you dig it. A wage comes out of the ship's stores, and the sign at the berth shows what is in them. |
 | 36 | **What you bring aboard becomes the ship's.** A machine that is unpacked belongs to the room. | Your locker and crates stay yours wherever they are. A machine stays in its box, or the captain buys it. |
 | 37 | **A small module made long.** If only building costs more, everybody builds 6 × 6 m and has it lengthened. | Every metre of hull costs the same, whichever way it gets there. |
-| 38 | **Closing a store.** As it is now, whoever takes a module apart does away with the crates in it. And if that weren't allowed while anything of others is there, one customer with three units who never comes back would block it for good. | The owner gives notice. From then on nothing goes in, and for 30 days everybody can fetch theirs. What is left then goes into crates with their names on them, sent to SSF‑WELCOME. |
+| 38 | **Closing a store.** As it is now, whoever takes a module apart does away with the crates in it. And if that weren't allowed while anything of others is there, one customer with three units who never comes back would block it for good. | The owner gives notice. From then on nothing goes in, and for 30 days everybody can fetch theirs. What is left then goes into crates with their names on them, sent to their homes. |
 | 39 | **Shut out of your own account**, by a locked door, or because the module has an engine and flew away. | A door lets in whoever has something in the store behind it. A store on a ship says so at the hatch. A changed game can break both, so the hatch also shows how long the store is open and how many use it. |
 | 40 | **Paying twice with the same units**, to two players who hadn't heard from each other. | Paying is done at the hatch, and counts once it is in the store's own record. The lines of an account are numbered and signed, so two with one number show who cheated. |
 | 41 | **More in the store than fits**, as two players put something in at the same time. | What is in stays in. The hatch takes nothing more until there is room again. |
@@ -141,11 +142,11 @@ A **DORMITORY** at SSF‑WELCOME: a standard module with twelve bunk beds, so 24
 
 One module of SSF‑WELCOME is the **STORE**. Hold your phone to its hatch, and you see your account: what you have there, and how far that gets you ("412 of 750 for a 6 × 6 m module").
 
-- It is for everybody **who has no module of their own**, and holds up to 1,000 units of anything that is counted in units: ore, ice, building materials, parts, cotton, yarn.
-- **It is an account and not a pile of crates.** As crates in racks, a whole warehouse of 18 racks would hold the savings of four or five players. As an account it is one signed line for each in the room's shared record, and there is room for all. The racks behind the hatch fill up with what everybody has together, for show.
-- **It never runs out and is never cleared.** Whoever comes back after half a year finds all of it.
+- It is for everybody **who has no module of their own**, and each of them may have up to 1,000 units there, of anything that is counted in units: ore, ice, building materials, parts, cotton, yarn. Both are settings of this store (§3.6).
+- **It is an account and not a pile of crates.** All iron ore is alike, so what lies on the racks belongs to everybody together, and the accounts say how much of it is whose. Packed like that a rack holds 1,000 units, and not the 200 that fit in four crates of one's own. So a module with 18 racks has room for 18 full accounts, or about 40 that are on their way.
+- **It is never cleared.** Whoever comes back after half a year finds all of it. But an account that nobody opened for 90 days doesn't count towards the space any more, so players who stopped don't fill it up for the others.
 - You put in and take out only there, in the room. So things still have to be brought home.
-- No computer has to be on for it. The record is with everybody who was in that room lately, as with every room.
+- No computer has to be on for it. The accounts are signed lines in the room's shared record, which is with everybody who was in that room lately, as with every room.
 
 The **public hall** is next to it, or in the same module: a WORKSHOP, a WORKBENCH, an ELECTRONICS BENCH, a LATHE and a MILL. They work straight from your account, and what you make goes back into it. A machine comes in its box, as now.
 
@@ -177,9 +178,9 @@ Nobody can owe anybody anything: the share goes off as you dig, and a wage is on
 
 ### 3.5 A module of one's own
 
-- **The yard** at SSF‑WELCOME builds it, as the building jobs that we have do. It begins once all that it takes is in your store, and takes it from there.
+- **The yard** is a module at SSF‑WELCOME whose doors say that everybody may build there, a setting that doors have already. The building job is the one that we have. It begins once all that it takes is in your store on the same station, and takes it from there.
 - **Hull costs ten times what it does now**, in materials and not in working time. For the smallest module that is 750 ore, or 300 beams, plates and the like made of it. A standard one takes 2,000, or 800. So both fit into the store.
-- When it is finished it gets a dock at SSF‑WELCOME, free for the first month. Or it goes to a door where you may build. Or you put an engine on it, and it is a ship.
+- When it is finished it can stay docked, as long as that door allows: a month for nothing at SSF‑WELCOME, and then for rent. Or it goes to a door where you may build. Or you put an engine on it, and it is a ship.
 - From then on you have a place of your own for racks. The store gives back what you have there, and takes nothing new.
 
 | Goal | Ore | Alone, 40 a day | In a crew, 90 a day |
@@ -201,7 +202,7 @@ Whoever owns a module, or a company that does, can run a store like the one at S
 | The owner sets | How | What there is already |
 |---|---|---|
 | **Who may use it** | Everybody, or only those they name | The same, for the racks of a room |
-| **How much space there is** | By the racks: 200 units each, so 3,600 in a standard module full of them. Whoever wants to offer more builds more. | Four crates of 50 in each |
+| **How much space there is** | By the racks: 1,000 units each, so 18,000 in a standard module full of them. Whoever wants to offer more builds more. | Racks, with four crates of 50 in each |
 | **How much each customer may have** | A number, or no limit | |
 | **The fee** | One unit in 10 or 20 of what goes in, or rent: one unit in 100 a week, say | The first of the two. Taking out costs nothing, ever. |
 
@@ -211,7 +212,38 @@ Whoever owns a module, or a company that does, can run a store like the one at S
 - **Unlike a bank**, nothing is lent out. What the accounts say is there, so everybody can take out all of theirs on the same day.
 - **Each store is a place.** Units in one can't be paid into another, somebody has to bring them there. So ore far out is cheaper than ore at SSF‑WELCOME, and hauling it pays.
 
-It doesn't compete with the store at SSF‑WELCOME, which is free but small, and only for players without a module. What owners can offer is space, a place near the far fields, and customers who trade with each other. It shouldn't be called a bank, as the game has one, for coins.
+The store at SSF‑WELCOME is one like that, with its own settings: no fee, 1,000 units each, only for players without a module. So it doesn't take the customers of the others. What they can offer is space, a place near the far fields, and customers who trade with each other. None of them should be called a bank, as the game has one, for coins.
+
+### 3.7 The same rules for every station
+
+Whoever builds a station like SSF‑WELCOME gets one that works like it. So nothing in §3 asks whether a room belongs to SSF‑WELCOME. Each piece is furniture or a setting that every owner has:
+
+| At SSF‑WELCOME | On any station |
+|---|---|
+| The dormitory | Bunk beds, and a setting after how many days away a locker may be released |
+| The store | A hatch and racks, with the settings of §3.6 |
+| The public hall | Benches in a room that guests may enter. In the same module as a hatch, or next to it, they work from the accounts |
+| The yard | Doors where everybody may build |
+| A free month at a dock, then rent | A setting of the door |
+| The first ferry | A ferry, as now. REFUEL up to 100 is free for every ship |
+| The new player's clothes and book | They lie in the first locker that a player ever has, wherever that is |
+
+**What is special about it today**, by the code ([defaultStation.ts](../prototypes/0.29.0-core-loop-demo/src/defaultStation.ts)):
+
+| | What | What becomes of it |
+|---|---|---|
+| 1 | **Its clone vats are free** and use nothing up. Everywhere else a beam takes 5 ice, 8 CO₂ and 5 kWh of hydrogen out of the station's stores, from January 11. | Stays for now, so that nobody is ever stuck. It can go too, if beaming to one's own bunk is free on every station. Starting the game is free everywhere already. |
+| 2 | **What you carried when you beam away is put away**, and doesn't stand on the floor. | Becomes a setting of the room: KEEP THE FLOOR CLEAR. |
+| 3 | **New players start there**, and it is always on the list of places to beam to. | Has to stay: a new game must know one place. But whoever follows an invitation starts at that station instead. |
+| 4 | **It is always public**, as its key comes with the game. | Any room can be made public. |
+| 5 | **It is on every star map** from the start, and so are the plans of its modules. | Others get there as soon as they are heard of. |
+| 6 | **The dish in its lobby** pays the small Chia fees of all players, and computers that have the room can announce themselves on Chia, so that new players find a way in. | Has to stay, for the same reason as 3. It changes nothing about how the station is played. |
+
+So two rules of play are special, 1 and 2, and the rest is that every game knows this one door from the start.
+
+**So that it stays like that:** a test, `noSpecialStation.test.ts`, has a list of the places in the code that may ask for the official station, and fails if there is a new one. And the public start (§7, step 3) is played through on a second station that somebody built, not only at SSF‑WELCOME.
+
+To build all of it is a big thing: twelve standard modules are 24,000 ore at the new price, before anything stands in them. That is something for a company.
 
 ## 4. Where ore comes from
 
@@ -264,9 +296,9 @@ Each can be merged by itself. Rules that all games have to agree on begin on a s
 
 | Step | What | Done when |
 |---|---|---|
-| **1. What has no recipe** | Helm, adapter, FLEX, EXTENSION, pallet jack. The rule for furniture, bunk beds among it. The PLACE list in EDIT ROOM. `reachable.test.ts`. | The test finds nothing in the game that can't be made. |
-| **2. Bunk, locker, store** | §3.1 and §3.2: the tap, the bunk that goes with the locker, home at the bunk, the accounts. The owner picks which modules of SSF‑WELCOME are the DORMITORY and the STORE. | Two new installs each reserve a bunk with a tap, and wake up there. One puts ore into the store, and finds it again the next day with the other one offline. |
-| **3. The public start** | Benches and the yard that work from the store, jobs out of one's own crates. Then the owner sets up the ferry and the hall. | A fresh install gets from its bunk to a module of its own without the DEV menu. |
+| **1. What has no recipe** | Helm, adapter, FLEX, EXTENSION, pallet jack. The rule for furniture, bunk beds among it. The PLACE list in EDIT ROOM. `reachable.test.ts` and `noSpecialStation.test.ts`. | The test finds nothing in the game that can't be made. |
+| **2. Bunk, locker, store** | §3.1 and §3.2: the tap, the bunk that goes with the locker, home at the bunk, the accounts, all of it as furniture and settings for every station. The owner picks which modules of SSF‑WELCOME are the DORMITORY and the STORE. | Two new installs each reserve a bunk with a tap, and wake up there. One puts ore into the store, and finds it again the next day with the other one offline. |
+| **3. The public start** | Benches and the yard that work from the store, jobs out of one's own crates. Then the owner sets up the ferry and the hall. | A fresh install gets from its bunk to a module of its own without the DEV menu, at SSF‑WELCOME and on a second station. |
 | **4. Crews** | §3.4: the sign at a berth, signing on and leaving, share and wage, HANDS WANTED. | A newcomer signs on while the captain is offline, digs, and has three quarters of it in the store in the end. |
 | **5. Free sources closed** | PROVISION, templates, blueprints, a ferry's refill, and what taking apart gives back (§1, §5). The new price of hull. | Each row of the table in §1 does what its last column says. |
 | **6. The DEV menu goes** | Into a test build, with a player and rooms of its own, whose goods can't be carried out. | The installers don't have it, and the checks on the TODO list still can be done. |
@@ -274,13 +306,13 @@ Each can be merged by itself. Rules that all games have to agree on begin on a s
 | **8. Claims** | The study of the list, then §4.2. | Two ships that never met share one Ring. Two that staked the same seam without a connection both keep what they dug. |
 | **9. More far fields** | §4.3. | A trip there and back takes ice, and pays. |
 | **10. Wear** | §5, if the owner wants it. | A month away costs nothing. A busy workshop asks for a part now and then. |
-| **Any time after 2: stores of players** | §3.6. First accounts, space, fee and notice. Then paying each other. | A store with two customers works while its owner is offline. One pays the other. The owner gives notice, and nobody loses anything. |
+| **Any time after 2: stores of players** | What §3.6 has beyond step 2: fee, rent and notice. Then paying each other. | A store with two customers works while its owner is offline. One pays the other. The owner gives notice, and nobody loses anything. |
 
 Steps 1 to 4 are good for new players even if the DEV menu stays for a while. Step 2 can be played as soon as it is built, and needs nothing of the rest. Between steps 6 and 8 each ship still digs its own copy, so ore is plentiful then. That is a gentle start, and no harm.
 
 ## 8. For the owner to decide
 
-Each has what this plan goes by until the owner says otherwise.
+Each has what this plan goes by until the owner says otherwise. (Decided on 2027-01-01: stores of players are part of the plan, and customers can pay each other out of their accounts.)
 
 1. **How hard is the first module?** Ten times today's price. This is the one number that sets the pace of the whole game:
 
@@ -293,11 +325,11 @@ Each has what this plan goes by until the owner says otherwise.
 2. **What about modules and things that were made for free?** They stay. At the new price they are worth ten times as much, so it is a real head start. But somebody has to have the first ships, or nobody can hire. A reset can't be undone.
 3. **How long is short term?** A locker stays yours until somebody needs one and finds none free, and then only if you were away for 14 days. What is in the store stays for good.
 4. **What does a captain keep?** One unit in four, as a suggestion on the sign. Each captain sets their own.
-5. **Who may use the store?** Whoever has no module of their own, up to 1,000 units.
+5. **Who may use the store at SSF‑WELCOME?** Whoever has no module of their own, up to 1,000 units. Other stores set that themselves.
 6. **Does a module pay rent at SSF‑WELCOME?** The first month is free. Then a high rent in ore, as in the design document, so that players move on.
 7. **Does plain furniture cost anything?** Yes, a little. Otherwise a home is furnished for nothing, and only machines are crafted.
 8. **Do machines wear out?** Yes, lightly, and last of all.
-9. **May customers of a store pay each other out of their accounts?** Yes, as a second step. It makes ore something like money, which is a bigger change than storage.
+9. **Do the clone vats of SSF‑WELCOME stay special?** Yes for now. Or beaming to one's own bunk becomes free on every station, and then they can be like all others.
 10. **When does the DEV menu go?** When step 5 has been played through on two computers.
 
 All other numbers in here are opening guesses, to be tuned after some play.
