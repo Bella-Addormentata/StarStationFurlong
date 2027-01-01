@@ -47,7 +47,8 @@ describe('a letter from Ann to Bo', () => {
 
   it('is opened by Bo alone, who knows that it is hers', async () => {
     const { ann, letter, kind, bo, cy } = await sent();
-    expect([letter.to, letter.by, isPages(kind), JSON.stringify(letter).includes('ice')]).toEqual([bo.me, ann.me, true, false]);
+    // (Words with a space between: “ice” alone is in what is sealed by chance, once in a thousand letters.)
+    expect([letter.to, letter.by, isPages(kind), JSON.stringify(letter).includes('the ice')]).toEqual([bo.me, ann.me, true, false]);
     // (Nor can she herself once it is sealed.)
     expect(ann.openLetter(kind)).toBeNull();
     who = 'Cy';
