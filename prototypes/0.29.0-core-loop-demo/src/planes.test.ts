@@ -56,7 +56,7 @@ function follow(): void {
 const planes = (): Crate[] => crates().filter(({ id, stands }) => stands && isPlane(id));
 const [HERE, THERE] = [{ x: -4, z: -4 }, { x: 1, z: 0 }];
 const FLEW = { ...HERE, to: THERE };
-const throws = (kind = SIGN, left = Infinity, now?: number) => throwPlane(kind, HERE, () => THERE, () => left, now);
+const throws = (kind = SIGN, left = Infinity, now?: number) => throwPlane(kind, () => HERE, () => THERE, () => left, now);
 
 let doc: Y.Doc;
 function bindAll(to: Y.Doc): void {
@@ -246,6 +246,20 @@ describe('in a room', () => {
     for (const flew of [7, null, {}, HERE, { ...FLEW, x: '1' }, { ...FLEW, x: Infinity }, { ...FLEW, to: { x: 1e6, z: 0 } }, { ...FLEW, to: null }, { to: THERE }]) expect(asCrateLabel({ ...label, flew })).toEqual({ by: ann, at: label.at, opens: 'all' });
   });
 
+  it('it starts from where the fox is by then, as its way does that was looked at', async () => {
+    let free = (): void => {};
+    vi.stubGlobal('navigator', { locks: { request: (_: string, what: () => unknown) => new Promise((done) => { free = () => done(what()); }) } });
+    const at = { ...HERE };
+    const seen: Array<{ x: number; z: number }> = [];
+    const one = throwPlane(SIGN, () => ({ ...at }), () => { seen.push({ ...at }); return THERE; }, () => Infinity);
+    at.x = -2;
+    free();
+    expect([await one, seen]).toEqual([null, [{ x: -2, z: -4 }]]);
+    vi.stubGlobal('navigator', {});
+    expect(planes().find(({ ore }) => ore[SIGN] === 1)!.label.flew).toEqual({ x: -2, z: -4, to: THERE });
+    expect(await throwPlane(SIGN, () => null, () => THERE, () => Infinity)).toBe('coming');
+  });
+
   it('a story on one page is one as well, and a longer one isn’t', () => {
     const story = (pages: number) => kindOfPrint({ what: 'story', title: '', pages: Array.from({ length: pages }, (_, i) => ({ text: `Page ${i}` })), by: ann } as never) as PageKind;
     const [short, long] = [story(1), story(2)];
@@ -343,7 +357,7 @@ describe('in a room', () => {
   });
 
   it('not without a page, with a ship that is full, where there is no floor for it, or with too many here', async () => {
-    expect([await throws(SIGN, 0), await throwPlane(SIGN, HERE, () => null, () => Infinity)]).toEqual(['heavy', 'no floor']);
+    expect([await throws(SIGN, 0), await throwPlane(SIGN, () => HERE, () => null, () => Infinity)]).toEqual(['heavy', 'no floor']);
     full = true;
     expect([await throws(), planes()]).toEqual(['unsaved', []]);
     full = false;

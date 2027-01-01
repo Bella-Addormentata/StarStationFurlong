@@ -561,8 +561,7 @@ async function press(what: string): Promise<void> {
   }
   else if (what === 'fold') folds = !folds;
   else if (verb === 'throw') {
-    const from = deps.foxAt();
-    const why = !from || (of !== PAPER && !isPages(of)) ? 'gone' : await throwPlane(of, from, deps.findAhead, () => deps.left());
+    const why = of !== PAPER && !isPages(of) ? 'gone' : await throwPlane(of, () => deps.foxAt(), deps.findAhead, () => deps.left());
     if (why) notThrown = throwRefusal(why);
     else {
       folds = false;

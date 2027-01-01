@@ -28,10 +28,12 @@ const piece = (id: string, kind: FurnitureKind, x = 0, z = 0): FurnitureItem => 
 const me = { x: 0, z: 0 };
 let others: Array<{ x: number; z: number }> = [];
 let facing = 0;
+/** (It is drawn in one of eight directions, whichever way it came.) */
+let turned = 0;
 /** What the room shows, where that matters. */
 const drawn = new Map<string, THREE.Object3D>();
 const world = {
-  getPlayer: () => ({ getSeatedSeatId: () => null, getPosition: () => me, getFacing: () => facing }),
+  getPlayer: () => ({ getSeatedSeatId: () => null, getPosition: () => me, getFacing: () => facing + turned, getDrawnFacing: () => facing }),
   getRemotePlayerPositions: () => others,
   furnitureGroups: drawn,
 } as unknown as World;
@@ -252,6 +254,10 @@ it('✈️ for a paper plane is as far ahead of the player as one flies, or near
   facing = Math.PI / 2;
   const side = at()!;
   expect([side.x > 4 && side.x <= 5.5, Math.abs(side.z + 4.5) <= 0.6]).toEqual([true, true]);
+  // (It goes where the fox is drawn looking.)
+  turned = 0.3;
+  expect(at()).toEqual(side);
+  turned = 0;
   // (Through the fox's eyes one may look another way than it stands.)
   expect(spotAhead(world, plane, { x: 0, z: 0.1 })).toEqual({ x: 0, z: 2.5 });
   facing = Math.PI;
