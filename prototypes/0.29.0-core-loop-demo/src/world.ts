@@ -121,6 +121,7 @@ import {
   DIVE_TIME,
   DIVE_ARC_LIFT,
   bridgeDeckY,
+  deckAt,
   floorCutOutlines,
   isFloorCutKind,
   isRoomSizedKind,
@@ -628,7 +629,7 @@ const SHOWS: { [kind in FurnitureKind]?: (piece: THREE.Group, id: string) => voi
     showCan(piece, can, can && offersAt(can));
   },
   "gift-sack": (piece, id) => showSack(piece, crateOf(id)),
-  "paper-plane": (piece, id) => showPlane(piece, crateOf(id)),
+  "paper-plane": (piece, id) => showPlane(piece, crateOf(id), deckAt(FURNITURE, piece.position)),
   "swap-mat": (piece, id) => showMat(piece, onMat(id)),
   "knit-rug": (piece, id) => showRug(piece, crateOf(id)),
   "bunk-bed": (piece, id) => showDrawers(piece, drawersOf(id)),

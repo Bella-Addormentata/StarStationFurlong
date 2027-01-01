@@ -19,6 +19,8 @@ export const MOST_PLANES = 24;
 export interface Way {
   from: { x: number; z: number };
   to: { x: number; z: number };
+  /** So high is the floor where it lies, m (furniture.ts deckAt). */
+  floor?: number;
 }
 /** From the fox's paw, and as it lies on the floor, m. */
 const [PAW, FLOOR] = [1.15, 0.03];
@@ -33,11 +35,11 @@ export const secondsOf = (way: Way): number => 0.9 + farOf(way) / 4;
 /** Which way it points, as it lies there, too. */
 export const headingOf = ({ from, to }: Way): number => Math.atan2(to.x - from.x, to.z - from.z);
 
-/** How high it is when it has flown that part of its way, m. */
-export const heightAt = (part: number): number => {
+const heightAt = (part: number, floor: number): number => {
   const down = Math.min(1, part / TOUCHES);
   // (Flat at the end: it lands on its belly.)
-  return FLOOR + (PAW - FLOOR) * (1 - down * down * (3 - 2 * down)) + RISE * Math.sin(Math.PI * down) * (1 - down);
+  const lies = floor + FLOOR;
+  return lies + (PAW - lies) * (1 - down * down * (3 - 2 * down)) + RISE * Math.sin(Math.PI * down) * (1 - down);
 };
 export interface Pose {
   x: number;
@@ -56,9 +58,10 @@ export function poseAt(way: Way, s: number): Pose {
   const part = 1 - (1 - u) ** 1.5;
   const at = (one: number, other: number): number => one + (other - one) * part;
   const step = 0.02;
-  const slope = (heightAt(Math.min(1, part + step)) - heightAt(part)) / (step * Math.max(1, farOf(way)));
+  const high = (of: number): number => heightAt(of, way.floor ?? 0);
+  const slope = (high(Math.min(1, part + step)) - high(part)) / (step * Math.max(1, farOf(way)));
   return {
-    x: at(way.from.x, way.to.x), y: heightAt(part), z: at(way.from.z, way.to.z),
+    x: at(way.from.x, way.to.x), y: high(part), z: at(way.from.z, way.to.z),
     pitch: part >= TOUCHES ? 0 : Math.max(-STEEP, Math.min(STEEP, Math.atan(slope))), roll: part >= TOUCHES ? 0 : 0.35 * Math.sin(9 * u) * (1 - part / TOUCHES), lies: u >= 1,
   };
 }

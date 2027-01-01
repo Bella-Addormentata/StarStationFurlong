@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import type { Crate } from './crates';
 import type { BuildCtx } from './furniture';
 import { kindsIn } from './ore';
-import { FARTHEST, headingOf, heightAt, poseAt, type Way } from './planes';
+import { FARTHEST, headingOf, poseAt, secondsOf, type Way } from './planes';
 import { PAPER } from './bookKinds';
 
 /** How long it is, how wide, and how deep its keel, m. */
@@ -82,9 +82,9 @@ export function buildPlane({ place, attach }: BuildCtx): void {
 
 // ── What is in its way ───────────────────────────────────────────────────────
 
-/** What is lower than this it comes down on, m: a rug, or the deck around a pool (furniture.ts buildLazyPool). And it is never higher than that, nor further beside the line ahead: its
- *  way ends up to a metre from there. */
-const [LOWEST, HIGHEST, BESIDE] = [0.17, 1.75, 1.3];
+/** What is no higher than this over the floor it comes down on, m: a rug, or a dance floor. And no part of it is ever higher than that, nor further beside the line ahead: its way ends up to a
+ *  metre from there. */
+const [LOWEST, HIGHEST, BESIDE] = [0.05, 1.75, 1.3];
 /** What one could hit that is thrown from there that way (rad): the triangles of all that the room shows of its furniture, nine numbers each.
  *  (From outside World has every mesh hidden that is in the room. What isn't there is in a group that is hidden.) */
 export function solidAhead(pieces: Iterable<THREE.Object3D>, from: { x: number; z: number }, heading: number): number[] {
@@ -130,23 +130,27 @@ export function solidAhead(pieces: Iterable<THREE.Object3D>, from: { x: number; 
   }
   return all;
 }
+/** Its nose, its keel and the tips of its wings: all of it is between them. */
+const ENDS: readonly Corner[] = [[0, PLANE.deep, PLANE.long / 2], [0, 0, -PLANE.long / 2], ...[-1, 1].map((side): Corner => [side * PLANE.wide / 2, PLANE.deep + TIP, -PLANE.long / 2])];
 /** In so many parts its way is looked at. */
-const PARTS = 24;
-/** Does one get there without going through any of that, as wide as it is? */
+const PARTS = 32;
+/** Does one get there without any of it going through any of that? */
 export function fliesClear(way: Way, solid: readonly number[]): boolean {
-  const [heading, far] = [headingOf(way), Math.hypot(way.to.x - way.from.x, way.to.z - way.from.z)];
+  const heading = headingOf(way);
   const [ahead, aside] = [Math.sin(heading), Math.cos(heading)];
-  // All that its nose goes through, and where that lies in the end.
-  const through = Array.from({ length: PARTS + 1 }, (_, i) => {
-    const [y0, y1] = [i, i + 1].map((end) => heightAt(Math.min(1, end / PARTS)));
-    const ends = i < PARTS ? [i, i + 1].map((end) => (far * end) / PARTS) : [far, far + PLANE.long / 2];
-    return new THREE.Box3(new THREE.Vector3(-PLANE.wide / 2, Math.max(LOWEST, Math.min(y0, y1) + PLANE.deep / 2), ends[0]), new THREE.Vector3(PLANE.wide / 2, Math.max(y0, y1) + PLANE.deep + TIP, ends[1]));
+  // The room that it takes up at each moment, as seen from who throws it: x to the side, z ahead…
+  const takes = Array.from({ length: PARTS + 1 }, (_, i) => {
+    const { x, y, z, pitch, roll } = poseAt(way, (secondsOf(way) * i) / PARTS);
+    const turned = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(-pitch, 0, roll, 'YXZ')).setPosition(0, y, Math.hypot(x - way.from.x, z - way.from.z));
+    return new THREE.Box3().setFromPoints(ENDS.map((end) => new THREE.Vector3(...end).applyMatrix4(turned)));
   });
+  // …and from each to the next, and a little around that. (What is behind their fox isn't in its way, though its tail may be there as it is thrown.)
+  const low = (way.floor ?? 0) + LOWEST;
+  const through = takes.slice(1).map((box, i) => box.clone().union(takes[i]).expandByScalar(0.01)).map(({ min, max }) => new THREE.Box3(new THREE.Vector3(min.x, Math.max(low, min.y), Math.max(0, min.z)), max));
   const space = through.reduce((sum, box) => sum.union(box), new THREE.Box3());
   const [triangle, around] = [new THREE.Triangle(), new THREE.Box3()];
   const corners = [triangle.a, triangle.b, triangle.c];
   for (let i = 0; i < solid.length; i += 9) {
-    // (As seen from who throws it: x to the side, z ahead.)
     corners.forEach((corner, no) => {
       const [x, z] = [solid[i + no * 3] - way.from.x, solid[i + no * 3 + 2] - way.from.z];
       corner.set(x * aside - z * ahead, solid[i + no * 3 + 1], x * ahead + z * aside);
@@ -185,13 +189,13 @@ const SOON = 350;
 const seen = new Set<string>();
 const inAir = new Map<string, { piece: THREE.Object3D; way: Way; since: number }>();
 
-/** Show one: what is printed on it, and where it is. */
-export function showPlane(piece: THREE.Object3D, crate: Crate | undefined, now = performance.now()): void {
+/** Show one: what is printed on it, and where it is; `floor`: how high that is there. */
+export function showPlane(piece: THREE.Object3D, crate: Crate | undefined, floor = 0, now = performance.now()): void {
   (planeIn(piece)?.userData.planeLook as PlaneLook | undefined)?.show(crate);
   if (!crate) return;
   const { id, label: { flew, at } } = crate;
   const { x, z } = piece.position;
-  const way: Way = flew ? { from: flew, to: flew.to } : { from: { x, z: z - 1 }, to: { x, z } };
+  const way: Way = { ...(flew ? { from: flew, to: flew.to } : { from: { x, z: z - 1 }, to: { x, z } }), floor };
   const key = `${id} ${at}`;
   const flies = inAir.get(key);
   // (The room may have been drawn anew meanwhile.)

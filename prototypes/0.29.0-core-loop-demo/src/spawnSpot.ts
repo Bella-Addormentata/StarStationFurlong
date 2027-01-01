@@ -11,7 +11,7 @@ import { DOORS } from './doors';
 import { validatePlacement } from './editMode';
 import type { PlacementContext } from './editMode';
 import { roomHalfExtents, roomPlaceBounds } from './floorPlanDoc';
-import { FURNITURE, FURNITURE_DEFS, footprintAabb, itemAabb, rotXZ, snapInteriorWall, snapItemPos } from './furniture';
+import { FURNITURE, FURNITURE_DEFS, deckAt, footprintAabb, itemAabb, rotXZ, snapInteriorWall, snapItemPos } from './furniture';
 import type { Box, FurnitureItem, Rot } from './furniture';
 import { RUG_SIZE } from './knitting';
 import { OBSTACLES } from './obstacles';
@@ -216,7 +216,7 @@ export function spotAhead(world: World, item: FurnitureItem, look?: { x: number;
   const from = player.getPosition();
   const way = look ? Math.atan2(look.x, look.z) : player.getFacing();
   const inTheWay = solidAhead(world.furnitureGroups.values(), from, way);
-  const ok = (at: SpawnSpot): boolean => Math.hypot(at.x - from.x, at.z - from.z) <= FARTHEST && standBy(around(at, SLIM), from) !== null && fliesClear({ from, to: at }, inTheWay);
+  const ok = (at: SpawnSpot): boolean => Math.hypot(at.x - from.x, at.z - from.z) <= FARTHEST && standBy(around(at, SLIM), from) !== null && fliesClear({ from, to: at, floor: deckAt(FURNITURE, at) }, inTheWay);
   for (let far = FARTHEST; far >= NEAREST; far -= 0.5) {
     const spot = findSpawnSpot(world, item, [{ margin: 0, within: 0.6 }], { near: { x: from.x + Math.sin(way) * far, z: from.z + Math.cos(way) * far }, pad: SLIM, ok });
     if (spot) return spot;
