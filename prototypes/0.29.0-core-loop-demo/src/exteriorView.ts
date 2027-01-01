@@ -273,7 +273,8 @@ function buildGroup(): THREE.Group {
     if (ROT_WALL[item.rot] !== capOff?.end) g.add(mountedGroup(item));
   }
   // 🚪 …and what an airlock's hatch is on the outside.
-  g.add(...hatchesOutside(capOff?.end));
+  // (Each by itself: `add` with nothing at all writes an error into the log.)
+  for (const hatch of hatchesOutside(capOff?.end)) g.add(hatch);
 
   // 🗺️ The KNOWN STATION (#62 P5 findings): every module the atlas has seen,
   // posed by walking the connection graph with the same geometry the
