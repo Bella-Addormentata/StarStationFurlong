@@ -55,15 +55,26 @@ it('is not there where players built the module all by hand, but always at a doc
   expect(all().map(({ id }) => id)).toEqual([doorHoseId('hub', 'ship')]);
 });
 
+it('reaches from the gate of a station that is down as one, however small, and of two ships from the bigger one’s', () => {
+  const from = (): number => Math.round(all().find(({ isDock }) => isDock)!.points[0].x);
+  const ofTwo = (): void => harvestIntoAtlas({ roomId: 'ship', name: 'Ship', dims, doors: [door('east', 'x+', 'hub', 'west', true), ...['y-', 'y+'].map((wall) => door(wall, wall, `cabin${wall}`, 'd'))] });
+  expect(from()).toBe(-3);
+  ofTwo(); // (two cabins, against one lab)
+  expect(from()).toBe(-6);
+  store.set('ssf-stations', JSON.stringify([{ id: 'hubs', name: 'Hubs', planetId: 'planet-aris', orbitSlot: 3, welcomeRoomId: 'hub' }]));
+  expect(from()).toBe(-3);
+});
+
 it('couples by itself as a ship docks while somebody looks on, and is on already for who comes later', () => {
+  const dock = (): ReturnType<typeof all> => all().filter(({ isDock }) => isDock);
   const front = (look: DoorHosesLook): number => look.group.children.filter((one) => one instanceof THREE.Group).at(-1)!.position.x;
-  const on = front(new DoorHosesLook(all(), 1_000_000));
+  const on = front(new DoorHosesLook(dock(), 1_000_000));
   expect(on).toBeCloseTo(-6.1, 0);
   // It leaves, and comes back a moment later.
   station([], false);
-  new DoorHosesLook(all(), 1_001_000);
+  new DoorHosesLook(dock(), 1_001_000);
   station();
-  const look = new DoorHosesLook(all(), 1_002_000);
+  const look = new DoorHosesLook(dock(), 1_002_000);
   const way = [front(look), ...[500, 1200, 1900, 2500].map((ms) => { look.tick(1_002_000 + ms); return front(look); })];
   expect(way).toEqual([...way].sort((a, b) => b - a));
   expect([way[0] > -4.2, way.at(-1)]).toEqual([true, expect.closeTo(on, 5)]);

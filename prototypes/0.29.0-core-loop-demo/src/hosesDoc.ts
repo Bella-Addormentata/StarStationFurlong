@@ -12,7 +12,9 @@
  */
 
 import type * as Y from 'yjs';
-import { asHoseRecord, endOn, hangingOf, isForgotten, isLater, isOff, type Hose, type HoseRecord } from './hoseLine';
+import { readAllDoorsFrom } from './doorsDoc';
+import { roomOf } from './ferryDoc';
+import { asHoseRecord, doorHoseId, endOn, hangingOf, hoseNews, isForgotten, isLater, isOff, type Hose, type HoseRecord, type HoseWord } from './hoseLine';
 
 /** Beside it is written down each time that something went through it (hoseFlow.ts), by this name. */
 export const strokeKey = (id: string): string => `flow:${id}`;
@@ -47,6 +49,14 @@ export function hoseRecordsIn(doc: Y.Doc | null = boundDoc): HoseRecord[] {
     if (record?.id === id) all.push(record);
   }
   return all;
+}
+/** What the station hears of them: `room` is what the module is called. */
+export function hoseNewsIn(doc: Y.Doc, room: string): HoseWord[] {
+  const beside = [...readAllDoorsFrom(doc).values()].flatMap((door) => {
+    const to = door.paired ? roomOf(door.connectedRoomAddress) : '';
+    return to ? [doorHoseId(room, to)] : [];
+  });
+  return hoseNews(hoseRecordsIn(doc), new Set(beside));
 }
 /** Those that are on it: `room` is what it is called. */
 export const hosesOn = (room: string, doc: Y.Doc | null = boundDoc): Hose[] => hangingOf(hoseRecordsIn(doc)).filter((hose) => endOn(hose, room) !== null);

@@ -10,11 +10,11 @@ vi.mock('./armsTab', () => ({ hasArms: () => true }));
 import type { SomeCargo } from './cargo';
 import type { Named } from './crates';
 import { crateOf, crates, noteCrateCount, writeCrate } from './cratesDoc';
-import { buildDoorPairing } from './doorsDoc';
+import { buildDoorPairing, writeDoorRecordTo } from './doorsDoc';
 import { settleCrates } from './cratesHere';
 import { ann, beside, bo, build, docOf, enter, game, passTo, play, playTanks, rooms } from './gasCanTestKit';
 import { FORGET_MS, bareDoor, isOff, type Hose, type HoseEnd } from './hoseLine';
-import { hoseRecordsIn, hosesOn, noteHoses } from './hosesDoc';
+import { hoseNewsIn, hoseRecordsIn, hosesOn, noteHoses } from './hosesDoc';
 import { agreeOn, fitHose, hosesToTake, mayEdit, setHose, settleHoses, takeHoseOff, type HoseRoom } from './hosesHere';
 import { hoseModules, isJoined, isOnBoth, keepsTo, spotsAt } from './hoseSpots';
 import { noOre } from './ore';
@@ -90,6 +90,12 @@ describe('fitting one', () => {
     noteHoses(docOf('ferry'), [bareDoor('ferry', 'shuttle', T), bareDoor('ferry', 'lock', T)], T);
     agreeOn(to('ferry'), to('shuttle'));
     expect(hoseRecordsIn(docOf('shuttle'))).toEqual([bareDoor('shuttle', 'ferry', T)]);
+  });
+  it('of which the station hears however many went to others before', () => {
+    noteHoses(docOf('ferry'), [bareDoor('ferry', 'shuttle', T), ...Array.from({ length: 60 }, (_, i) => bareDoor('ferry', `was-${i}`, T + 1 + i))], T);
+    writeDoorRecordTo(docOf('ferry'), 'north', buildDoorPairing(passTo('shuttle'), { farDoor: 'south' }));
+    const news = hoseNewsIn(docOf('ferry'), 'ferry');
+    expect([news[0], news.length < 60]).toEqual([bareDoor('shuttle', 'ferry', T), true]);
   });
   it('counts what came out of the crate also where this game was cut off right after it was written down', async () => {
     const copy = new Y.Doc();

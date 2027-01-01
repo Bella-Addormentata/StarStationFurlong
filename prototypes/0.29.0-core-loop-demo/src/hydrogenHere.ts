@@ -14,6 +14,7 @@ import { airNow } from './airState';
 import { gasTeller } from './gasTeller';
 import { laterWord } from './gasWords';
 import { hydrogenOut, hydrogenWords, type HydrogenWord } from './hydrogen';
+import { storeOf } from './pipes';
 import { gridHere } from './powerState';
 import { notePowerInAtlas, readAtlas } from './stationAtlas';
 import type { GridPower } from './stationPower';
@@ -40,12 +41,12 @@ export function hydrogenHere(): number | null | undefined {
 
 /** Take so many watt-hours out of them: all of that, or none (false). As takeCo2 does
  *  (co2Here.ts). */
-export function takeHydrogen(amount: number, now = Date.now(), apart = false): boolean {
+export function takeHydrogen(amount: number, now = Date.now(), from?: string): boolean {
   airNow(); // (the power is worked out with it)
   const atlas = readAtlas();
   const grid = gridHere();
-  const words = [grid?.hydrogen, ...(apart ? grid?.apart ?? [] : [])].reduce<ReturnType<typeof hydrogenOut>>((found, store) =>
-    found ?? hydrogenOut(store?.tanks.map((tank) => ({ ...tank, word: laterWord(tank.word, atlas[tank.roomId]?.hydrogen) })) ?? [], amount, now), null);
+  const tanks = storeOf(atlas, 'fuel', from, grid?.hydrogen, grid?.apart)?.tanks ?? [];
+  const words = hydrogenOut(tanks.map((tank) => ({ ...tank, word: laterWord(tank.word, atlas[tank.roomId]?.hydrogen) })), amount, now);
   if (!words) return false;
   notePowerInAtlas(byRoom(words));
   tell = gasTeller(hydrogenWords);

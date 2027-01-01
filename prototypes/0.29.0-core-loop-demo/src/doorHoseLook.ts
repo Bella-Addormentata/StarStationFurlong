@@ -20,6 +20,7 @@ import { HOSE_TUBE } from './hoseLook';
 import { PIPED, carriesInfo, doorHoseId, isBare } from './hoseLine';
 import { disposeAll } from './platedHull';
 import { atlasComponent, atlasLayout, isBerthDoor, ownValue, readAtlas, type AtlasPose } from './stationAtlas';
+import { stationRank } from './stations';
 
 /** So far beside the middle of the tube it goes, and so high, m: clear of a gangway's frames and of a dock's rim, and on the wall at either end. */
 const ASIDE = 2;
@@ -92,9 +93,9 @@ export function doorHoses(roomId: string, poses: readonly AtlasPose[] = atlasLay
     const isDock = isBerthDoor(door) || !atlasComponent(atlas, from).has(to);
     if (!isDock && [from, to].some((room) => ownValue(atlas, room)?.hoses?.some((word) => isBare(word) && word.id === id))) return [];
     const points = along(run, [at.get(from), at.get(to)]);
-    const size = (room: string): number => atlasComponent(atlas, room).size + (ownValue(atlas, room)?.gates?.length ? 0.5 : 0);
-    // (The ship is the smaller one of the two.)
-    return [{ id, isDock, points: isDock && size(from) < size(to) ? points.reverse() : points }];
+    // (The gate is the station's side; of two ships, or two stations, that of the bigger one.)
+    const isGate = (a: string, b: string): boolean => (stationRank(a) - stationRank(b) || atlasComponent(atlas, a).size - atlasComponent(atlas, b).size || (a < b ? 1 : -1)) > 0;
+    return [{ id, isDock, points: isDock && !isGate(from, to) ? points.reverse() : points }];
   });
 }
 

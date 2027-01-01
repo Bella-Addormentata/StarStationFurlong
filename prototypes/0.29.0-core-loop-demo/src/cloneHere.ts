@@ -18,6 +18,7 @@ import { wholeCo2 } from './co2';
 import { co2Here, takeCo2 } from './co2Here';
 import { roomStateHere } from './croupier';
 import { isOfficialRoom } from './defaultStation';
+import { PIPED, type Piped } from './hoseLine';
 import { hydrogenHere, takeHydrogen } from './hydrogenHere';
 import { getIdentityPub } from './keypair';
 import { buildDoc, buildRoomId } from './moduleBuildDoc';
@@ -29,8 +30,8 @@ import { airAndPowerAt } from './stationAir';
 import { atlasComponent, ownValue, readAtlas, withSharedAtlasOf, type AtlasEntry } from './stationAtlas';
 import { clonePaidAt, noteClonePaid } from './vatHistory';
 import { shareWater } from './water';
-import { noteEmptied, noteTook, tookOf, vatsHere, vatsIn, waterOf } from './waterDoc';
-import { waterBeside, waterHere, waterOwed } from './waterHere';
+import { noteEmptied, noteLent, noteTook, tookOf, vatsHere, vatsIn, waterOf } from './waterDoc';
+import { lentHere, waterBeside, waterHere, waterOwed } from './waterHere';
 
 /** Null while the room, its air or its power is not known yet. (`vats`: those in it. Whoever
  *  asks stands at one, or came out here.) */
@@ -41,12 +42,17 @@ export function cloneStoresHere(): CloneStores | null {
   return { vats: vats.length, full: full.length, ice: waterHere().forClones, co2: co2 ?? 0, hydrogen: hydrogen ?? 0 };
 }
 
-/** 🪢 Which module's tanks a clone in that room gets what it takes from: its own, or those of a vat
- *  of the station where there is none that any hose goes to from there (pipes.ts). */
+/** 🪢 Which module's tanks a clone in that room gets what it takes from: its own, where a vat is, or
+ *  hoses go to one for all that it takes (pipes.ts); or else those of a vat of the station, if there is
+ *  one that it has its water from. */
 function suppliesOf(atlas: Record<string, AtlasEntry>, roomId: string, ownVats: number): string {
-  const vatsAt = (id: string): number => (id === roomId ? ownVats : cleanPower(ownValue(atlas, id)?.power)?.vats ?? 0);
-  if (pipedWith(atlas, roomId, 'water').some((id) => vatsAt(id) > 0)) return roomId;
-  return [...atlasComponent(atlas, roomId)].sort().find((id) => vatsAt(id) > 0) ?? roomId;
+  if (ownVats > 0) return roomId;
+  const vats = [...atlasComponent(atlas, roomId)].sort().filter((id) => id !== roomId && (cleanPower(ownValue(atlas, id)?.power)?.vats ?? 0) > 0);
+  const near = (...kinds: Piped[]): string | undefined => {
+    const groups = kinds.map((kind) => pipedWith(atlas, roomId, kind));
+    return vats.find((id) => groups.every((group) => group.includes(id)));
+  };
+  return near(...PIPED) ? roomId : near('water') ?? vats[0] ?? roomId;
 }
 
 /** The same for the station around the room that `doc` is a copy of, where the player isn't. */
@@ -97,9 +103,9 @@ export function payForClone(roomId: string, vat: string | null, now = Date.now()
   return withPack(() => {
     const here = buildRoomId() === roomId ? cloneStoresHere() : null;
     if (!here) return null;
-    // (🪢 What the tanks of this one don't have, as no hose goes there, comes out of the vat's.)
-    const apart = suppliesOf(readAtlas(), roomId, here.vats) !== roomId;
-    const has = apart ? cloneStoresOf(buildDoc(), roomId, now) : here;
+    // (🪢 It may be the tanks around a vat elsewhere that it comes out of.)
+    const from = suppliesOf(readAtlas(), roomId, here.vats);
+    const has = from === roomId ? here : cloneStoresOf(buildDoc(), roomId, now);
     noteClonePaid(getIdentityPub(), roomId, now);
     const { full } = vatsHere();
     if (full.length > 0) {
@@ -109,8 +115,14 @@ export function payForClone(roomId: string, vat: string | null, now = Date.now()
     const ice = Math.min(CLONE_TAKES.ice, has.ice);
     // (A pack that can't be kept has another name each time, which counts as well.)
     const name = `${keepPack() ?? getIdentityPub().slice(0, 16)}.vat`;
-    if (ice > 0) noteTook(name, tookOf(name) + ice);
-    const some = (take: (amount: number, at: number, apart: boolean) => boolean, amount: number): number => (amount > 0 && take(amount, now, apart) ? amount : 0);
+    if (ice > 0) {
+      const lent = Object.entries(lentHere(readAtlas(), from, ice));
+      buildDoc().transact(() => {
+        noteTook(name, tookOf(name) + ice);
+        for (const [room, units] of lent) noteLent(name, room, units);
+      });
+    }
+    const some = (take: (amount: number, at: number, from: string) => boolean, amount: number): number => (amount > 0 && take(amount, now, from) ? amount : 0);
     return {
       ice,
       co2: some(takeCo2, Math.min(CLONE_TAKES.co2, has.co2)),

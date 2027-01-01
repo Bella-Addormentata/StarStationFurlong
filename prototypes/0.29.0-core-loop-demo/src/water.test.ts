@@ -143,4 +143,6 @@ it('takes no word that makes no sense', () => {
   expect(cleanWater({ brought: 0, pools: Array(900).fill(good.pools[0]) })!.pools).toHaveLength(500);
   expect(cleanWater({ ...good, owes: 4, tanks: 80 })).toEqual({ ...good, owes: 4, tanks: 80 });
   for (const no of [0, -1, 1.5, '4', null, 1e9, NaN]) expect(cleanWater({ ...good, owes: no, tanks: no })).toStrictEqual(good);
+  expect(cleanWater({ ...good, lent: { lab: 4, hub: -1, den: '3', ['x'.repeat(200)]: 5 } })).toStrictEqual({ ...good, lent: { lab: 4 } });
+  for (const no of [null, 4, 'lab']) expect(cleanWater({ ...good, lent: no })).toStrictEqual(good);
 });

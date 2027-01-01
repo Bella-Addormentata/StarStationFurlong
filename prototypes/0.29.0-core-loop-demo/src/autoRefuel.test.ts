@@ -339,6 +339,34 @@ describe('the station', () => {
     expect([fuel(), line.calls.includes('depot')]).toEqual([300, true]);
   });
 
+  it('🪢 finds out over there that no hose goes to a module, or none any more', async () => {
+    moduleOf(ann, 'gate', 2, 150);
+    moduleOf(ann, 'depot', 9, 700);
+    look('depot');
+    look('gate');
+    join('gate', 'depot');
+    switchOn('gate', 'south');
+    // Only the records of the one that was built by hand have it.
+    const none = bareDoor('gate', 'depot', 5);
+    noteHoses(docOf('depot'), [none]);
+    goTo('ship');
+    dock(500);
+    await seconds(8);
+    expect([fuel(), line.calls]).toEqual([150, ['gate', 'depot']]);
+    // There is one, and somebody shuts it as the ship waits for the second one's line.
+    const hose = { id: 'hose-1', at: 9, by: ann, ends: [{ room: 'gate', port: 0 }, { room: 'depot', port: 1 }], carries: 'all' } as const;
+    for (const id of ['gate', 'depot']) noteHoses(docOf(id), [none, { ...hose, to: 0 }]);
+    line.mute.add('depot');
+    Object.assign(line, { calls: [] });
+    dock(900);
+    await seconds(4);
+    expect([fuel(), line.calls]).toEqual([150, ['gate', 'depot']]);
+    noteHoses(docOf('depot'), [{ ...hose, at: 10, to: null }]);
+    line.mute.clear();
+    await seconds(4);
+    expect([fuel(), line.wanted]).toEqual([150, []]);
+  });
+
   it('is done with where none of its modules has any, though some don’t answer', async () => {
     moduleOf(ann, 'gate', 1);
     look('gate');

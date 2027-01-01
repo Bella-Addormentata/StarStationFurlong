@@ -12,21 +12,44 @@
  * Pure: pinned by pipes.test.ts.
  */
 
-import { PIPED, doorHoseId, hangingOf, isBare, kindsOf, links, type HoseWord, type Piped } from './hoseLine';
-import { atlasAdjacency, atlasComponent, ownValue, type AtlasEntry } from './stationAtlas';
+import { moduleHalves } from './doorMatch';
+import { PIPED, doorHoseId, hangingOf, isBare, kindsOf, links, placed, portsOf, reaches, type HoseEnd, type HoseOn, type HoseWord, type Piped, type PortAt } from './hoseLine';
+import { atlasAdjacency, atlasComponent, atlasPoses, ownValue, type AtlasEntry } from './stationAtlas';
 
 type Atlas = Record<string, AtlasEntry>;
+
+const wordsOf = (atlas: Atlas, rooms: readonly string[]): HoseWord[] => rooms.flatMap((room): readonly HoseWord[] => ownValue(atlas, room)?.hoses ?? []);
+
+/** Those that are on, but for the ones whose ends have come too far apart since, as a module got longer. (Where nobody knows where the two stand,
+ *  whoever fitted it did.) */
+function hanging(atlas: Atlas, words: readonly HoseWord[]): HoseOn[] {
+  return hangingOf(words).filter(({ ends: [a, b] }) => {
+    const poses = atlasPoses(atlas, a.room, { reverse: true });
+    const port = ({ room, port: no }: HoseEnd): PortAt | undefined => {
+      const pose = poses.find(({ roomId }) => roomId === room);
+      return pose && placed(portsOf(moduleHalves(pose.dims), pose.cupola)[no], pose);
+    };
+    const [from, to] = [port(a), port(b)];
+    return !from || !to || reaches(from, to);
+  });
+}
+
+/** Does that go between these two, which are joined for good, by a door or a hose of their own? `more`: what is down in records that can be read. */
+export function isPiped(atlas: Atlas, a: string, b: string, kind: Piped, more: readonly HoseWord[] = []): boolean {
+  const [words, along] = [[...wordsOf(atlas, [a, b]), ...more], doorHoseId(a, b)];
+  return !words.some((word) => isBare(word) && word.id === along) || links(hanging(atlas, words), kind).some((ends) => ends.includes(a) && ends.includes(b));
+}
 
 /** Those modules, which are all of a station or a ship, in groups that have that together: in an order that every game has alike. */
 export function pipedGroups(atlas: Atlas, hull: Iterable<string>, kind: Piped): string[][] {
   const rooms = [...hull].sort();
-  const words = rooms.flatMap((room): readonly HoseWord[] => ownValue(atlas, room)?.hoses ?? []);
+  const words = wordsOf(atlas, rooms);
   const bare = new Set(words.filter(isBare).map(({ id }) => id));
   // (So it is nearly always.)
   if (bare.size === 0) return rooms.length > 0 ? [rooms] : [];
   const doors = atlasAdjacency(atlas);
   const next = new Map(rooms.map((room) => [room, new Set([...doors.get(room) ?? []].filter((to) => !bare.has(doorHoseId(room, to))))]));
-  for (const [a, b] of links(hangingOf(words), kind)) {
+  for (const [a, b] of links(hanging(atlas, words), kind)) {
     next.get(a)?.add(b);
     next.get(b)?.add(a);
   }
@@ -63,8 +86,16 @@ export function unpiped(atlas: Atlas, roomId: string): Unpiped[] {
   return [...atlasAdjacency(atlas).get(roomId) ?? []].sort().flatMap((room) => {
     const lacks = with_.filter(([, group]) => !group.has(room)).map(([kind]) => kind);
     if (lacks.length === 0) return [];
-    const shut = hangingOf([roomId, room].flatMap((id): readonly HoseWord[] => ownValue(atlas, id)?.hoses ?? []))
+    const shut = hanging(atlas, wordsOf(atlas, [roomId, room]))
       .filter(({ ends, to }) => to === null && [roomId, room].every((id) => ends.some((end) => end.room === id)));
     return [{ room, lacks, shut: lacks.filter((kind) => shut.some(({ carries }) => kindsOf(carries).includes(kind))) }];
   });
+}
+
+/** Of a gas that a station has in tanks: those that hoses go to from that module. `own` are the ones of the player's own, which it is where there is
+ *  no `from`, and `apart` the others. */
+export function storeOf<T extends { tanks: ReadonlyArray<{ roomId: string }> }>(atlas: Atlas, kind: Piped, from: string | undefined, own: T | undefined, apart: readonly T[] = []): T | undefined {
+  if (from === undefined) return own;
+  const group = new Set(pipedWith(atlas, from, kind));
+  return [...(own ? [own] : []), ...apart].find(({ tanks }) => tanks.some(({ roomId }) => group.has(roomId)));
 }

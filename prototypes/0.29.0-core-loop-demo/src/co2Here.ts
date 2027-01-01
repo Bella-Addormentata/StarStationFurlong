@@ -11,6 +11,7 @@ import { CO2_UNIT, co2Out, co2Words, inCo2Tank, wholeCo2 } from './co2';
 import { gasTeller } from './gasTeller';
 import { laterWord, withCans, type GasTank, type GasWord } from './gasWords';
 import { buildRoomId } from './moduleBuildDoc';
+import { storeOf } from './pipes';
 import type { AirHere } from './stationAir';
 import { notePowerInAtlas, readAtlas } from './stationAtlas';
 import { lastTold, noteTold, tapped } from './tapsDoc';
@@ -85,15 +86,14 @@ function putThere(words: Record<string, GasWord>): void {
   airNow();
 }
 
-/** Take so many units out of them: all of that, or none (false). `apart`: out of those of the
- *  station that no hose goes to, if need be. */
-export function takeCo2(units: number, now = Date.now(), apart = false): boolean {
+/** Take so many units out of them: all of that, or none (false). `from`: out of those that hoses
+ *  go to from that module of the station, where that is another one. */
+export function takeCo2(units: number, now = Date.now(), from?: string): boolean {
   // Somebody else may have been first since that was last worked out, or have taken a
   // tank off. (And working it out can put a new word on a tank.)
   const air = airNow();
   const atlas = readAtlas();
-  const words = [air?.co2, ...(apart ? air?.co2Apart ?? [] : [])]
-    .reduce<ReturnType<typeof co2Out>>((found, store) => found ?? co2Out(store?.tanks.map((tank) => asOfNow(tank, atlas)) ?? [], units, now), null);
+  const words = co2Out(storeOf(atlas, 'carbondioxide', from, air?.co2, air?.co2Apart)?.tanks.map((tank) => asOfNow(tank, atlas)) ?? [], units, now);
   if (!words) return false;
   putThere(words);
   return true;

@@ -1,7 +1,7 @@
 /** 🪢 Where hoses go on the hulls of modules, how far they reach, and what is made of the words that others wrote of them (hoseLine.ts). */
 import { describe, expect, it } from 'vitest';
 import {
-  CARRIES, FORGET_MS, HOSE_REACH, PORTS, STUB, asHoseRecord, asHoseWord, bareDoor, cleanHoses, doorHoseId, endOn, hangingOf, heldBack, hoseCurve, hoseNews, isBare, isForgotten, isLater, isPiped, kindsOf, nextCarried, placed, portsOf,
+  CARRIES, FORGET_MS, HOSE_REACH, PORTS, STUB, asHoseRecord, asHoseWord, bareDoor, cleanHoses, doorHoseId, endOn, hangingOf, heldBack, hoseCurve, hoseNews, isBare, isForgotten, isLater, kindsOf, nextCarried, placed, portsOf,
   pumped, reaches, tipOf, type HoseOn, type HoseRecord, type HoseWord, type V3,
 } from './hoseLine';
 import { farFrom, hullBody } from './hullFitting';
@@ -82,15 +82,13 @@ describe('the one along a tube', () => {
     expect(new Set(['a', 'b', 'c', 'ab', ''].flatMap((one) => ['x', 'y', 'bc'].map((other) => doorHoseId(one, other)))).size).toBe(15);
     expect([asHoseWord(bare), isBare(bare), isBare({ id: 'hose-1', at: 1, off: true })]).toEqual([bare, true, false]);
   });
-  it('is there unless it is down that there is none, and then a hose that is open will do', () => {
-    const fitted = hose('hose-1', 5, { carries: 'all', to: 1 });
-    expect([isPiped([], 'a', 'b', 'fuel'), isPiped([bareDoor('a', 'c', 7)], 'a', 'b', 'fuel')]).toEqual([true, true]);
-    expect([[bare], [bare, { ...fitted, to: null }], [bare, { ...fitted, carries: 'water' as const }], [bare, fitted]].map((words) => isPiped(words, 'b', 'a', 'fuel'))).toEqual([false, false, false, true]);
-  });
   it('is never forgotten to be missing, and comes before all that was taken off', () => {
     expect([isForgotten(bare, 7 + 2 * FORGET_MS), isForgotten({ id: 'hose-1', at: 7, off: true }, 8 + FORGET_MS)]).toEqual([false, true]);
     const off = Array.from({ length: 40 }, (_, i) => ({ id: `hose-${i}`, at: 100 + i, off: true as const }));
     expect(hoseNews([...off, bare])[0]).toEqual(bare);
+    // (But for those of tubes that went to others before: there may be any number of them.)
+    const before = Array.from({ length: 40 }, (_, i) => bareDoor('a', `was-${i}`, 100 + i));
+    expect(hoseNews([...before, { ...hose('hose-1', 5), by: { key: 'ann', name: 'Ann' } } as HoseRecord, bare], new Set([bare.id])).slice(0, 2)).toEqual([bare, hose('hose-1', 5)]);
   });
 });
 

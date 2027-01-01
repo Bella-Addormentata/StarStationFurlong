@@ -23,7 +23,7 @@ import { pushWith, type FitSaid } from './handFitting';
 import { partsOf } from './hoseHere';
 import { HOSE_TUBE, HosesLook, partAt, type HosePart } from './hoseLook';
 import { HOSE_REACH, PIPED, carriesInfo, endKey, heldBack, hoseNews, kindsOf, nextCarried, pumped, reaches, sameEnd, tipOf, type HoseEnd, type HoseOn, type Piped, type PortAt } from './hoseLine';
-import { hoseRecordsIn } from './hosesDoc';
+import { hoseNewsIn, hoseRecordsIn } from './hosesDoc';
 import { agreeOn, fitHose, hosesToTake, setHose, takeHoseOff, type HoseRoom, type NotHosed } from './hosesHere';
 import { hoseModules, hosesAround, isJoined, isOnBoth, keepsTo, spotsAt, type HoseModule, type SpotOf } from './hoseSpots';
 import { listed } from './ore';
@@ -143,7 +143,7 @@ export class HoseOutside {
     const rooms = this.rooms();
     let isNew = false;
     for (const { room, doc } of rooms) {
-      const news = hoseNews(hoseRecordsIn(doc));
+      const news = hoseNewsIn(doc, room);
       const is = JSON.stringify(news);
       if (this.read.get(room) === is) continue;
       this.read.set(room, is);

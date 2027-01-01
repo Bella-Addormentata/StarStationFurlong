@@ -80,8 +80,7 @@ import { sideFor } from "./swaps";
 import { findSpawnSpot, spotAtHand, spotFacingPlayer, spotForRug, spotOnWall, type SpawnSpot } from "./spawnSpot";
 import { bindIceFuelDoc } from "./iceFuelDoc";
 import { bindTapsDoc } from "./tapsDoc";
-import { hoseNews } from "./hoseLine";
-import { bindHosesDoc, hoseRecordsIn, subscribeHoses } from "./hosesDoc";
+import { bindHosesDoc, hoseNewsIn, subscribeHoses } from "./hosesDoc";
 import { createHoseFlow } from "./hoseFlow";
 import { hosesHere } from "./hosesHere";
 import { settleIceFuel } from "./iceFuelHere";
@@ -4779,7 +4778,7 @@ async function joinRoomAtEpoch(
     subscribeFurniture(() => refreshExteriorView());
     // 🪢 A hose was fitted to this module, opened or taken off: the rest of the station hears of it.
     subscribeHoses(() => {
-      const news = JSON.stringify(hoseNews(hoseRecordsIn()));
+      const news = JSON.stringify(hoseNewsIn(sync.doc, boot.roomId));
       if (news === hosesTold) return;
       hosesTold = news;
       harvestStationAtlas();
@@ -8642,7 +8641,7 @@ function harvestStationAtlas(): void {
   const overwritten = deedOwner !== undefined && deedOwner !== ownerKey;
   harvestIntoAtlas({
     roomId, name, seed, dims: readRoomDims(), cupola: endCupolaWalls(), tanks: readHullTanks(), panels: readHullPanels(),
-    builds: buildNewsHere(), power: powerNewsHere(playersSaidHere(roomId)), rocks: parkedAmongRocks(sync.doc), doors, hoses: hoseNews(hoseRecordsIn(sync.doc)),
+    builds: buildNewsHere(), power: powerNewsHere(playersSaidHere(roomId)), rocks: parkedAmongRocks(sync.doc), doors, hoses: hoseNewsIn(sync.doc, roomId),
     ...(gates ?? { gates: null }),
     // null: this synced room has no verifiable owner (clears a stale one),
     // and neither has one whose id the atlas can't carry (cleanAtlasOwner

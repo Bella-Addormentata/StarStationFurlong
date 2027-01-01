@@ -79,6 +79,9 @@ export interface WaterNews {
   /** How much more was taken out there than ever melted there: two took the same
    *  out at once. */
   owes?: number;
+  /** 🪢 Of what was taken out there, how much came out of the water of which other module, over the
+   *  hoses that went there then. */
+  lent?: Record<string, number>;
   /** How much the module's water tanks hold. */
   tanks?: number;
 }
@@ -145,24 +148,57 @@ export function shareWater(modules: readonly ModuleWater[], roomId: string, owed
   return { modules: modules.length, brought, needs, lacks: missing, left, tanks, room: missing + Math.max(0, tanks - left), forClones: Math.max(0, all - plants), own, elsewhere, has, wants };
 }
 
-/** What one of these groups of modules, each with hoses between its own, has to do without
- *  since others of the same station took more than they ever brought, and nothing goes there
- *  any more: a hose that is shut makes no water. They stand in for each other in this order. */
+/** What each of these modules, which are joined for good, has of its own: what melted there, less what was taken
+ *  out, and that counts for the one that it came from. (If that one has left the station, or never had so much, it
+ *  counts for the one that took it.) */
+function ownOf(modules: ReadonlyArray<Pick<ModuleWater, 'roomId' | 'water'>>): Map<string, number> {
+  const own = new Map(modules.map(({ roomId, water: { brought, owes = 0 } }) => [roomId, brought - owes]));
+  for (const { roomId, water: { lent = {} } } of modules) {
+    for (const [from, units] of Object.entries(lent)) {
+      if (from === roomId || !own.has(from)) continue;
+      own.set(from, own.get(from)! - units);
+      own.set(roomId, own.get(roomId)! + units);
+    }
+  }
+  return own;
+}
+
+/** How much less, or more where that is below 0, one of these groups of modules has than it says, each with hoses
+ *  between its own: as others of the same station took of its water while a hose went there, or it of theirs. A hose
+ *  that is shut makes no water, and takes none over. Where nobody knows whose it was that is gone, as two took the
+ *  same at once, they stand in for each other in this order. */
 export function owedToOthers(groups: ReadonlyArray<ReadonlyArray<Pick<ModuleWater, 'roomId' | 'water'>>>, roomId: string): number {
-  const has = groups.map((group) => ({ group, all: group.reduce((sum, { water: { brought, owes = 0 } }) => sum + brought - owes, 0) }));
+  const own = ownOf(groups.flat());
+  const has = groups.map((group) => ({
+    group, all: group.reduce((sum, one) => sum + own.get(one.roomId)!, 0), says: group.reduce((sum, { water: { brought, owes = 0 } }) => sum + brought - owes, 0),
+  }));
   let lacks = has.reduce((sum, { all }) => sum + Math.max(0, -all), 0);
-  for (const { group, all } of has) {
+  for (const { group, all, says } of has) {
     const gives = Math.min(lacks, Math.max(0, all));
-    if (group.some((one) => one.roomId === roomId)) return gives;
+    if (group.some((one) => one.roomId === roomId)) return says - all + gives;
     lacks -= gives;
   }
   return 0;
+}
+
+/** So much is taken out in that module, of the water of this group of modules: whose that is, but for its own, which
+ *  goes first. */
+export function lentBy(modules: readonly ModuleWater[], group: ReadonlySet<string>, roomId: string, units: number): Record<string, number> {
+  const own = ownOf(modules);
+  let left = units - (group.has(roomId) ? Math.min(units, Math.max(0, own.get(roomId) ?? 0)) : 0);
+  return Object.fromEntries([...group].filter((id) => id !== roomId).sort().flatMap((id) => {
+    const gives = Math.min(left, Math.max(0, own.get(id) ?? 0));
+    left -= gives;
+    return gives > 0 ? [[id, gives]] : [];
+  }));
 }
 
 /** More than there ever is in one module: 450 racks, wall to wall, in the biggest,
  *  and tanks all over the outside. */
 const MAX_ICE = 1_000_000;
 const MAX_POOLS = 500;
+/** …and than there are modules with hoses between them. */
+const MAX_LENT = 64;
 
 const isIce = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_ICE;
 /** All that ever went in, or came out. There is no end to it: the same ice may go in
@@ -174,11 +210,12 @@ export const isWhen = (v: unknown): v is number => typeof v === 'number' && Numb
  *  no sense. */
 export function cleanWater(v: unknown): WaterNews | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
-  const { brought, owes, tanks, pools } = v as Partial<WaterNews>;
+  const { brought, owes, lent, tanks, pools } = v as Partial<WaterNews>;
   if (!isIce(brought) || !Array.isArray(pools)) return undefined;
   return {
     brought,
     ...(isIce(owes) && owes > 0 && { owes }),
+    ...(typeof lent === 'object' && lent !== null && { lent: Object.fromEntries(Object.entries(lent).filter(([from, units]) => from.length <= 128 && isIce(units) && units > 0).slice(0, MAX_LENT)) }),
     ...(isIce(tanks) && tanks > 0 && { tanks }),
     pools: pools.slice(0, MAX_POOLS).flatMap((pool: Partial<PoolNews> | null): PoolNews[] => (
       pool && isIce(pool.needs) && isWhen(pool.at)

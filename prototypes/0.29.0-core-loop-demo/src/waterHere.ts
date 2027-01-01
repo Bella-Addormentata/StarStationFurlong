@@ -15,7 +15,7 @@ import { drawIce, drawnFor, meltedFor, packRoom, readPack, spendIce, splitFor, w
 import { cleanPower } from './power';
 import { pipedGroups } from './pipes';
 import { atlasComponent, ownValue, type AtlasEntry } from './stationAtlas';
-import { owedToOthers, shareWater, type ModuleWater, type WaterHere } from './water';
+import { lentBy, owedToOthers, shareWater, type ModuleWater, type WaterHere } from './water';
 import { fuelledOf, meltedOf, noteFuelled, noteMelted, noteSown, noteTook, ownWater, tookOf, type OwnWater } from './waterDoc';
 
 let others: readonly ModuleWater[] = [];
@@ -33,6 +33,15 @@ export const waterBeside = (atlas: Record<string, AtlasEntry>, roomId: string): 
 /** …and how much of it is gone that others of the station took before, to which no
  *  hose goes now (water.ts owedToOthers). */
 export const waterOwed = (atlas: Record<string, AtlasEntry>, roomId: string): number => owedToOthers(groupsOf(atlas, roomId), roomId);
+
+/** 🪢 So much is taken out here, of what there is where hoses go to from that module: how much of it came from which
+ *  other one (water.ts lentBy). */
+export function lentHere(atlas: Record<string, AtlasEntry>, from: string, units: number): Record<string, number> {
+  const here = buildRoomId();
+  const groups = groupsOf(atlas, from);
+  const all = groups.flat().filter((one) => one.roomId !== here);
+  return lentBy([...all, { roomId: here, water: ownWater() }], new Set((groups.find((group) => group.some((one) => one.roomId === from)) ?? []).map((one) => one.roomId)), here, units);
+}
 
 /** …as last read; none out of a room. */
 export function setWaterBeside(next: readonly ModuleWater[], nextOwed = 0): void {

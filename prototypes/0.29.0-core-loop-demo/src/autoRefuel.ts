@@ -39,19 +39,18 @@ import { ferryDoorsIn, roomOf, shipReadyIn } from './ferryDoc';
 import { tanksFor } from './gasCanHere';
 import type { GateLink, GateRoom } from './gateLink';
 import { bringOver, isOnItsWay, type FarSide } from './hoseHere';
-import { isPiped } from './hoseLine';
-import { hoseRecordsIn } from './hosesDoc';
+import { hoseNewsIn, hoseRecordsIn } from './hosesDoc';
 import { engineTanks } from './hullTank';
 import { refuelsTo } from './iceFuel';
 import { listed, noOre } from './ore';
 import { pour } from './orePack';
-import { pipedWith } from './pipes';
+import { isPiped, pipedWith } from './pipes';
 import { PROPELLANTS, capacityOf, ofEach, type OfEach } from './propellants';
 import { ownerKeyIn } from './roomDeedDoc';
 import { readFlightRecord, readFuelLevel, refoldFuel, writeFuelLevel } from './shipDoc';
 import { routeRulesFlightNow } from './shipRoute';
 import { shipTanks } from './shipTanks';
-import { atlasComponent, isBerthDoor, ownValue, readAtlas } from './stationAtlas';
+import { atlasComponent, isBerthDoor, noteHosesInAtlas, readAtlas } from './stationAtlas';
 import { dockedStationFor } from './stations';
 import { fluidsIn, toSpare } from './tanksTold';
 import { filledAt, noteFilledAt } from './tapsDoc';
@@ -106,8 +105,8 @@ interface Filling {
   /** Is this game the owner's? */
   mine: boolean;
   dock: Dock;
-  /** All the modules that it knows of by now… */
-  known: Set<string>;
+  /** All the modules that it knows of by now, each with whether hoses still go there from the gate… */
+  known: Map<string, () => boolean>;
   /** …and those that it still gets something out of; the first one is the one it is at… */
   modules: GateRoom[];
   /** …since then. Not before then with the first of all. */
@@ -146,13 +145,12 @@ function isOnAt({ owner, ship, dock }: Filling, doc: Y.Doc): boolean | undefined
 /** Is that module the owner's, or not known in here to be somebody else's? */
 const mayBeOf = (owner: string, { roomId }: GateRoom): boolean => (readAtlas()[roomId]?.owner?.key ?? owner) === owner;
 
-/** The other modules of that station 🪢 that hoses go to from the one at the dock (pipes.ts), as far
- *  as this game knows it and has a pass for them. Those come first that have the most outside for an engine: of tanks indoors the atlas says nothing. */
+/** The other modules of that station, as far as this game knows it and has a pass for them. Those
+ *  come first that have the most outside for an engine: of tanks indoors the atlas says nothing. */
 function othersAt({ dock }: Filling, passFor: AutoRefuelDeps['passFor']): GateRoom[] {
   const atlas = readAtlas();
   const holds = ({ roomId }: GateRoom): number => capacityOf(engineTanks(atlas[roomId]?.tanks ?? []));
-  const piped = new Set(pipedWith(atlas, dock.roomId, 'fuel'));
-  return [...atlasComponent(atlas, dock.roomId)].filter((roomId) => piped.has(roomId))
+  return [...atlasComponent(atlas, dock.roomId)]
     .flatMap((roomId) => {
       const address = passFor(roomId);
       return address ? [{ roomId, address }] : [];
@@ -160,14 +158,11 @@ function othersAt({ dock }: Filling, passFor: AutoRefuelDeps['passFor']): GateRo
     .sort((one, other) => holds(other) - holds(one));
 }
 
-/** …and what this one of them is joined to for good, by a copy of its records, with a hose: a guest may
- *  never have heard of that. They look only behind doors that are for everybody. */
-function joinedTo(doc: Y.Doc, from: string, { mine }: Filling): GateRoom[] {
-  const words = [...hoseRecordsIn(doc), ...ownValue(readAtlas(), from)?.hoses ?? []];
-  return doorsOf(doc).filter(([doorId, door]) => !isBerthDoor(door) && (mine || takesGuestsIn(doc, doorId)))
-    .map(([, { connectedRoomAddress: address }]) => ({ roomId: roomOf(address), address }))
-    .filter(({ roomId }) => isPiped(words, from, roomId, 'fuel'));
-}
+/** …and what this one of them is joined to for good, by a copy of its records: a guest may never have
+ *  heard of that. They look only behind doors that are for everybody. */
+const joinedTo = (doc: Y.Doc, { mine }: Filling): GateRoom[] =>
+  doorsOf(doc).filter(([doorId, door]) => !isBerthDoor(door) && (mine || takesGuestsIn(doc, doorId)))
+    .map(([, { connectedRoomAddress: address }]) => ({ roomId: roomOf(address), address }));
 
 /** How much of each goes in, so that an engine gets the most out of it: in the end there is as much
  *  of the one as of the other, as far as there is some `spare` and room for it. */
@@ -222,7 +217,7 @@ export function createAutoRefuel({ ship, me, passFor, link, tell, waits = WAITS 
       noteFilledAt(dock.doorId, dock);
       return null;
     }
-    return { visit, ship: here.roomId, owner, mine, dock, known: new Set([here.roomId, dock.roomId]), modules: [dock], since: now + waits(mine) };
+    return { visit, ship: here.roomId, owner, mine, dock, known: new Map([here.roomId, dock.roomId].map((roomId) => [roomId, () => true])), modules: [dock], since: now + waits(mine) };
   };
   /** Is the player still aboard, and the ship at that dock, and was no other game first? */
   const holds = ({ visit, ship: roomId, mine, dock, got }: Filling): boolean =>
@@ -264,10 +259,17 @@ export function createAutoRefuel({ ship, me, passFor, link, tell, waits = WAITS 
     const got = await inTurn((): Got | 'unsaved' | null => {
       const doc = link.doc(from.roomId);
       if (!doc || !holds(one)) return null;
-      for (const other of [...(one.got ? [] : othersAt(one, passFor)), ...joinedTo(doc, from.roomId, one)]) {
-        if (!other.roomId || one.known.has(other.roomId) || !mayBeOf(one.owner, other)) continue;
-        one.known.add(other.roomId);
+      // (🪢 Somebody may have shut a hose, or taken it off, since it heard of this one.)
+      noteHosesInAtlas(from.roomId, hoseNewsIn(doc, from.roomId));
+      if (!one.known.get(from.roomId)?.()) return { free: 0, station: 0 };
+      const add = (other: GateRoom, goes: () => boolean): void => {
+        if (!other.roomId || one.known.has(other.roomId) || !mayBeOf(one.owner, other) || !goes()) return;
+        one.known.set(other.roomId, goes);
         one.modules.push(other);
+      };
+      if (!one.got) for (const other of othersAt(one, passFor)) add(other, () => pipedWith(readAtlas(), one.dock.roomId, 'fuel').includes(other.roomId));
+      for (const other of joinedTo(doc, one)) {
+        add(other, () => one.known.get(from.roomId)!() && isPiped(readAtlas(), from.roomId, other.roomId, 'fuel', [from, other].flatMap(({ roomId }) => hoseRecordsIn(link.doc(roomId)))));
       }
       const capacity = capacityOf(shipTanks());
       const [was, free] = [readFuelLevel(capacity), refuelsTo(capacity)];

@@ -91,9 +91,6 @@ export const doorHoseId = (a: string, b: string): string => `${ALONG}${marksOf(J
 /** What is written down where there is none: as of one that was taken off, but for good. */
 export const bareDoor = (a: string, b: string, at: number): HoseOff => ({ id: doorHoseId(a, b), at, off: true });
 export const isBare = (word: HoseWord): word is HoseOff => isOff(word) && word.id.startsWith(ALONG);
-/** By what is down in the records of one of them: does that go between these two, which are joined for good? */
-export const isPiped = (words: readonly HoseWord[], a: string, b: string, kind: Piped): boolean =>
-  !words.some((word) => isBare(word) && word.id === doorHoseId(a, b)) || links(hangingOf(words), kind).some((ends) => ends.includes(a) && ends.includes(b));
 /** The modules that open hoses for that go between. */
 export const links = (hoses: readonly HoseOn[], kind: Piped): Array<readonly [string, string]> =>
   hoses.flatMap(({ ends, carries, to }) => (to !== null && kindsOf(carries).includes(kind) ? [[ends[0].room, ends[1].room] as const] : []));
@@ -214,9 +211,10 @@ export function asHoseRecord(v: unknown): HoseRecord | null {
   return typeof key === 'string' && /^[\w-]{1,128}$/.test(key) ? { ...word, by: { key, name: peerName(name, MAX_NAME, 'Somebody') } } : null;
 }
 
-/** What the rest of the station hears of those in a module's records: without whose they are, and those that were taken off last. */
-export function hoseNews(all: readonly HoseRecord[]): HoseWord[] {
-  const last = (one: HoseRecord): number => Number(isOff(one) && !isBare(one));
+/** What the rest of the station hears of those in a module's records: without whose they are, and those that were taken off last. `beside`: the names
+ *  of the hoses along its tubes as they are now. That one of those isn't there comes before all that is over, so that it is never left out. */
+export function hoseNews(all: readonly HoseRecord[], beside?: ReadonlySet<string>): HoseWord[] {
+  const last = (one: HoseRecord): number => Number(isOff(one) && !(isBare(one) && (beside?.has(one.id) ?? true)));
   return [...all].sort((a, b) => last(a) - last(b) || b.at - a.at).slice(0, MOST).map((one): HoseWord => (isOff(one) ? one : { id: one.id, at: one.at, ends: one.ends, carries: one.carries, to: one.to }));
 }
 /** …as it is read. */

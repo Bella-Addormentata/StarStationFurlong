@@ -15,7 +15,7 @@ const packs = vi.hoisted(() => {
 });
 
 import * as Y from 'yjs';
-import { leaveAir, setAirHere, setAirLook } from './airState';
+import { airNow, leaveAir, setAirHere, setAirLook } from './airState';
 import { CLONE_DAY, RETURN_MS, tryCloneRules } from './cloneCost';
 import { beamTerms, cloneStoresHere, cloneStoresOf, payForClone } from './cloneHere';
 import { BEFORE_CLONES_COST, playBeforeClonesCost } from './cloneTestKit';
@@ -38,7 +38,7 @@ import { readAtlas, type AtlasEntry } from './stationAtlas';
 import type { GridPower } from './stationPower';
 import { bindWaterDoc, noteMelted, vatsHere, waterOf } from './waterDoc';
 import { iceToFill } from './water';
-import { setWaterBeside, waterIn } from './waterHere';
+import { setWaterBeside, waterBeside, waterIn, waterOwed } from './waterHere';
 import { vatStock } from './vatStock';
 
 const air = (held?: number): AirHere => ({
@@ -313,6 +313,28 @@ describe('the clone that the player is now', () => {
     const { co2, hydrogen } = readAtlas().den;
     expect([co2!.held, Math.round(hydrogen!.held)]).toEqual([12_000, 4000]);
     expect(waterOf(doc)).toMatchObject({ owes: 5 });
+  });
+
+  it('🪢 takes all of it from around the one vat, whatever there is elsewhere', async () => {
+    // The spa has gases of its own and a hose for water to the den, where the vat is; the far module has no hose at all, and plenty.
+    const hoses = [bareDoor('spa', 'den', 5), { id: 'hose-1', at: 6, ends: [{ room: 'spa', port: 0 }, { room: 'den', port: 1 }], carries: 'water', to: 1 }] as AtlasEntry['hoses'];
+    const stored = (den: Partial<PowerNews>): void => {
+      doc = enter();
+      packs.set('ssf-station-atlas', JSON.stringify({
+        spa: module('spa', FULL, { ...gas(word(20_000, 48_000), word(9000, 10_000)), hoses }, 'den'),
+        den: module('den', { ...FULL, vats: 1, ...den }, { ...gas(word(9_000, 48_000), word(3000, 10_000)), hoses: [...hoses!, bareDoor('den', 'far', 5)] }, 'spa', 'far'),
+        far: module('far', FULL, gas(word(40_000, 48_000), word(9500, 10_000)), 'den'),
+      }));
+      setWaterBeside(waterBeside(readAtlas(), 'spa'), waterOwed(readAtlas(), 'spa'));
+      airNow();
+    };
+    const gases = (): number[][] => ['spa', 'den', 'far'].map((id) => [Math.round(readAtlas()[id].co2!.held), Math.round(readAtlas()[id].hydrogen!.held)]);
+    stored({ water: { brought: 9, pools: [] } });
+    noteMelted('a', 3);
+    expect(await payForClone('spa', null)).toEqual({ ice: 5, co2: 8, hydrogen: 3000 });
+    expect(gases()).toEqual([[20_000, 9000], [1000, 0], [40_000, 9500]]);
+    // (Its own ice goes first, and the rest was the den's.)
+    expect(waterOf(doc)).toMatchObject({ owes: 2, lent: { den: 2 } });
   });
 
   it('comes back within ten minutes for nothing', async () => {

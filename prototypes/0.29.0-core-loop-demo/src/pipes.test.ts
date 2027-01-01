@@ -2,19 +2,26 @@
 import { describe, expect, it } from 'vitest';
 import type { HydrogenWord } from './hydrogen';
 import { bareDoor, type Carries, type HoseWord } from './hoseLine';
-import { pipedGroups, pipedWith, unpiped } from './pipes';
+import { isPiped, pipedGroups, pipedWith, storeOf, unpiped } from './pipes';
 import type { PowerNews } from './power';
 import { airAndPowerAt } from './stationAir';
 import type { AtlasDoor, AtlasEntry } from './stationAtlas';
 import { gridPowerAt } from './stationPower';
-import { owedToOthers, shareWater } from './water';
+import { owedToOthers, shareWater, type WaterNews } from './water';
 import { waterBeside, waterOwed } from './waterHere';
 
+const SMALL = { cols: 1, rows: 1 };
+
 const NOW = 1e12;
-const to = (targetRoomId: string, farDoor: string, ship = false): AtlasDoor => ({ targetRoomId, targetSeed: '', farDoor, ...(ship && { transient: true }) }) as AtlasDoor;
-const room = (roomId: string, doors: Record<string, AtlasDoor>, more: Partial<AtlasEntry> = {}): AtlasEntry => ({ roomId, name: roomId.toUpperCase(), doors, lastSeen: 1, ...more });
+const WALLS = { n: 'y-', s: 'y+', e: 'x+', w: 'x-' } as const;
+const to = (targetRoomId: string, farDoor: keyof typeof WALLS, ship = false): AtlasDoor => ({ targetRoomId, targetSeed: '', farDoor, ...(ship && { transient: true }) }) as AtlasDoor;
+const room = (roomId: string, doors: Partial<Record<keyof typeof WALLS, AtlasDoor>>, more: Partial<AtlasEntry> = {}): AtlasEntry => ({
+  roomId, name: roomId.toUpperCase(), lastSeen: 1, dims: SMALL, ...more,
+  doors: Object.fromEntries(Object.entries(doors).map(([id, door]) => [id, { ...door, wall: WALLS[id as keyof typeof WALLS], lateral: 0 }])),
+});
 const atlasOf = (...rooms: AtlasEntry[]): Record<string, AtlasEntry> => Object.fromEntries(rooms.map((r) => [r.roomId, r]));
-const hose = (a: string, b: string, carries: Carries = 'all', open = true, id = 'hose-1'): HoseWord => ({ id, at: 5, ends: [{ room: a, port: 0 }, { room: b, port: 1 }], carries, to: open ? 1 : null });
+const hose = (a: string, b: string, carries: Carries = 'all', open = true, ports = [0, 1]): HoseWord =>
+  ({ id: 'hose-1', at: 5, ends: [{ room: a, port: ports[0] }, { room: b, port: ports[1] }], carries, to: open ? 1 : null });
 
 /** lab, hub and den in a row, and a ship at the hub's dock. */
 const row = (words: Partial<Record<string, HoseWord[]>> = {}, more: Partial<Record<string, Partial<AtlasEntry>>> = {}): Record<string, AtlasEntry> => atlasOf(
@@ -25,6 +32,8 @@ const row = (words: Partial<Record<string, HoseWord[]>> = {}, more: Partial<Reco
 );
 const HULL = ['hub', 'lab', 'den'];
 const BARE = bareDoor('hub', 'lab', 9);
+/** Past the hub, from the den's near end to the lab's. */
+const ROUND = hose('den', 'lab', 'all', true, [0, 2]);
 
 describe('which modules have hoses between them', () => {
   it('are all that are joined for good, where nothing else is down: as in every station from before', () => {
@@ -41,9 +50,28 @@ describe('which modules have hoses between them', () => {
     const wet = row({ hub: [BARE], lab: [hose('lab', 'hub', 'water')] });
     expect([pipedGroups(wet, HULL, 'water').length, pipedGroups(wet, HULL, 'fuel').length, unpiped(wet, 'hub')]).toEqual([1, 2, [{ room: 'lab', lacks: ['fuel', 'carbondioxide'], shut: [] }]]);
     // (It can go to another module than the one next door, too.)
-    expect(pipedGroups(row({ hub: [BARE], lab: [hose('den', 'lab')] }), HULL, 'fuel')).toHaveLength(1);
+    expect(pipedGroups(row({ hub: [BARE], lab: [ROUND] }), HULL, 'fuel')).toHaveLength(1);
     // One that was taken off again is none.
     expect(pipedGroups(row({ hub: [BARE, hose('hub', 'lab')], lab: [{ id: 'hose-1', at: 6, off: true }] }), HULL, 'fuel')).toHaveLength(2);
+  });
+  it('not by one whose ends have come too far apart, as the module in between got longer', () => {
+    const at = (rows: number): Record<string, AtlasEntry> => row({ hub: [BARE], lab: [ROUND] }, { hub: { dims: { cols: 1, rows } } });
+    expect([1, 3, 1].map((rows) => pipedGroups(at(rows), HULL, 'fuel').length)).toEqual([1, 2, 1]);
+    expect(isPiped(at(3), 'lab', 'hub', 'fuel')).toBe(false);
+  });
+  it('as two of them can tell by what is down in either, or in records that are read', () => {
+    const fitted = hose('hub', 'lab');
+    expect([row(), row({ hub: [bareDoor('hub', 'den', 7)] })].map((atlas) => isPiped(atlas, 'hub', 'lab', 'fuel'))).toEqual([true, true]);
+    for (const at of ['hub', 'lab']) {
+      const words = [[BARE], [BARE, hose('hub', 'lab', 'all', false)], [BARE, hose('hub', 'lab', 'water')], [BARE, fitted]];
+      expect(words.map((all) => isPiped(row({ [at]: all }), 'lab', 'hub', 'fuel'))).toEqual([false, false, false, true]);
+    }
+    expect([isPiped(row(), 'lab', 'hub', 'fuel', [BARE]), isPiped(row({ lab: [BARE] }), 'lab', 'hub', 'fuel', [fitted])]).toEqual([false, true]);
+  });
+  it('and so which of the tanks are for a module', () => {
+    const [own, far] = ['hub', 'lab'].map((roomId) => ({ tanks: [{ roomId }] }));
+    const of = (atlas: Record<string, AtlasEntry>, from?: string): unknown => storeOf(atlas, 'fuel', from, own, [far]);
+    expect([of(row()), of(row({ hub: [BARE] }), 'lab'), of(row({ hub: [BARE] }), 'den'), of(row(), 'ship')]).toEqual([own, far, own, undefined]);
   });
 });
 
@@ -63,6 +91,22 @@ describe('what goes only there', () => {
     const of = (roomId: string, brought: number, owes = 0) => [{ roomId, water: { brought, owes, pools: [] } }];
     const groups = [of('a', 3), of('b', 0, 5), of('c', 4), of('d', 9)];
     expect(groups.map(([{ roomId }]) => owedToOthers(groups, roomId))).toEqual([3, 0, 2, 0]);
+  });
+  it('and what it took stays its own affair: ice that melts there later is for that module', () => {
+    const wet = (news: Partial<WaterNews>): Partial<AtlasEntry> => ({ power: { use: 0, make: 0, water: { brought: 0, pools: [], ...news } } as PowerNews });
+    const left = (lab: Partial<WaterNews>, hoses: HoseWord[] = [BARE]): number[] => {
+      const atlas = row({ hub: hoses }, { hub: wet({ brought: 10 }), lab: wet(lab), den: wet({}) });
+      return ['hub', 'lab'].map((id) => waterAt(atlas, id).left);
+    };
+    // A clone in the lab took 4 while the hose was open…
+    expect(left({ owes: 4, lent: { hub: 4 } }, [])).toEqual([6, 6]);
+    expect(left({ owes: 4, lent: { hub: 4 } })).toEqual([6, 0]);
+    // …and then somebody put 2, and 7 ice in.
+    expect(left({ owes: 2, lent: { hub: 4 } })).toEqual([6, 2]);
+    expect(left({ brought: 3, lent: { hub: 4 } })).toEqual([6, 7]);
+    expect(left({ brought: 3, lent: { hub: 4 } }, [])).toEqual([13, 13]);
+    // (A module that has left the station since has taken its water along.)
+    expect(left({ owes: 2, lent: { gone: 4 } })).toEqual([8, 0]);
   });
   it('is the CO₂, though the air is for all: scrubbers fill the tanks that hoses go to from them', () => {
     const air = (scrubs: number, hold: number): Partial<AtlasEntry> => ({ dims: { cols: 2, rows: 2 }, power: { use: 0, make: 0, co2Tank: hold, air: { builtIn: 2, oxygen: scrubs, scrubs, plants: 0, players: 0 } } });
