@@ -12003,12 +12003,16 @@ ${err.toString()}`);
     const driver = asNamed(who);
     return driver && isId3(lift) && isId3(at2) ? { who: driver, lift, at: at2, ...rode === true && { rode }, ...there === true && { there } } : null;
   }
+  function asFlew(value) {
+    const to = value?.to;
+    return isPlaceOnFloor(value) && isPlaceOnFloor(to) ? { x: value.x, z: value.z, to: { x: to.x, z: to.z } } : null;
+  }
   var isPlaceOnFloor = (value) => [value?.x, value?.z].every((one) => Number.isFinite(one) && Math.abs(one) < 200);
   function asCrateLabel(value) {
     const { by, at: at2, opens, berth, turn, to, pays, came, paid, left, co, holds, pile, fare, tag, flew, tray } = value ?? {};
     const [owner, sent] = [calledUpTo(co === true ? MAX_COMPANY : MAX_NAME, by), asSent(to)];
     if (!owner || !isTime3(at2)) return null;
-    const [pay, brought, got, boxed, rides, says] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid), asHolds(holds), asFare(fare), asTagWords(tag)];
+    const [pay, brought, got, boxed, rides, says, thrown] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid), asHolds(holds), asFare(fare), asTagWords(tag), asFlew(flew)];
     return {
       by: owner,
       at: at2,
@@ -12024,7 +12028,7 @@ ${err.toString()}`);
       ...pile === true && { pile },
       ...rides && { fare: rides },
       ...says && { tag: says },
-      ...isPlaceOnFloor(flew) && { flew: { x: flew.x, z: flew.z } },
+      ...thrown && { flew: thrown },
       ...typeof tray === "string" && tray.length <= 128 && { tray }
     };
   }
@@ -13854,9 +13858,10 @@ ${err.toString()}`);
     // refuses, because this panel is the only way back into EDIT ROOM.
     "wall-computer": true
   };
+  var asItIs = (id2, piece) => piece.kind === "gift-sack" && isPlane(id2) ? { ...piece, kind: "paper-plane" } : piece;
   function layoutIn(doc3) {
     const out = /* @__PURE__ */ new Map();
-    for (const [id2, value] of doc3.getMap("furniture").entries()) if (isFurnitureRecord(value)) out.set(id2, pieceOf(doc3, value));
+    for (const [id2, value] of doc3.getMap("furniture").entries()) if (isFurnitureRecord(value)) out.set(id2, asItIs(id2, pieceOf(doc3, value)));
     settleBays(out);
     return out;
   }
@@ -13867,7 +13872,7 @@ ${err.toString()}`);
   }
   function placedFurnitureIn(doc3, id2) {
     const value = doc3.getMap("furniture").get(id2);
-    return isFurnitureRecord(value) ? placeNow(doc3, value, pieceNow) : null;
+    return isFurnitureRecord(value) ? asItIs(id2, placeNow(doc3, value, pieceNow)) : null;
   }
 
   // src/robotDoc.ts
@@ -18816,8 +18821,7 @@ ${err.toString()}`);
     const stands = (id2, { berth = "" }) => {
       if (isShare(id2) || isPay(id2) || isSwap(id2) || isTill(id2) || isFare(id2) || isFax(id2)) return true;
       if (isDrawer(id2)) return turnAt(berth).id === id2 && hasBerth(berth, doc3);
-      const kind = placedFurnitureIn(doc3, isPiece(id2) ? id2 : bunkOf(berth))?.kind;
-      return kind === crateKind(id2) || isPlane(id2) && kind === "gift-sack";
+      return placedFurnitureIn(doc3, isPiece(id2) ? id2 : bunkOf(berth))?.kind === crateKind(id2);
     };
     const opens = (id2, label) => isDrawer(id2) ? [] : isShared(id2) ? asOpens(doc3.getMap("crates").get(`lets:${id2}`)) : label.opens;
     const deals = dealsIn(doc3);
