@@ -13,31 +13,52 @@ import { iceFuelOf, noteIceFuel } from './iceFuelDoc';
 import { buildRoomId } from './moduleBuildDoc';
 import { drawIce, drawnFor, meltedFor, packRoom, readPack, spendIce, splitFor, withPack, type SplitWater } from './orePack';
 import { cleanPower } from './power';
-import { atlasComponents, type AtlasEntry } from './stationAtlas';
-import { shareWater, type ModuleWater, type WaterHere } from './water';
+import { pipedGroups } from './pipes';
+import { atlasComponent, ownValue, type AtlasEntry } from './stationAtlas';
+import { lentBy, movedIn, owedToOthers, shareWater, type ModuleWater, type WaterHere } from './water';
 import { fuelledOf, meltedOf, noteFuelled, noteMelted, noteSown, noteTook, ownWater, tookOf, type OwnWater } from './waterDoc';
 
 let others: readonly ModuleWater[] = [];
-let last: { own: OwnWater; others: readonly ModuleWater[]; is: WaterHere } | null = null;
+let owed = 0;
+let moved: ReadonlyMap<string, number> = new Map();
+let last: { own: OwnWater; others: readonly ModuleWater[]; owed: number; moved: ReadonlyMap<string, number>; is: WaterHere } | null = null;
+
+const groupsOf = (atlas: Record<string, AtlasEntry>, roomId: string): ModuleWater[][] => pipedGroups(atlas, atlasComponent(atlas, roomId), 'water')
+  .map((group) => group.map((id) => ({ roomId: id, name: ownValue(atlas, id)?.name, water: cleanPower(ownValue(atlas, id)?.power)?.water ?? { brought: 0, pools: [] } })));
 
 /** What the station atlas has of the water of the modules that this one is
- *  joined to for good. A docked ship's is its own. */
-export function waterBeside(atlas: Record<string, AtlasEntry>, roomId: string): ModuleWater[] {
-  const hull = atlasComponents(atlas).find((rooms) => rooms.has(roomId)) ?? new Set<string>();
-  return [...hull].filter((id) => id !== roomId).sort()
-    .map((id) => ({ roomId: id, name: atlas[id]?.name, water: cleanPower(atlas[id]?.power)?.water ?? { brought: 0, pools: [] } }));
+ *  joined to for good, 🪢 and has hoses to. A docked ship's is its own. */
+export const waterBeside = (atlas: Record<string, AtlasEntry>, roomId: string): ModuleWater[] =>
+  (groupsOf(atlas, roomId).find((group) => group.some((one) => one.roomId === roomId)) ?? []).filter((one) => one.roomId !== roomId);
+
+/** …and how much of it is gone that others of the station took before, to which no
+ *  hose goes now (water.ts owedToOthers). */
+export const waterOwed = (atlas: Record<string, AtlasEntry>, roomId: string): number => owedToOthers(groupsOf(atlas, roomId), roomId);
+
+/** …and how much more or less of its own each module of the station has than it says (water.ts movedIn). */
+export const waterMoved = (atlas: Record<string, AtlasEntry>, roomId: string): Map<string, number> => movedIn(groupsOf(atlas, roomId).flat());
+
+/** 🪢 So much is taken out here, of what there is where hoses go to from that module: how much of it came from which
+ *  other one (water.ts lentBy). */
+export function lentHere(atlas: Record<string, AtlasEntry>, from: string, units: number): Record<string, number> {
+  const here = buildRoomId();
+  const groups = groupsOf(atlas, from);
+  const all = groups.flat().filter((one) => one.roomId !== here);
+  return lentBy([...all, { roomId: here, water: ownWater() }], new Set((groups.find((group) => group.some((one) => one.roomId === from)) ?? []).map((one) => one.roomId)), here, units);
 }
 
 /** …as last read; none out of a room. */
-export function setWaterBeside(next: readonly ModuleWater[]): void {
+export function setWaterBeside(next: readonly ModuleWater[], nextOwed = 0, nextMoved: ReadonlyMap<string, number> = new Map()): void {
   if (JSON.stringify(next) !== JSON.stringify(others)) others = next;
+  owed = nextOwed;
+  if (JSON.stringify([...nextMoved]) !== JSON.stringify([...moved])) moved = nextMoved;
 }
 
 export function waterHere(): WaterHere {
   const own = ownWater();
-  if (last?.own !== own || last.others !== others) {
+  if (last?.own !== own || last.others !== others || last.owed !== owed || last.moved !== moved) {
     const roomId = buildRoomId();
-    last = { own, others, is: shareWater([...others, { roomId, water: own }], roomId) };
+    last = { own, others, owed, moved, is: shareWater([...others, { roomId, water: own }], roomId, owed, moved) };
   }
   return last.is;
 }

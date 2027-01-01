@@ -9,8 +9,11 @@ vi.mock('./armsTab', () => ({ hasArms: () => true }));
 
 import { noCount } from './crates';
 import type { Fluid } from './gasCan';
-import { ann, enter, game, play, playTanks, rooms, stores } from './gasCanTestKit';
+import { ann, enter, game, passTo, play, playTanks, rooms, stores } from './gasCanTestKit';
+import type { Carries } from './hoseLine';
+import { noteHoses } from './hosesDoc';
 import { noOre } from './ore';
+import { harvestIntoAtlas } from './stationAtlas';
 import { tanksNews, tendTanks } from './tanksNews';
 import { noteFluidsIn } from './tanksTold';
 
@@ -68,6 +71,29 @@ it('tells a player, too, who never had anything in their pack', () => {
   tendTanks(true);
   down('Bo', { water: 10 });
   expect(tendTanks(true)).toEqual(came({ water: 10 }));
+});
+
+it('🪢 says nothing of what a hose pumps in, but does where one is open between two that have it all together', () => {
+  const hose = (carries: Carries, at: number): void => noteHoses(rooms.get('ferry')!.doc, [
+    { id: 'hose-1', at, by: ann, ends: [{ room: 'shuttle', port: 0 }, { room: 'ferry', port: 1 }], carries, to: 1 }]);
+  const doors = (on: boolean): void => {
+    for (const [id, far] of [['ferry', 'shuttle'], ['shuttle', 'ferry']]) harvestIntoAtlas({ roomId: id, name: id, doors: on ? [{ doorId: 'd', targetSeed: passTo(far), farDoor: 'd' }] : [] });
+  };
+  let all = 0;
+  const pour = () => {
+    down('Bo', { hydrogen: all += 10, oxygen: all, water: all });
+    return tendTanks(true);
+  };
+  tendTanks(true);
+  // A docked ship, from which it all comes bit by bit…
+  doors(false);
+  hose('all', 1);
+  expect(pour()).toBeNull();
+  // …and a module that is joined for good: that hose pumps nothing, so it was somebody with a can.
+  doors(true);
+  expect(pour()).toEqual(came({ hydrogen: 10, oxygen: 10, water: 10 }));
+  hose('fuel', 2);
+  expect(pour()).toEqual(came({ water: 10 }));
 });
 
 it('says how much of what it was', () => {

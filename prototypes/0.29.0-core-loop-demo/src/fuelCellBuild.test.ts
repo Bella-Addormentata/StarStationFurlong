@@ -39,7 +39,7 @@ afterEach(() => setGridHere(null));
 
 const grid = (hydrogen?: Partial<GridHydrogen>): GridPower => ({
   modules: [], use: 0, make: 0, shore: [], comes: 0, short: 0,
-  ...(hydrogen && { hydrogen: { held: 4200, hold: 10_000, gives: 0, most: 10_000, takes: 0, rate: 0, tanks: [], ...hydrogen } }),
+  ...(hydrogen && { hydrogen: { rooms: [], held: 4200, hold: 10_000, gives: 0, most: 10_000, takes: 0, rate: 0, tanks: [], ...hydrogen } }),
 });
 /** All its light together. */
 const glow = (): number => {

@@ -29,13 +29,14 @@ import type { DoorPairing } from './doorsDoc';
 import { ferryDoorsIn, moduleUnderWayIn, roomOf, routeRulesTanksIn } from './ferryDoc';
 import { FLUIDS, fluidOf, type Fluid } from './gasCan';
 import { tanksFor, type TanksFor } from './gasCanHere';
-import { buildRoomId } from './moduleBuildDoc';
+import { hoseNewsIn } from './hosesDoc';
+import { buildDoc, buildRoomId } from './moduleBuildDoc';
 import { noOre } from './ore';
 import { cratedAll, pour } from './orePack';
 import { PROPELLANTS, capacityOf } from './propellants';
 import { refoldFuel } from './shipDoc';
 import { shipTanks } from './shipTanks';
-import { isBerthDoor } from './stationAtlas';
+import { isBerthDoor, noteHosesInAtlas } from './stationAtlas';
 import { fluidsIn, noteFluidsIn, tanksThere, type TanksThere } from './tanksTold';
 
 /** What is sent: one of them, or ⛽ hydrogen and as much oxygen, which an engine burns together. */
@@ -93,6 +94,11 @@ export interface Sent {
   there: boolean;
 }
 
+/** 🪢 The station hears of the hoses on that module what its own records have: somebody may have shut one, or taken it off, a moment ago. */
+export function hearHoses(roomId: string, doc: Y.Doc | null): void {
+  if (doc) noteHosesInAtlas(roomId, hoseNewsIn(doc, roomId));
+}
+
 /** Send that over, `most` at most, as much as it comes to when it is this tab's turn. `may`: may the
  *  player take something out of the tanks here, asked then? */
 export async function sendOver(what: Flow, most: number, far: FarSide, may: () => boolean): Promise<Sent | 'coming' | 'unsaved'> {
@@ -101,6 +107,7 @@ export async function sendOver(what: Flow, most: number, far: FarSide, may: () =
     settleCo2();
     const [room, doc] = [buildRoomId(), far.doc()];
     const beyond = doc && tanksBeyond(far, doc);
+    for (const [id, of] of [[room, buildDoc()], [far.roomId, doc]] as const) hearHoses(id, of);
     // (Of a room with no name it could never be told whose tanks it was out of.)
     if (!doc || !beyond || !may() || room === '' || far.roomId === '' || far.roomId === room) return null;
     const units = Math.floor(Math.min(most, sendable(what, partsOf(what).map(tanksFor), beyond.tanks)));

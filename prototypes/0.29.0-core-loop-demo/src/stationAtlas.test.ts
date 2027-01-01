@@ -12,7 +12,7 @@ import {
   atlasComponent, atlasLayout, atlasPoses, berthsIn, bindStationAtlasDoc, compareAtlasRecency, harvestIntoAtlas, joinedDoorsOf, moduleOnDoor, moduleOverlapAt, notePowerInAtlas,
   modulesOverlap, pushAtlasToDoc, readAtlas, roomIdFromSeed, seedAtlasDefaults, withSharedAtlasOf,
 } from './stationAtlas';
-import type { BundledAtlasEntry } from './stationAtlas';
+import type { AtlasDoor, BundledAtlasEntry } from './stationAtlas';
 import type { HullPanel } from './hullPanel';
 import type { HullTank } from './hullTank';
 import type { BuildNews } from './moduleBuildNews';
@@ -242,6 +242,34 @@ describe('📐 modules of any size', () => {
     };
     expect(elsewhere(published)).toEqual(LONG);
     expect(elsewhere({ ...published, doors: { north: { ...published.doors.north, farDims: { cols: 1e9, rows: 1 } } } })).toBeUndefined();
+  });
+
+  it('stand as their own door says: what was known of the far end goes with the module that it was of', () => {
+    const at = (to: string, more: object, updatedAt: number) => ({ roomId: 'module-far', name: 'FAR', doors: { north: { targetRoomId: to, ...more } }, updatedAt });
+    for (const read of [
+      (value: object): AtlasDoor => {
+        const peer = new Y.Doc();
+        peer.getMap('atlas').set('module-far', value);
+        bindStationAtlasDoc(peer, { roomId: 'module-other', isPassagePublic: () => false });
+        return readAtlas()['module-far'].doors.north;
+      },
+      (value: object): AtlasDoor => {
+        const peer = new Y.Doc();
+        peer.getMap('atlas').set('module-far', value);
+        return withSharedAtlasOf(peer, readAtlas(), 'module-far')['module-far'].doors.north;
+      },
+    ]) {
+      store.clear();
+      const whole = { wall: 'y-', lateral: 1, farWall: 'x+', farLateral: 2 };
+      const peer = new Y.Doc();
+      peer.getMap('atlas').set('module-far', at('module-b', whole, 10));
+      bindStationAtlasDoc(peer, { roomId: 'module-other', isPassagePublic: () => false });
+      // An older game says it without any of that…
+      expect(read(at('module-b', {}, 20))).toMatchObject(whole);
+      // …and the door leads somewhere else by now.
+      const moved = read(at('module-c', {}, 30));
+      expect([moved.wall, moved.lateral, moved.farWall, moved.farLateral]).toEqual(['y-', 1, undefined, undefined]);
+    }
   });
 
   it('are in the way of a new one by their true size', () => {

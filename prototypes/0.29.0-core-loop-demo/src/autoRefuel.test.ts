@@ -23,6 +23,8 @@ import { tanksFor } from './gasCanHere';
 import { ann, bo, build, dockIn, each, enter, game, passTo, piece, play, playTanks, rooms } from './gasCanTestKit';
 import type { GateRoom } from './gateLink';
 import { sendOver } from './hoseHere';
+import { bareDoor } from './hoseLine';
+import { noteHoses } from './hosesDoc';
 import { noteIceFuel } from './iceFuelDoc';
 import { noOre } from './ore';
 import { PROPELLANTS, ofEach } from './propellants';
@@ -311,6 +313,111 @@ describe('the station', () => {
     expect(each()).toEqual([550, 550]);
     goTo('lodge');
     expect(each()).toEqual([700, 700]);
+  });
+
+  it('🪢 gives none out of a module that no hose goes to yet, until one does', async () => {
+    moduleOf(ann, 'gate', 2, 150);
+    moduleOf(ann, 'depot', 9, 700);
+    look('depot');
+    look('gate');
+    const doors = [{ doorId: 'd:depot', targetSeed: passTo('depot'), farDoor: 'd:gate' }];
+    const none = bareDoor('gate', 'depot', 5);
+    // (It is down in the gate's own records as well, for whoever has never heard of the other.)
+    writeDoorRecordTo(docOf('gate'), 'd:depot', buildDoorPairing(passTo('depot'), { farDoor: 'd:gate' }));
+    noteHoses(docOf('gate'), [none]);
+    harvestIntoAtlas({ roomId: 'gate', name: 'gate', doors, hoses: [none] });
+    switchOn('gate', 'south');
+    goTo('ship');
+    dock(500);
+    await seconds(8);
+    expect([fuel(), line.calls]).toEqual([150, ['gate']]);
+    const hose = { id: 'hose-1', at: 9, by: ann, ends: [{ room: 'gate', port: 0 }, { room: 'depot', port: 1 }], carries: 'all', to: 0 } as const;
+    noteHoses(docOf('gate'), [hose]);
+    harvestIntoAtlas({ roomId: 'gate', name: 'gate', doors, hoses: [none, hose] });
+    dock(900);
+    await seconds(8);
+    expect([fuel(), line.calls.includes('depot')]).toEqual([300, true]);
+  });
+
+  it('🪢 finds out over there that no hose goes to a module, or none any more', async () => {
+    moduleOf(ann, 'gate', 2, 150);
+    moduleOf(ann, 'depot', 9, 700);
+    look('depot');
+    look('gate');
+    join('gate', 'depot');
+    switchOn('gate', 'south');
+    // Only the records of the one that was built by hand have it.
+    const none = bareDoor('gate', 'depot', 5);
+    noteHoses(docOf('depot'), [none]);
+    goTo('ship');
+    dock(500);
+    await seconds(8);
+    expect([fuel(), line.calls]).toEqual([150, ['gate', 'depot']]);
+    // There is one, and somebody shuts it as the ship waits for the second one's line.
+    const hose = { id: 'hose-1', at: 9, by: ann, ends: [{ room: 'gate', port: 0 }, { room: 'depot', port: 1 }], carries: 'all' } as const;
+    for (const id of ['gate', 'depot']) noteHoses(docOf(id), [none, { ...hose, to: 0 }]);
+    line.mute.add('depot');
+    Object.assign(line, { calls: [] });
+    dock(900);
+    await seconds(4);
+    expect([fuel(), line.calls]).toEqual([150, ['gate', 'depot']]);
+    noteHoses(docOf('depot'), [{ ...hose, at: 10, to: null }]);
+    line.mute.clear();
+    await seconds(4);
+    expect([fuel(), line.wanted]).toEqual([150, []]);
+  });
+
+  it('🪢 gets none through a module in between whose hose was shut after it gave', async () => {
+    moduleOf(ann, 'gate', 2, 150);
+    moduleOf(ann, 'depot', 2, 150);
+    moduleOf(ann, 'cellar', 9, 700);
+    for (const id of ['cellar', 'depot', 'gate']) look(id);
+    const on = (id: string, ...to: string[]) => harvestIntoAtlas({ roomId: id, name: id, doors: to.map((one) => ({ doorId: `d:${one}`, targetSeed: passTo(one), farDoor: `d:${id}` })) });
+    on('gate', 'depot');
+    on('depot', 'gate', 'cellar');
+    on('cellar', 'depot');
+    switchOn('gate', 'south');
+    const none = bareDoor('gate', 'depot', 5);
+    const hose = { id: 'hose-1', at: 9, by: ann, ends: [{ room: 'gate', port: 0 }, { room: 'depot', port: 1 }], carries: 'all' } as const;
+    for (const id of ['gate', 'depot']) noteHoses(docOf(id), [none, { ...hose, to: 0 }]);
+    goTo('ship');
+    writeFuelLevel(0, 300);
+    line.mute.add('cellar');
+    dock(500);
+    await seconds(5);
+    const was = fuel();
+    expect([was < 300, line.calls]).toEqual([true, expect.arrayContaining(['gate', 'depot', 'cellar'])]);
+    // (Only the one in between has heard of that.)
+    noteHoses(docOf('depot'), [{ ...hose, at: 10, to: null }]);
+    line.mute.clear();
+    await seconds(5);
+    expect([fuel(), line.wanted]).toEqual([was, []]);
+  });
+
+  it('🪢 gets to a module whichever way hoses go there still, also where only the modules know of each other', async () => {
+    for (const id of ['gate', 'attic', 'depot']) moduleOf(ann, id, 2, 150);
+    moduleOf(ann, 'cellar', 9, 700);
+    const none = bareDoor('gate', 'attic', 5);
+    const hose = { id: 'hose-1', at: 9, by: ann, ends: [{ room: 'gate', port: 0 }, { room: 'attic', port: 1 }], carries: 'all' } as const;
+    // The cellar is behind the attic, and behind the depot.
+    for (const [one, other] of [['gate', 'attic'], ['gate', 'depot'], ['attic', 'cellar'], ['depot', 'cellar']]) {
+      for (const [id, to] of [[one, other], [other, one]]) writeDoorRecordTo(docOf(id), `d:${to}`, buildDoorPairing(passTo(to), { farDoor: `d:${id}` }));
+    }
+    for (const id of ['cellar', 'attic', 'depot', 'gate']) look(id);
+    for (const id of ['gate', 'attic']) noteHoses(docOf(id), [none, { ...hose, to: 0 }]);
+    switchOn('gate', 'south');
+    goTo('ship');
+    passes = false;
+    writeFuelLevel(0, 300);
+    line.mute.add('cellar');
+    dock(500);
+    await seconds(8);
+    const was = fuel();
+    expect([was < 300, line.wanted[0].roomId]).toEqual([true, 'cellar']);
+    noteHoses(docOf('attic'), [{ ...hose, at: 10, to: null }]);
+    line.mute.clear();
+    await seconds(5);
+    expect([fuel(), line.wanted]).toEqual([300, []]);
   });
 
   it('is done with where none of its modules has any, though some don’t answer', async () => {

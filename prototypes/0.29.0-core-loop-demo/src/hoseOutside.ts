@@ -4,8 +4,10 @@
  *
  * At the hatch they take one out of a crate in the airlock. The free ports on all hulls glow green then: they click one end of it on to one, fly
  * over to another module, with the hose behind them, and click the other end on there. Then it is worked by its parts, at either end: the red wheel
- * of the valve lets something through, out of that module, or shuts it again; the collar sets what that is; and the nut takes the hose off. H does
- * what comes next with it, too, for whoever has no mouse.
+ * of the valve lets fuel, water and CO₂ through, out of that module, or shuts it again; the collar sets it to only one of them; and the nut takes the
+ * hose off. H does what comes next with it, too, for whoever has no mouse.
+ *
+ * 🔗 A module that players built all by hand has none to the next one until they fit it so (pipes.ts): then the two have water and CO₂ together.
  *
  * As with the parts of a module (fitOutside.ts), a hose stays in its crate as far as the records go until both of its ends are on (hosesHere.ts); and
  * one that they take off is in a crate at once. So nothing is ever lost out there, whatever comes in between.
@@ -20,14 +22,16 @@ import type { Fluid } from './gasCan';
 import { pushWith, type FitSaid } from './handFitting';
 import { partsOf } from './hoseHere';
 import { HOSE_TUBE, HosesLook, partAt, type HosePart } from './hoseLook';
-import { HOSE_REACH, carriesInfo, endKey, heldBack, hoseNews, nextCarried, reaches, sameEnd, tipOf, type Carries, type HoseEnd, type HoseOn, type PortAt } from './hoseLine';
-import { hoseRecordsIn } from './hosesDoc';
+import { HOSE_REACH, PIPED, carriesInfo, endKey, heldBack, hoseNews, kindsOf, nextCarried, pumped, reaches, sameEnd, tipOf, type HoseEnd, type HoseOn, type Piped, type PortAt } from './hoseLine';
+import { hoseNewsIn, hoseRecordsIn } from './hosesDoc';
 import { agreeOn, fitHose, hosesToTake, setHose, takeHoseOff, type HoseRoom, type NotHosed } from './hosesHere';
-import { hoseModules, hosesAround, isOnBoth, keepsTo, spotsAt, type HoseModule, type SpotOf } from './hoseSpots';
+import { hoseModules, hosesAround, isJoined, isOnBoth, keepsTo, spotsAt, type HoseModule, type SpotOf } from './hoseSpots';
+import { listed } from './ore';
+import { unpiped } from './pipes';
 import { RopeLook } from './ropeLook';
 import type { SiteRooms } from './siteRooms';
 import type { V3 } from './spacewalk';
-import { noteHosesInAtlas } from './stationAtlas';
+import { noteHosesInAtlas, readAtlas } from './stationAtlas';
 import { co2ToSpare, tanksThere, toSpare, waterToSpare } from './tanksTold';
 
 /** They reach a port from so far, m. */
@@ -70,7 +74,7 @@ export interface HoseTarget { end: HoseEnd; part: HosePart | 'port' }
 export interface HoseWords { name: string; state: string; rows: ReadonlyArray<readonly [string, string]> }
 
 /** How much of it a module could let out, as its records have it. */
-function toGive(doc: Y.Doc, carries: Carries): number {
+function toGive(doc: Y.Doc, carries: Piped): number {
   if (!tanksThere(doc)) return Infinity;
   return carries === 'water' ? waterToSpare(doc) : carries === 'carbondioxide' ? co2ToSpare(doc) : Math.min(...Object.values(toSpare(doc)));
 }
@@ -84,7 +88,6 @@ const WHY: Readonly<Record<NotHosed, string>> = {
   'not yours': 'Only who may edit one of the two modules can do that.',
   gone: 'Somebody has taken it off already.',
   open: 'Shut the valve first: the collar only turns while nothing goes through.',
-  shared: 'These two are joined for good: they have that in common as it is.',
   back: 'Another hose brings the same back from there. Shut that one first.',
   many: 'There are too many crates in the airlock to put it into one. It stays on.',
   'no floor': 'No crate of yours in the airlock has room for it, and there is no place for a new one. It stays on.',
@@ -100,6 +103,8 @@ export class HoseOutside {
   private hoses: HoseOn[] = [];
   /** The one that they have with them: the crate that it is in by the records, and the port that its one end is on. */
   private hand: { crate: string; from?: HoseEnd } | null = null;
+  /** The modules that are joined for good and have none between them yet, two by two. */
+  private bare: Array<readonly [string, string, boolean]> = [];
   private readonly lines = new Map<string, { from: string; look: RopeLook }>();
   private readonly read = new Map<string, string>();
   private lookIn = 0;
@@ -138,7 +143,7 @@ export class HoseOutside {
     const rooms = this.rooms();
     let isNew = false;
     for (const { room, doc } of rooms) {
-      const news = hoseNews(hoseRecordsIn(doc));
+      const news = hoseNewsIn(doc, room);
       const is = JSON.stringify(news);
       if (this.read.get(room) === is) continue;
       this.read.set(room, is);
@@ -149,6 +154,8 @@ export class HoseOutside {
     if (isNew) rooms.forEach((a, i) => rooms.slice(i + 1).forEach((b) => agreeOn(a, b)));
     this.hoses = hosesAround(this.modules, rooms.map(({ doc }) => hoseNews(hoseRecordsIn(doc))));
     this.looks.show(this.hoses);
+    const atlas = readAtlas();
+    this.bare = this.modules.flatMap(({ room }) => unpiped(atlas, room).flatMap(({ room: to, lacks, shut }) => (lacks.length === PIPED.length && room < to && this.modules.some((one) => one.room === to) ? [[room, to, shut.length > 0] as const] : [])));
     if (this.hand && !this.isAtIt && hosesToTake().length === 0) {
       this.drop();
       this.deps.say(WHY.none);
@@ -264,7 +271,9 @@ export class HoseOutside {
       return this.tell();
     }
     this.hand = null;
-    deps.say('✅ The hose is on. The red wheel at either end lets fuel out of the module there, into the other one. The collar sets something else to go through.', 10_000);
+    deps.say(isJoined(from.room, end.room)
+      ? '✅ The hose is on, and still shut. Turn the red wheel at either end: then the two have water and CO₂ together, and ships that fill up get fuel out of both.'
+      : '✅ The hose is on, and still shut. The red wheel at either end lets fuel, water and CO₂ out of the module there, into the other one. The collar sets it to only one of them.', 10_000);
     this.tell();
   }
 
@@ -307,15 +316,25 @@ export class HoseOutside {
   }
   private openWords({ ends, carries }: HoseOn, to: 0 | 1, rooms: readonly HoseRoom[]): string {
     const [from, into] = [ends[to === 0 ? 1 : 0].room, ends[to].room];
-    const { name } = carriesInfo(carries);
-    const lacks = [from, into].find((room) => rooms.some((one) => one.room === room && this.tank(one, partsOf(carries)) === null));
-    if (lacks !== undefined) return `It is open, but ${this.name(lacks)} has no tank for ${name}.`;
-    const source = rooms.find(({ room }) => room === from);
-    if (source && toGive(source.doc, carries) < 1) {
-      const stays = carries === 'fuel' ? ': the last 100 stay there, and so does fuel it got for free' : '';
-      return `It is open, but ${this.name(from)} has no ${name} to spare${stays}. The wheel at the other end sends it the other way.`;
+    const [a, b] = [this.name(from), this.name(into)];
+    const goes = pumped(carries, isJoined(from, into));
+    if (goes.length === 0) {
+      return `Open: ${[...carries === 'fuel' ? [] : [`${a} and ${b} have ${carries === 'all' ? 'water and CO₂' : carriesInfo(carries).name} together now`], ...carries === 'all' ? ['ships that fill up get fuel out of both'] : []].join(', and ')}.`;
     }
-    return `Open: ${name} goes from ${this.name(from)} to ${this.name(into)} by itself, for as long as somebody is in one of the two.`;
+    const nameOf = (kinds: readonly Piped[]): string => listed(kinds.map((kind) => carriesInfo(kind).name));
+    const hasTank = (kind: Piped) => (room: string): boolean => !rooms.some((one) => one.room === room && this.tank(one, partsOf(kind)) === null);
+    const fits = goes.filter((kind) => [from, into].every(hasTank(kind)));
+    if (fits.length === 0) {
+      const lacks = [from, into].find((room) => !goes.some((kind) => hasTank(kind)(room)));
+      return lacks === undefined ? 'It is open, but the two have no tanks for the same things.' : `It is open, but ${this.name(lacks)} has no tank for ${goes.length > 1 ? 'any of it' : nameOf(goes)}.`;
+    }
+    const source = rooms.find(({ room }) => room === from);
+    const some = fits.filter((kind) => !source || toGive(source.doc, kind) >= 1);
+    if (some.length === 0) {
+      const stays = fits.includes('fuel') ? ': the last 100 fuel stay there, and so does fuel it got for free' : '';
+      return `It is open, but ${a} has no ${nameOf(fits).replace(' and ', ' or ')} to spare${stays}. The wheel at the other end sends it the other way.`;
+    }
+    return `Open: ${nameOf(some)} ${some.length > 1 ? 'go' : 'goes'} from ${a} to ${b} ${some.length > 1 ? 'by themselves' : 'by itself'}, for as long as somebody is in one of the two.`;
   }
   private async setCollar(hose: HoseOn): Promise<void> {
     const rooms = this.some(hose);
@@ -382,7 +401,9 @@ export class HoseOutside {
     const { icon, name } = carriesInfo(hose.carries);
     if (at.part === 'nut') return 'The nut. Click to take the hose off.';
     if (at.part === 'collar') return hose.to === null ? `The collar is set to ${icon} ${name}. Click for ${carriesInfo(nextCarried(hose.carries)).name}.` : `${icon} It carries ${name}. ${WHY.open}`;
-    return hose.to === null ? `The valve is shut. Click to let ${name} out of ${this.name(at.end.room)}.` : 'The valve is open. Click to shut it.';
+    if (hose.to !== null) return 'The valve is open. Click to shut it.';
+    const isFor = pumped(hose.carries, isJoined(hose.ends[0].room, hose.ends[1].room)).length === 0;
+    return `The valve is shut. Click to ${isFor ? 'open it' : `let ${name} out of ${this.name(at.end.room)}`}.`;
   }
 
   /** They click on it. */
@@ -456,29 +477,39 @@ export class HoseOutside {
     return all.length < parts.length ? null : { has: Math.min(...all.map(({ has }) => has)), holds: Math.min(...all.map(({ holds }) => holds)) };
   }
 
-  /** How the one in their paws stands, or the one that they are near. */
+  /** …in a few words. */
+  private tankWords(one: HoseRoom | undefined, kinds: readonly Piped[]): string {
+    const all = kinds.map((kind) => [kind, one ? this.tank(one, partsOf(kind)) : undefined] as const);
+    if (all.every(([, tank]) => tank === null)) return 'NO TANK';
+    if (all.some(([, tank]) => tank === undefined || Number.isNaN(tank?.has))) return '…';
+    return all.length === 1 ? `${all[0][1]!.has} OF ${all[0][1]!.holds}` : all.flatMap(([kind, tank]) => (tank ? [`${carriesInfo(kind).icon} ${tank.has}`] : [])).join(' ');
+  }
+
+  /** How the one in their paws stands, or the one that they are near, or that there is none where there should be. */
   words(): HoseWords | null {
     const { hand } = this;
+    const lacking = this.bare.slice(0, 2).map(([a, b, isShut]) => [`${this.name(a)} ↔ ${this.name(b)}`, isShut ? 'SHUT' : 'NO HOSE'] as const);
     if (hand) {
       const from = hand.from && this.spot(hand.from);
-      if (!from) return { name: '🪢 A HOSE', state: 'IN YOUR PAWS', rows: [] };
+      if (!from) return { name: '🪢 A HOSE', state: 'IN YOUR PAWS', rows: lacking };
       return { name: '🪢 A HOSE', state: `${Math.round(vec(tipOf(from)).distanceTo(vec(this.deps.me().at)))} OF ${HOSE_REACH} m`, rows: [['ONE END IS ON', this.name(hand.from!.room)]] };
     }
     const [near] = this.fitted();
-    if (!near || near.far > NEAR) return null;
+    if (!near || near.far > NEAR) {
+      const isNear = this.ports().some(({ end, far }) => far <= NEAR && this.bare.some(([a, b]) => a === end.room || b === end.room));
+      return isNear ? { name: '🪢 NO WATER, FUEL OR CO₂', state: '', rows: lacking } : null;
+    }
     const { hose } = near;
     const { icon, name } = carriesInfo(hose.carries);
-    if (!isOnBoth(hose, this.spot)) return { name: `🪢 ${icon} ${name.toUpperCase()}`, state: 'HANGS HERE', rows: [['ITS OTHER END IS NOT NEAR', '']] };
+    const title = hose.carries === 'all' ? '🪢 A HOSE' : `🪢 ${icon} ${name.toUpperCase()}`;
+    if (!isOnBoth(hose, this.spot)) return { name: title, state: 'HANGS HERE', rows: [['ITS OTHER END IS NOT NEAR', '']] };
     this.deps.rooms.call(hose.ends.map(({ room }) => room));
     const rooms = this.rooms();
-    const row = ({ room }: HoseEnd): readonly [string, string] => {
-      const one = rooms.find((is) => is.room === room);
-      const tank = one ? this.tank(one, partsOf(hose.carries)) : undefined;
-      return [this.name(room), tank === null ? 'NO TANK' : tank === undefined || Number.isNaN(tank.has) ? '…' : `${tank.has} OF ${tank.holds}`];
-    };
-    const { to } = hose;
-    const [a, b] = to === 0 ? [hose.ends[1], hose.ends[0]] : hose.ends;
-    return { name: `🪢 ${icon} ${name.toUpperCase()}`, state: to === null ? 'SHUT' : 'OPEN', rows: [row(a), [to === null ? '✕' : '▼', ''], row(b)] };
+    const row = ({ room }: HoseEnd): readonly [string, string] => [this.name(room), this.tankWords(rooms.find((is) => is.room === room), kindsOf(hose.carries))];
+    const { to, ends } = hose;
+    const [a, b] = to === 0 ? [ends[1], ends[0]] : ends;
+    const isFor = pumped(hose.carries, isJoined(a.room, b.room)).length === 0 ? '▲▼ FOR BOTH' : '▼';
+    return { name: title, state: to === null ? 'SHUT' : 'OPEN', rows: [row(a), [to === null ? '✕' : isFor, ''], row(b)] };
   }
 
   dispose(): void {

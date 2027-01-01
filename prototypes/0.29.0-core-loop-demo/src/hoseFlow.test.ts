@@ -191,6 +191,19 @@ describe('water and CO₂', () => {
     await through('carbondioxide');
     expect(beyond('ferry', 'carbondioxide')).toBe(5);
   });
+  it('🪢 all go at once through one that carries all three, as far as there is room for each', async () => {
+    await through('all');
+    expect(['water', 'carbondioxide'].map((kind) => beyond('ferry', kind))).toEqual([5, 5]);
+    await seconds(EVERY_MS / 1000, one);
+    expect(['water', 'carbondioxide', 'hydrogen'].map((kind) => beyond('ferry', kind))).toEqual([10, 10, beyond('ferry', 'oxygen')]);
+  });
+  it('stay where the two are joined for good, and so does the fuel: a hose for all three pumps nothing there', async () => {
+    await through('all');
+    const fuel = beyond('ferry', 'hydrogen');
+    stand(true);
+    await seconds(60, one);
+    expect(['water', 'carbondioxide', 'hydrogen'].map((kind) => beyond('ferry', kind))).toEqual([5, 5, fuel]);
+  });
   it('stay where the two are joined for good, as it is the same there', async () => {
     await through('water');
     stand(true);

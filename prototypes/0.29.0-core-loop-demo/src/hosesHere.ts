@@ -23,7 +23,7 @@ import { letIn } from './companyBooks';
 import { goesTo } from './freight';
 import { partsToTake } from './handFitHere';
 import { hoseRecordsIn, hosesOn, noteHoses } from './hosesDoc';
-import { isOff, sameEnd, type Carries, type Hose, type HoseEnd, type HoseRecord } from './hoseLine';
+import { doorHoseId, isOff, pumped, sameEnd, type Carries, type Hose, type HoseEnd, type HoseRecord } from './hoseLine';
 import { isJoined } from './hoseSpots';
 import { getIdentityPub } from './keypair';
 import { buildDoc, buildRoomId } from './moduleBuildDoc';
@@ -50,11 +50,10 @@ export interface HoseRoom {
  *  - `not yours`: they may edit neither module, or not the one that something would flow out of;
  *  - `gone`: somebody took it off already;
  *  - `open`: what goes through it is set while it is shut;
- *  - `shared`: the two modules have that together anyway;
  *  - `back`: another hose brings the same back;
  *  - `many`, `no floor`: there is no crate for it, and no place for one;
  *  - `unsaved`: their pack can't be kept. */
-export type NotHosed = 'coming' | 'none' | 'taken' | 'not yours' | 'gone' | 'open' | 'shared' | 'back' | 'many' | 'no floor' | 'unsaved';
+export type NotHosed = 'coming' | 'none' | 'taken' | 'not yours' | 'gone' | 'open' | 'back' | 'many' | 'no floor' | 'unsaved';
 
 /** The hoses that they could take along, out of the crates here. */
 export const hosesToTake = (): string[] => crates().flatMap((crate) => Array.from({ length: partsToTake(crate, 'hose') }, () => crate.id));
@@ -92,7 +91,7 @@ function nowOn({ id }: Pick<Hose, 'id'>, rooms: readonly HoseRoom[]): Hose | nul
   return said.map((one) => one as Hose).sort((a, b) => b.at - a.at)[0];
 }
 
-/** Fit one out of that crate here between two ports: shut, with fuel. What it is by then, or why there is none. */
+/** Fit one out of that crate here between two ports: shut, for all three. What it is by then, or why there is none. */
 export async function fitHose(crate: string, ends: readonly [HoseEnd, HoseEnd], rooms: readonly [HoseRoom, HoseRoom], now = Date.now()): Promise<Hose | NotHosed> {
   return inTurn((): Hose | NotHosed => {
     if (buildRoomId() === '') return 'coming';
@@ -102,7 +101,7 @@ export async function fitHose(crate: string, ends: readonly [HoseEnd, HoseEnd], 
     const legs = partsToTake(from, 'hose') > 0 ? outOfCrates([from!], A_HOSE) : null;
     if (!legs) return 'none';
     // (In order of when they were fitted, by their names.)
-    const hose: Hose = { id: `hose-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`, at: now, ends, carries: 'fuel', to: null, by: me() };
+    const hose: Hose = { id: `hose-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`, at: now, ends, carries: 'all', to: null, by: me() };
     return write(hose, [ends[0].room, ends[1].room], rooms, legs[0], () => tookOut(legs)) ? hose : 'unsaved';
   });
 }
@@ -146,8 +145,9 @@ export async function setHose(hose: Pick<Hose, 'id'>, set: { to: 0 | 1 | null } 
       const [from, to] = [is.ends[set.to === 0 ? 1 : 0].room, is.ends[set.to].room];
       const source = rooms.find(({ room }) => room === from);
       if (!source || !mayEdit(source)) return 'not yours';
-      if (is.carries !== 'fuel' && isJoined(from, to)) return 'shared';
-      const brings = (one: Hose): boolean => one.id !== is.id && one.to !== null && one.carries === is.carries && one.ends[one.to].room === from && one.ends[one.to === 0 ? 1 : 0].room === to;
+      const goes = pumped(is.carries, isJoined(from, to));
+      const brings = (one: Hose): boolean => one.id !== is.id && one.to !== null && one.ends[one.to].room === from && one.ends[one.to === 0 ? 1 : 0].room === to
+        && pumped(one.carries, isJoined(from, to)).some((kind) => goes.includes(kind));
       if (hosesOn(from, source.doc).some(brings)) return 'back';
     }
     return write({ ...is, ...set, at: after(is.at, now) }, [is.ends[0].room, is.ends[1].room], rooms) ? null : 'unsaved';
@@ -160,9 +160,10 @@ export function settleHoses(room: string, doc: Y.Doc): void {
 }
 /** Two modules that can both be read say the same of the hoses between them: what was said last. */
 export function agreeOn(a: HoseRoom, b: HoseRoom): void {
+  const along = doorHoseId(a.room, b.room);
   for (const [from, to] of [[a, b], [b, a]] as const) {
     const has = new Set(hoseRecordsIn(to.doc).map(({ id }) => id));
-    const news = hoseRecordsIn(from.doc).filter((one) => (isOff(one) ? has.has(one.id) : one.ends.some(({ room }) => room === to.room)));
+    const news = hoseRecordsIn(from.doc).filter((one) => (isOff(one) ? has.has(one.id) || one.id === along : one.ends.some(({ room }) => room === to.room)));
     const note = (doc: Y.Doc): void => noteHoses(doc, news);
     if (!to.tell) note(to.doc);
     else if (needs(to.doc, news)) to.tell(note);
