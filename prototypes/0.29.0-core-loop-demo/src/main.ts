@@ -737,6 +737,8 @@ import { gridHere, setGridHere } from "./powerState";
 import { PLAYERS_TOLD_EVERY_MS, playersSaid } from "./air";
 import { countPlayers, leaveAir, onlyStay, playersHere, setAirHere, setAirLook } from "./airState";
 import { SNACK_S, type Eating, type SnackKind } from "./snack";
+import { handedInWords } from "./ticketPanel";
+import { SAID_MS, handedIn, hearOfTickets, type HandedIn } from "./ticketsHere";
 import { airAndPowerAt } from "./stationAir";
 import { co2ToTell, settleCo2 } from "./co2Here";
 import { hydrogenToTell } from "./hydrogenHere";
@@ -3509,6 +3511,7 @@ function tellWhatIsNew(): void {
   tendMachining(beside);
   tendPiles();
   tendPosters(edits);
+  for (const { who, ticket } of hearOfTickets(ticketsSaid())) tellNews([{ says: handedInWords(who, ticket) }]);
   tendOwnSuit();
   tendLoads(beside);
   const news = [
@@ -8083,6 +8086,8 @@ interface PlayerEntry {
   phone?: boolean;
   /** 🍅 What the fox is eating, while it does (snack.ts). */
   snack?: Eating;
+  /** 🎟️ They just handed in a ticket (ticketsHere.ts). */
+  ticket?: HandedIn;
   /** ✋ What the fox has in its arms (arms.ts). */
   arms?: Held;
   /** 🧵 The spool of yarn or roll of fabric in its paws, if it has nothing in its arms (spoolHere.ts). */
@@ -8253,6 +8258,7 @@ function updateLocalPlayerEntry(): void {
   const savedLook = loadSavedLook();
   const held = arms?.shown();
   const pack = ownPack();
+  const ticket = handedIn();
   const entry: PlayerEntry = {
     name,
     joinedAt: typeof prev?.joinedAt === "number" ? prev.joinedAt : Date.now(),
@@ -8265,6 +8271,7 @@ function updateLocalPlayerEntry(): void {
     ...(savedLook ? { look: savedLook } : {}),
     ...(onPhoneCall ? { phone: true } : {}),
     ...(eating ? { snack: eating.snack } : {}),
+    ...(ticket ? { ticket } : {}),
     ...(held ? { arms: held } : arms?.yarn ? { yarn: arms.yarn, ...(arms.reads ? { reads: true as const } : {}) } : arms?.blocks ? { blocks: stockSaid(arms.blocks) } : {}),
     ...(fitting ? { fits: fitting } : {}),
     ...(pack ? { pack } : {}),
@@ -12226,6 +12233,12 @@ function setupSpacePhoneOverlay() {
             putPhoneAway();
             showHint(text, 5000);
           },
+          handedIn: (text) => {
+            putPhoneAway();
+            showHint(text, 6000);
+            updateLocalPlayerEntry();
+            window.setTimeout(updateLocalPlayerEntry, SAID_MS + 50);
+          },
           pick: () => {
             putPhoneAway();
             arms?.choose();
@@ -14565,6 +14578,14 @@ function foxesHere(): Map<string, Named> {
     if (peer) foxes.set(peer, foxes.has(peer) ? null : provenPlayer(entry));
   }
   return new Map([...foxes].filter((fox): fox is [string, Named] => fox[1] !== null));
+}
+
+/** 🎟️ What the entries of those who are in the room say of tickets. */
+function ticketsSaid(): Array<{ who: Named; said: unknown }> {
+  const said = ([...(yjsSync?.doc.getMap("players").values() ?? [])] as Array<Partial<PlayerEntry> | null>).filter((entry) => entry?.ticket);
+  if (said.length === 0) return [];
+  const here = othersToGive();
+  return said.flatMap((entry) => { const who = here.find(({ key }) => key === entry!.keyB64); return who ? [{ who, said: entry!.ticket }] : []; });
 }
 
 /** 🎁 Those to give something to (packApp.ts)… */

@@ -1,0 +1,58 @@
+/**
+ * 🎟️ What the PACK page of the phone (packApp.ts) says of tickets (tickets.ts): those that the player can hand in, those that they made themselves, and
+ * the punched ones that are left of it.
+ *
+ * Pure: strings in, HTML out. Pinned by tickets.test.ts.
+ */
+
+import type { PageKind } from './bookKinds';
+import type { Named } from './crates';
+import { escapeHtml as esc } from './htmlEscape';
+import { PANEL_BAD, panelChip, panelChips, panelLine, panelTitle } from './machinePanel';
+import { dateOf } from './news';
+import { sheetImage } from './posterPaint';
+import { goodFor, type Ticket } from './tickets';
+
+export interface OwnTicket {
+  kind: PageKind;
+  ticket: Ticket;
+  copies: number;
+  /** Is it signed by whoever it says made it? */
+  genuine: boolean;
+  /** Did the player make it? */
+  mine: boolean;
+  /** Is whoever made it in this room? */
+  here: boolean;
+  /** They pressed once to hand it in. */
+  sure: boolean;
+}
+
+function row({ kind, ticket, copies, genuine, mine, here, sure }: OwnTicket): string {
+  const { title, line, good, by, punched } = ticket;
+  const name = esc(by.name);
+  const words = [`<b>${esc(title)}</b>${copies > 1 ? ` · ${copies} ${punched ? 'PUNCHED ONES' : 'TICKETS'}` : ''}`, `${goodFor(good).icon} ${goodFor(good).says[0]}${goodFor(good).says.slice(1).toLowerCase()}${line ? `: ${esc(line)}` : ''}`].map((text) => panelLine(text));
+  const chips: string[] = [];
+  if (!genuine) words.push(panelLine(`It isn’t signed with the key of ${name}: it is good for nothing.`, PANEL_BAD));
+  else if (punched) {
+    words.push(panelLine(`Punched on ${esc(dateOf(punched.day))}, and a keepsake now.`));
+    chips.push(panelChip('THROW IT AWAY', `bin:${kind}`));
+  } else if (mine) words.push(panelLine('Yours to give away, or to swap for something.'));
+  else if (here) chips.push(panelChip(sure ? 'PRESS AGAIN: IT IS PUNCHED THEN' : `HAND IT IN TO ${esc(by.name.toUpperCase())}`, `punch:${kind}`, sure));
+  else words.push(panelLine(`Hand it in where ${name} is.`));
+  return `<div style="display:flex; gap:10px; align-items:flex-start;">${sheetImage(kind, 96)}<div style="flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:3px;">${words.join('')}${chips.length > 0 ? panelChips(chips) : ''}</div></div>`;
+}
+
+/** `refused`: why nothing came of the last button, if so. */
+export function ticketsPart(all: readonly OwnTicket[], refused: string): string {
+  if (all.length === 0) return '';
+  // (Those first that are good for something here, and last what is only a keepsake.)
+  const rank = ({ ticket, here, mine }: OwnTicket): number => (ticket.punched ? 3 : mine ? 2 : here ? 0 : 1);
+  return panelTitle('🎟️ TICKETS') + [...all].sort((a, b) => rank(a) - rank(b)).map(row).join('') + (refused ? panelLine(refused, PANEL_BAD) : '');
+}
+
+/** Why one isn't punched. */
+export const punchRefusal = (why: 'gone' | 'unsaved'): string => (why === 'gone' ? 'It is not in your pack any more.' : 'This browser can keep nothing, so your ticket stays as it is.');
+/** What the one hears who handed it in… */
+export const punchedWords = ({ title, by }: Ticket): string => `🎟️ Your ticket “${title}” is punched, and ${by.name} knows. What is left of it is in your pack, to keep.`;
+/** …and who made it. */
+export const handedInWords = (who: Named, { title, good }: Ticket): string => `🎟️ ${who.name} handed in a ticket of yours, “${title}”: ${goodFor(good).says.toLowerCase()}.`;
