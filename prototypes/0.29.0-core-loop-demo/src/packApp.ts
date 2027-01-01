@@ -479,7 +479,7 @@ async function press(what: string): Promise<void> {
     const whom = deps.people().find(({ key }) => key === letterIn(of)?.to.key);
     const given = whom ? await give(whom, of, 1, () => deps.left(), deps.findFor(whom)) : 0;
     if (typeof given === 'string') notPosted = given === 'unsaved' ? moveRefusal(given) : outRefusal(given, 'sack');
-    else if (given < 1) notPosted = whom ? `Your sack for ${esc(whom.name)} is full.` : 'They are not here any more.';
+    else if (given < 1) notPosted = !whom ? 'They are not here any more.' : (readPack()[of] ?? 0) < 1 ? postRefusal('gone') : deps.left() < 1 ? postRefusal('heavy') : `Your sack for ${esc(whom.name)} is full.`;
   }
   else if (verb === 'post' && isPages(of)) {
     const put = await crateFor(of, deps.find, deps.left);

@@ -23,6 +23,16 @@ export interface Letter {
 }
 
 export const MAX_LETTER = 600;
+/** How many letters that is, as a person counts them: 🎉 is one. */
+export const howLong = (text: string): number => [...text].length;
+/** As much of it as there is room for on the sheet. What is over goes off where they are writing, at `caret`, and not off the end. And where that is then. */
+export function fitOn(text: string, caret = text.length): { text: string; caret: number } {
+  const over = howLong(text) - MAX_LETTER;
+  if (over <= 0) return { text, caret };
+  const [before, after] = [[...text.slice(0, caret)], [...text.slice(caret)]];
+  const stays = before.slice(0, Math.max(0, before.length - over)).join('');
+  return { text: stays + after.slice(0, MAX_LETTER).join(''), caret: stays.length };
+}
 /** As long as the sealed text of one is: between none of the letters in it, and all of those of four bytes each. */
 const SEALED = /^[\w-]{80,4200}$/;
 
