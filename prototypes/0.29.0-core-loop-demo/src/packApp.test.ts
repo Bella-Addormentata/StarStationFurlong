@@ -416,6 +416,19 @@ describe('the page as it is on the phone', () => {
     expect([crates().map(({ stands }) => stands), deps.done.mock.calls.length, deps.pick.mock.calls.length]).toEqual([[true], 1, 1]);
   });
 
+  it('✉️ says why a letter isn’t handed over: the ship is full, and not the sack', async () => {
+    const kind = kindOfPrint({ what: 'letter', to: ann, sealed: 'x'.repeat(90), by: ann }) as PageKind;
+    store.set('ssf-ore-pack', JSON.stringify({ id: 'p', [kind]: 1 }));
+    let room = 0;
+    const { show } = phone({ people: () => [ann], left: () => room });
+    show();
+    await press(`hand:${kind}`);
+    expect([reads().includes('The ship can carry nothing more, not even a letter.'), reads().includes('is full'), readPack()[kind]]).toEqual([true, false, 1]);
+    room = 5;
+    await press(`hand:${kind}`);
+    expect([reads().includes('The ship can carry nothing more'), readPack()[kind] ?? 0]).toEqual([false, 0]);
+  });
+
   it('🖼️ hangs a poster up, takes back one that somebody took off the wall, and hangs that up again', async () => {
     const kind = kindOfPrint({ what: 'poster', title: 'Race night', ink: 'black', look: 'plain', by: ann }) as PageKind;
     store.set('ssf-ore-pack', JSON.stringify({ id: 'p', [kind]: 1 }));

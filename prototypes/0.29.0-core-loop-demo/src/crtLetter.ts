@@ -11,13 +11,13 @@ import { press } from './crtPhotos';
 import type { SheetPage, SheetPageDeps } from './crtPoster';
 import { toPickFrom, type Named } from './crates';
 import { getIdentityPub } from './keypair';
-import { MAX_LETTER } from './letters';
+import { MAX_LETTER, fitOn, howLong } from './letters';
 import { NO_LETTER, keepLetter, letterDraft, letterNow, type LetterDraft } from './lettersHere';
 
 export const NOBODY_TO_WRITE_TO = 'NOBODY YET. YOU CAN WRITE TO WHOEVER IS IN THIS ROOM, AND TO YOUR CONTACTS, FROM ANYWHERE.';
 /** What there is to say under it. */
 export const letterWords = ({ to, text }: LetterDraft, isSealed: boolean): string => {
-  const left = MAX_LETTER - text.length;
+  const left = MAX_LETTER - howLong(text);
   if (!to) return 'PICK WHOM IT IS FOR.';
   const name = to.name.toUpperCase();
   return text.trim() === '' ? `WRITE TO ${name} UP HERE.` : isSealed ? `ONLY ${name} CAN OPEN IT. ${left === 0 ? 'THE SHEET IS FULL.' : `ROOM FOR ${left} MORE ${left === 1 ? 'LETTER' : 'LETTERS'}.`}` : `YOUR GAME HAS NO GOOD KEY OF ${name}, SO IT CAN'T BE SEALED FOR THEM.`;
@@ -37,9 +37,19 @@ export function mountLetterPage({ changed, told, done }: SheetPageDeps, people: 
   const list = el('div', 'crtt-list');
   const sheet = el('div', 'crtt-write');
   const [text, foot] = [el('textarea'), el('div', 'crtt-foot')];
-  Object.assign(text, { maxLength: MAX_LETTER, spellcheck: false });
+  text.spellcheck = false;
   text.setAttribute('aria-label', 'The letter');
-  text.addEventListener('input', () => change({ text: text.value }));
+  const typed = (): void => {
+    const fits = fitOn(text.value, text.selectionStart);
+    if (fits.text !== text.value) {
+      text.value = fits.text;
+      text.setSelectionRange(fits.caret, fits.caret);
+    }
+    change({ text: fits.text });
+  };
+  // (A letter that is put together out of several keys isn't touched before it is done.)
+  text.addEventListener('input', (e) => { if (!(e as InputEvent).isComposing) typed(); });
+  text.addEventListener('compositionend', typed);
   text.addEventListener('keydown', (e) => {
     e.stopPropagation();
     if (e.key !== 'Escape') return;
@@ -56,7 +66,11 @@ export function mountLetterPage({ changed, told, done }: SheetPageDeps, people: 
     const now = JSON.stringify(known);
     if (now !== shown) {
       shown = now;
-      all = known.map((one) => ({ key: one.key, b: button(one.name.toUpperCase(), () => change({ to: one })) }));
+      all = known.map((one) => ({ key: one.key, b: button(one.name.toUpperCase(), () => {
+        change({ to: one });
+        // (The arrow keys go from button to button: this is their way onto the sheet.)
+        text.focus({ preventScroll: true });
+      }) }));
       list.replaceChildren(...(all.length > 0 ? all.map(({ b }) => b) : [el('span', 'crtd-dim', NOBODY_TO_WRITE_TO)]));
     }
     for (const { key, b } of all) press(b, key === to?.key);

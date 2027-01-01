@@ -12,7 +12,7 @@ import { asNamed, type CrateLabel, type Named } from './crates';
 import { writeCrate } from './cratesDoc';
 import { inTurn, me, newName, whereToStand, writeMove, type FindSpot } from './cratesHere';
 import { getIdentityPub, openedByIdentity, signIdentity, verifyIdentity } from './keypair';
-import { MAX_LETTER, asLetter, sealedFor, textOf, toSign, writtenIn, type Letter, type Opened } from './letters';
+import { MAX_LETTER, asLetter, fitOn, sealedFor, textOf, toSign, writtenIn, type Letter, type Opened } from './letters';
 import { buildRoomId } from './moduleBuildDoc';
 import { noOre, printsIn } from './ore';
 import { readPack } from './orePack';
@@ -30,7 +30,7 @@ export const NO_LETTER: LetterDraft = { to: null, text: '' };
 export function letterDraft(): LetterDraft {
   try {
     const { to, text } = (JSON.parse(storageOf().getItem(KEY) ?? 'null') ?? {}) as Partial<Record<keyof LetterDraft, unknown>>;
-    return { to: asNamed(to), text: typeof text === 'string' ? text.slice(0, MAX_LETTER) : '' };
+    return { to: asNamed(to), text: typeof text === 'string' ? fitOn(text).text : '' };
   } catch {
     return NO_LETTER;
   }

@@ -8,7 +8,7 @@ import { isPages, type PageKind } from './bookKinds';
 import { letterWords } from './crtLetter';
 import { ENVELOPE, paintEnvelope } from './letterPaint';
 import { lettersPart, postRefusal, signedWords, type OwnLetter } from './letterPanel';
-import { MAX_LETTER, asLetter, textOf, writtenIn, type Letter } from './letters';
+import { MAX_LETTER, asLetter, fitOn, howLong, textOf, writtenIn, type Letter } from './letters';
 import { peerText } from './peerName';
 
 const NOW = Date.UTC(2027, 0, 1, 12);
@@ -54,6 +54,16 @@ describe('a letter from Ann to Bo', () => {
     who = 'Bo';
     expect(bo.openLetter(kind)).toBeNull();
     expect([bo.learnPrint(kind, copy(letter)), bo.openLetter(kind)]).toEqual([true, { text: TEXT, day: 20_819, signed: true }]);
+  });
+
+  it('is hers too with a name that is put together out of several letters', async () => {
+    const bo = await game('Bo');
+    const ann = await game('👩‍🚀Ann');
+    ann.keepLetter({ to: bo.me, text: 'Hi' });
+    const letter = ann.letterNow(undefined, NOW)!;
+    const kind = ann.kindOfPrint(letter) as PageKind;
+    who = 'Bo';
+    expect([bo.learnPrint(kind, copy(letter)), bo.openLetter(kind)]).toEqual([true, { text: 'Hi', day: 20_819, signed: true }]);
   });
 
   it('is the same one until she writes something else', async () => {
@@ -111,6 +121,19 @@ it('a record of one is only what makes sense', () => {
   for (const wrong of ['{', null, 7, { text: '  ', day: 20_819 }, { text: 'Hi', day: 1.5 }, { text: 'Hi', day: -1 }, { text: 7, day: 20_819 }]) expect(says(wrong)).toBeNull();
   // What was not in it as it was signed doesn't count as signed.
   expect(says({ text: 'Hi\u202e there', day: 20_819, sig: 's' })).toEqual({ text: 'Hi there', day: 20_819, signed: false });
+});
+
+it('there is room for as many letters as a person counts, and what is over goes off where they write', async () => {
+  const full = '🦊'.repeat(MAX_LETTER);
+  expect([howLong(full), fitOn(full), fitOn('Hi', 1)]).toEqual([MAX_LETTER, { text: full, caret: full.length }, { text: 'Hi', caret: 1 }]);
+  expect(fitOn(`${full}🎉x`)).toEqual({ text: full, caret: full.length });
+  // In the middle of it: what was there stays.
+  const [head, tail] = ['a'.repeat(300), 'b'.repeat(299)];
+  expect(fitOn(`${head}123${tail}`, 303)).toEqual({ text: `${head}1${tail}`, caret: 301 });
+  expect(howLong(fitOn('x'.repeat(5_000), 0).text)).toBe(MAX_LETTER);
+  const ann = await game('Ann');
+  ann.keepLetter({ to: null, text: `${full}🎉` });
+  expect([ann.letterDraft().text, letterWords({ to: ann.me, text: `${'🦊'.repeat(598)}` }, true)]).toEqual([full, 'ONLY ANN CAN OPEN IT. ROOM FOR 2 MORE LETTERS.']);
 });
 
 it('the longest letter there can be fits into an envelope', async () => {
