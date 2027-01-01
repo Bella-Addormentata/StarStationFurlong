@@ -15,7 +15,7 @@ beforeEach(async () => {
 const NOW = 1_800_000_000_000;
 const air = (co2?: Partial<Co2Here>): AirHere => ({
   players: 2, here: 2, modules: 1, enoughFor: 6, builtIn: 2, plants: 0, machines: 4, lack: 0, scarcer: null, takes: 0, takesHere: 0,
-  ...(co2 && { co2: { held: 0, hold: 48_000, scrubs: 4, rate: 2000, tanks: [{ roomId: 'a', hold: 48_000 }], ...co2 } }),
+  ...(co2 && { co2: { rooms: ['a'], held: 0, hold: 48_000, scrubs: 4, rate: 2000, tanks: [{ roomId: 'a', hold: 48_000 }], ...co2 } }),
 });
 
 it('nothing where the air is not known, or there is no tank for it, or nothing new to say', () => {

@@ -20,7 +20,7 @@ import { roomStateHere } from './croupier';
 import { isOfficialRoom } from './defaultStation';
 import { PIPED, type Piped } from './hoseLine';
 import { hydrogenHere, takeHydrogen } from './hydrogenHere';
-import { airNow } from './airState';
+import { airNow, stationHeard } from './airState';
 import { getIdentityPub } from './keypair';
 import { buildDoc, buildRoomId } from './moduleBuildDoc';
 import { keepPack, withPack } from './orePack';
@@ -57,8 +57,8 @@ function suppliesOf(atlas: Record<string, AtlasEntry>, roomId: string, ownVats: 
 }
 
 /** The same for the station around the room that `doc` is a copy of, where the player isn't. */
-export function cloneStoresOf(doc: Y.Doc, roomId: string, now = Date.now()): CloneStores {
-  const atlas = withSharedAtlasOf(doc, readAtlas(), roomId);
+export function cloneStoresOf(doc: Y.Doc, roomId: string, now = Date.now(), known = readAtlas()): CloneStores {
+  const atlas = withSharedAtlasOf(doc, known, roomId);
   const beside = [...atlasComponent(atlas, roomId)].filter((id) => id !== roomId);
   const { vats, full } = vatsIn(doc);
   const from = suppliesOf(atlas, roomId, vats.length);
@@ -112,8 +112,9 @@ export function payForClone(roomId: string, vat: string | null, now = Date.now()
     const here = stores();
     if (!here) return null;
     // (🪢 It may be the tanks around a vat elsewhere that it comes out of.)
-    const from = suppliesOf(readAtlas(), roomId, here.vats);
-    const has = from === roomId ? here : cloneStoresOf(buildDoc(), roomId, now);
+    const atlas = stationHeard() ?? readAtlas();
+    const from = suppliesOf(atlas, roomId, here.vats);
+    const has = from === roomId ? here : cloneStoresOf(buildDoc(), roomId, now, atlas);
     noteClonePaid(getIdentityPub(), roomId, now);
     const { full } = vatsHere();
     if (full.length > 0) {
@@ -124,7 +125,7 @@ export function payForClone(roomId: string, vat: string | null, now = Date.now()
     // (A pack that can't be kept has another name each time, which counts as well.)
     const name = `${keepPack() ?? getIdentityPub().slice(0, 16)}.vat`;
     if (ice > 0) {
-      const lent = Object.entries(lentHere(readAtlas(), from, ice));
+      const lent = Object.entries(lentHere(atlas, from, ice));
       buildDoc().transact(() => {
         noteTook(name, tookOf(name) + ice);
         for (const [room, units] of lent) noteLent(name, room, units);

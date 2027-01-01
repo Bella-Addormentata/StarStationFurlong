@@ -65,7 +65,7 @@ function open() {
 
 describe('at a rack for machines', () => {
   it('has all the power of the station, also what fuel cells give whose hydrogen no hose brings here', () => {
-    const tanks = (gives: number) => ({ held: 8000, hold: 10_000, gives, most: 5000, takes: 0, rate: 0, tanks: [] });
+    const tanks = (gives: number) => ({ rooms: [], held: 8000, hold: 10_000, gives, most: 5000, takes: 0, rate: 0, tanks: [] });
     setGridHere({ modules: [], use: 9000, make: 4000, shore: [], comes: 0, short: 0, hydrogen: tanks(3000), apart: [tanks(2000)] });
     open();
     expect(reads()).toContain('9 kW used of 9 kW.');

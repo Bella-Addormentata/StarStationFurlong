@@ -28,7 +28,7 @@ import { setGridHere } from './powerState';
 import { TESTNET11 } from './chiaNetwork';
 import { DEFAULT_STATION } from './defaultStation';
 import type { GasWord } from './gasWords';
-import { bareDoor } from './hoseLine';
+import { bareDoor, type Carries, type HoseWord } from './hoseLine';
 import { getIdentityPub, importRecoveryKey } from './keypair';
 import { setPayLane } from './pay';
 import type { PowerNews } from './power';
@@ -43,11 +43,11 @@ import { vatStock } from './vatStock';
 
 const air = (held?: number): AirHere => ({
   players: 1, here: 1, modules: 1, enoughFor: 2, builtIn: 2, plants: 0, machines: 0, lack: 0, scarcer: null, takes: 0, takesHere: 0,
-  ...(held !== undefined && { co2: { held, hold: 48_000, scrubs: 4, rate: 0, tanks: [{ roomId: 'spa', hold: 48_000 }] } }),
+  ...(held !== undefined && { co2: { rooms: ['spa'], held, hold: 48_000, scrubs: 4, rate: 0, tanks: [{ roomId: 'spa', hold: 48_000 }] } }),
 });
 const grid = (held?: number): GridPower => ({
   modules: [], use: 0, make: 0, shore: [], comes: 0, short: 0,
-  ...(held !== undefined && { hydrogen: { held, hold: 10_000, gives: 0, most: 0, takes: 0, rate: 0, tanks: [] } }),
+  ...(held !== undefined && { hydrogen: { rooms: ['spa'], held, hold: 10_000, gives: 0, most: 0, takes: 0, rate: 0, tanks: [] } }),
 });
 const put = (id: string, kind: FurnitureKind): void => writeFurnitureItem({ id, kind, pos: { x: 0, z: 0 }, rot: 0, movable: true });
 const enter = (free = false): Y.Doc => {
@@ -382,6 +382,27 @@ describe('the clone that the player is now', () => {
     expect(gases()).toEqual([[20_000, 9000], [1000, 0], [40_000, 9500]]);
     // (Its own ice goes first, and the rest was the den's.)
     expect(waterOf(doc)).toMatchObject({ owes: 2, lent: { den: 2 } });
+  });
+
+  it('🪢 takes it where the hoses go by the latest that the rooms next door know, whatever we have down', async () => {
+    const hose = (port: number, carries: Carries, to: 1 | null): HoseWord => ({ id: `hose-${port}`, at: to ? 6 : 7, ends: [{ room: 'spa', port }, { room: 'den', port }], carries, to });
+    const atlasWith = (to: 1 | null): Record<string, AtlasEntry> => ({
+      spa: module('spa', FULL, { ...gas(word(20_000, 48_000), word(9000, 10_000)), hoses: [bareDoor('spa', 'den', 5), hose(0, 'water', 1), hose(1, 'fuel', to)] }, 'den'),
+      den: module('den', { ...FULL, vats: 1, water: { brought: 2, pools: [] } }, gas(word(9000, 48_000), word(3000, 10_000)), 'spa'),
+    });
+    packs.set('ssf-station-atlas', JSON.stringify(atlasWith(1)));
+    doc = enter();
+    // (Somebody in the den has shut the one for fuel.)
+    setAirLook(() => {
+      const now = atlasWith(null);
+      const { air: airIn, power } = airAndPowerAt(now, 'spa', { cols: 2, rows: 2 }, 1, Date.now());
+      setAirHere(airIn, now);
+      setGridHere(power);
+      setWaterBeside(waterBeside(now, 'spa'), waterOwed(now, 'spa'));
+    });
+    airNow();
+    expect(await payForClone('spa', null)).toEqual({ ice: 2, co2: 8, hydrogen: 3000 });
+    expect(['spa', 'den'].map((id) => [readAtlas()[id].co2!.held, readAtlas()[id].hydrogen!.held].map(Math.round))).toEqual([[20_000, 9000], [1000, 0]]);
   });
 
   it('comes back within ten minutes for nothing', async () => {

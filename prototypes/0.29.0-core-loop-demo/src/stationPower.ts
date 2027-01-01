@@ -29,7 +29,7 @@
 
 import { cleanWord } from './gasWords';
 import { GIVES_BACK, inTank, type HydrogenWord, type Tank } from './hydrogen';
-import { pipedGroups } from './pipes';
+import { pipedGroups, storeOf } from './pipes';
 import { cleanPower, type PowerNews } from './power';
 import { atlasComponents, berthsIn, type AtlasEntry, type BerthEnd } from './stationAtlas';
 
@@ -76,6 +76,8 @@ export interface GridPower {
 }
 
 export interface GridHydrogen {
+  /** The modules that it is for: those with hoses between them (pipes.ts). */
+  rooms: string[];
   /** What is in its tanks, and the most they hold, in the watt-hours its fuel
    *  cells make of it. */
   held: number;
@@ -180,25 +182,25 @@ export function gridPowerAt(
   const modules = mine.rooms.map((id) => ({ roomId: id, name: nameOf(id), news: newsOf(id) }))
     .sort((a, b) => a.name.localeCompare(b.name) || (a.roomId < b.roomId ? -1 : 1));
   const wordOf = (id: string): HydrogenWord | undefined => cleanWord(own(atlas, id)?.hydrogen);
-  const hydrogenIn = ({ rooms, left }: Grid): Array<{ rooms: string[]; is: GridHydrogen }> =>
+  const hydrogenIn = ({ rooms, left }: Grid): GridHydrogen[] =>
     hydrogenOf(pipedGroups(atlas, rooms, 'fuel').map((group) => group.map((id) => ({ roomId: id, news: newsOf(id) }))), left, wordOf, now);
   const stores = hydrogenIn(mine);
-  const hydrogen = stores.find(({ rooms }) => rooms.includes(roomId))?.is;
-  const apart = stores.flatMap(({ is }) => (is === hydrogen ? [] : [is]));
+  const hydrogen = storeOf(roomId, undefined, stores);
+  const apart = stores.filter((store) => store !== hydrogen);
   const linked = new Set([mine]);
   for (let before = 0; before < linked.size;) {
     before = linked.size;
     for (const { grids: pair } of flows) if (pair.some((grid) => linked.has(grid))) for (const grid of pair) linked.add(grid);
   }
   const docked = [...linked].filter((grid) => grid !== mine)
-    .flatMap((grid) => hydrogenIn(grid).map(({ is }) => is))
+    .flatMap(hydrogenIn)
     .filter(({ gives, tanks }) => gives === 0 && tanks.length > 0);
   return {
     modules,
     use: mine.use, make: mine.make,
     shore: shore.sort((a, b) => (keyOf(a.here) < keyOf(b.here) ? -1 : 1)),
     comes: shore.reduce((sum, { comes }) => sum + comes, 0),
-    short: Math.max(0, -mine.left - stores.reduce((sum, { is }) => sum + is.gives, 0)),
+    short: Math.max(0, -mine.left - stores.reduce((sum, { gives }) => sum + gives, 0)),
     ...(hydrogen && { hydrogen }),
     ...(apart.length > 0 && { apart }),
     ...(docked.length > 0 && { docked }),
@@ -210,7 +212,7 @@ export function gridPowerAt(
  *  them, for each such group that has any, one after the other. */
 function hydrogenOf(
   groups: ReadonlyArray<ReadonlyArray<Omit<PoweredModule, 'name'>>>, left: number, wordOf: (roomId: string) => HydrogenWord | undefined, now: number,
-): Array<{ rooms: string[]; is: GridHydrogen }> {
+): GridHydrogen[] {
   const all = groups.flatMap((modules) => {
     // (A module not heard from may have tanks: what was said of them stands.)
     const heard = modules.flatMap(({ roomId, news }) => (news ? [{ roomId, news, word: wordOf(roomId) }] : []));
@@ -230,6 +232,6 @@ function hydrogenOf(
     const takes = held < hold ? Math.min(spare, split) : 0;
     lacks -= gives;
     spare -= takes;
-    return { rooms, is: { held, hold, gives, most, takes, rate: gives > 0 ? -gives : Math.floor(takes * GIVES_BACK), tanks } };
+    return { rooms, held, hold, gives, most, takes, rate: gives > 0 ? -gives : Math.floor(takes * GIVES_BACK), tanks };
   });
 }

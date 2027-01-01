@@ -69,9 +69,9 @@ describe('which modules have hoses between them', () => {
     expect([isPiped(row(), 'lab', 'hub', 'fuel', [BARE]), isPiped(row({ lab: [BARE] }), 'lab', 'hub', 'fuel', [fitted])]).toEqual([false, true]);
   });
   it('and so which of the tanks are for a module', () => {
-    const [own, far] = ['hub', 'lab'].map((roomId) => ({ tanks: [{ roomId }] }));
-    const of = (atlas: Record<string, AtlasEntry>, from?: string): unknown => storeOf(atlas, 'fuel', from, own, [far]);
-    expect([of(row()), of(row({ hub: [BARE] }), 'lab'), of(row({ hub: [BARE] }), 'den'), of(row(), 'ship')]).toEqual([own, far, own, undefined]);
+    const [own, far] = pipedGroups(row({ hub: [BARE] }), HULL, 'fuel').map((rooms) => ({ rooms }));
+    expect([undefined, 'lab', 'den', 'hub', 'ship'].map((from) => storeOf(from, own, [far]))).toEqual([own, far, own, own, undefined]);
+    expect([undefined, 'lab', 'den'].map((from) => storeOf(from, undefined, [far]))).toEqual([undefined, far, undefined]);
   });
 });
 

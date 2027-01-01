@@ -3590,7 +3590,7 @@ function tendPower(atOnce = false): void {
     notePowerInAtlas(atlas);
     const before = JSON.stringify(gridHere()?.shore);
     const { air, power } = airAndPowerAt(atlas, roomId, readRoomDims(), playersHere(said), Date.now());
-    setAirHere(air);
+    setAirHere(air, atlas);
     setGridHere(power);
     setWaterBeside(waterBeside(atlas, roomId), waterOwed(atlas, roomId), waterMoved(atlas, roomId));
     for (const gas of [hydrogenToTell(power), co2ToTell(air)]) if (gas) notePowerInAtlas(gas);

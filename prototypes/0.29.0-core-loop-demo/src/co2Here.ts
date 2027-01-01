@@ -93,7 +93,7 @@ export function takeCo2(units: number, now = Date.now(), from?: string): boolean
   // tank off. (And working it out can put a new word on a tank.)
   const air = airNow();
   const atlas = readAtlas();
-  const words = co2Out(storeOf(atlas, 'carbondioxide', from, air?.co2, air?.co2Apart)?.tanks.map((tank) => asOfNow(tank, atlas)) ?? [], units, now);
+  const words = co2Out(storeOf(from, air?.co2, air?.co2Apart)?.tanks.map((tank) => asOfNow(tank, atlas)) ?? [], units, now);
   if (!words) return false;
   putThere(words);
   return true;

@@ -62,7 +62,7 @@ it("the computer's own screen: the grid's, or what is lacking", () => {
 });
 
 describe('🔋 hydrogen in words', () => {
-  const h = (over: Partial<GridHydrogen>): GridHydrogen => ({ held: 4200, hold: 10_000, gives: 0, most: 10_000, takes: 0, rate: 0, tanks: [], ...over });
+  const h = (over: Partial<GridHydrogen>): GridHydrogen => ({ rooms: [], held: 4200, hold: 10_000, gives: 0, most: 10_000, takes: 0, rate: 0, tanks: [], ...over });
 
   it.each<[string, Partial<GridHydrogen>, number, string]>([
     ['making power', { gives: 5000, rate: -5000 }, 0, '42: gives 5 kW, empty in 50 min'],

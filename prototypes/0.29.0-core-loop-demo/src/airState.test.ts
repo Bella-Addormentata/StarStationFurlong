@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, expect, it } from 'vitest';
-import { COUNTS, COUNTS_NEEDED, airHere, airNow, countPlayers, leaveAir, onlyStay, playersHere, setAirHere, setAirLook } from './airState';
+import { COUNTS, COUNTS_NEEDED, airHere, airNow, countPlayers, leaveAir, onlyStay, playersHere, setAirHere, setAirLook, stationHeard } from './airState';
 import type { AirHere } from './stationAir';
 
 const count = (...of: number[]): void => of.forEach(countPlayers);
@@ -71,4 +71,12 @@ it('is worked out at once for whoever asks for it as it is now', () => {
   const tend = main.slice(main.indexOf('function tendPower(atOnce = false): void {'), main.indexOf('setAirLook('));
   expect(tend).toContain('if (!atOnce) countPlayers(');
   expect(tend).toContain('} else if (!atOnce && ++powerBeat % 3 !== 0) return;');
+});
+
+it('what it was worked out of is there with it, and gone with the room', () => {
+  expect(stationHeard()).toBeNull();
+  setAirHere(crowd, {});
+  expect(stationHeard()).toEqual({});
+  leaveAir();
+  expect(stationHeard()).toBeNull();
 });

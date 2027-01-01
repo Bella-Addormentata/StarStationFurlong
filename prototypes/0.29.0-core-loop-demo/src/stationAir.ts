@@ -30,7 +30,7 @@ import { CO2_UNIT, inCo2Tank } from './co2';
 import type { RoomDims } from './floorPlanDoc';
 import { cleanWord, type GasTank } from './gasWords';
 import type { GasStore } from './gasTeller';
-import { pipedGroups } from './pipes';
+import { pipedGroups, storeOf } from './pipes';
 import { cleanPower, type PowerNews } from './power';
 import { atlasComponents, berthsIn, type AtlasEntry } from './stationAtlas';
 import { gridPowerAt, type GridPower } from './stationPower';
@@ -67,6 +67,8 @@ export interface AirHere {
 /** 🌫️ The CO₂ tanks of a station or a ship: `rate` is what goes in within an hour. All
  *  in thousandths of a unit. */
 export interface Co2Here extends GasStore {
+  /** The modules that it is for: those with hoses between them (pipes.ts). */
+  rooms: string[];
   /** What is in them, and the most they hold. */
   held: number;
   hold: number;
@@ -149,7 +151,7 @@ export function airAndPowerAt(atlas: Atlas, roomId: string, dims: RoomDims, here
 
   // The scrubbers of each group of modules with hoses between them fill the tanks there, one
   // group after the other, as far as there are players for them.
-  const co2Of = ({ rooms, players }: Hull): Array<{ rooms: string[]; is: Co2Here }> => {
+  const co2Of = ({ rooms, players }: Hull): Co2Here[] => {
     let breathe = players;
     return pipedGroups(atlas, rooms.map((entry) => entry.roomId), 'carbondioxide').flatMap((group) => {
       const its = group.flatMap((id) => entryOf(id) ?? []);
@@ -162,7 +164,7 @@ export function airAndPowerAt(atlas: Atlas, roomId: string, dims: RoomDims, here
       const scrubs = sum(its, (entry) => (newsOf(entry)?.air?.scrubs ?? 0) - (newsOf(entry)?.air?.plants ?? 0));
       const fills = held < hold ? Math.min(breathe, scrubs) : 0;
       breathe -= fills;
-      return [{ rooms: group, is: { tanks, held, hold, scrubs, rate: fills * CO2_UNIT } }];
+      return [{ rooms: group, tanks, held, hold, scrubs, rate: fills * CO2_UNIT }];
     });
   };
 
@@ -170,8 +172,8 @@ export function airAndPowerAt(atlas: Atlas, roomId: string, dims: RoomDims, here
     const { rooms, players, builtIn, plants, has, lack } = hull;
     const spare = spares.get(fleetOf.get(hull)!)!;
     const stores = co2Of(hull);
-    const co2 = stores.find(({ rooms: group }) => group.includes(roomId))?.is;
-    const co2Apart = stores.flatMap(({ is }) => (is === co2 ? [] : [is]));
+    const co2 = storeOf(roomId, undefined, stores);
+    const co2Apart = stores.filter((store) => store !== co2);
     return {
       players, here, builtIn, plants, lack,
       modules: rooms.length,

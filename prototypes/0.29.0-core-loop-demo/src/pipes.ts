@@ -102,9 +102,6 @@ export function unpiped(atlas: Atlas, roomId: string): Unpiped[] {
 }
 
 /** Of a gas that a station has in tanks: those that hoses go to from that module. `own` are the ones of the player's own, which it is where there is
- *  no `from`, and `apart` the others. */
-export function storeOf<T extends { tanks: ReadonlyArray<{ roomId: string }> }>(atlas: Atlas, kind: Piped, from: string | undefined, own: T | undefined, apart: readonly T[] = []): T | undefined {
-  if (from === undefined) return own;
-  const group = new Set(pipedWith(atlas, from, kind));
-  return [...(own ? [own] : []), ...apart].find(({ tanks }) => tanks.some(({ roomId }) => group.has(roomId)));
-}
+ *  no `from`, and `apart` the others, each with the modules that it was worked out for. */
+export const storeOf = <T extends { rooms: readonly string[] }>(from: string | undefined, own: T | undefined, apart: readonly T[] = []): T | undefined =>
+  (from === undefined ? own : [...(own ? [own] : []), ...apart].find(({ rooms }) => rooms.includes(from)));

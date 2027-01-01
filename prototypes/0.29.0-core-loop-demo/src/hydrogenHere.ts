@@ -45,7 +45,7 @@ export function takeHydrogen(amount: number, now = Date.now(), from?: string): b
   airNow(); // (the power is worked out with it)
   const atlas = readAtlas();
   const grid = gridHere();
-  const tanks = storeOf(atlas, 'fuel', from, grid?.hydrogen, grid?.apart)?.tanks ?? [];
+  const tanks = storeOf(from, grid?.hydrogen, grid?.apart)?.tanks ?? [];
   const words = hydrogenOut(tanks.map((tank) => ({ ...tank, word: laterWord(tank.word, atlas[tank.roomId]?.hydrogen) })), amount, now);
   if (!words) return false;
   notePowerInAtlas(byRoom(words));
