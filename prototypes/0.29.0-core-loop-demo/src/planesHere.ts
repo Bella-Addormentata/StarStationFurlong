@@ -24,13 +24,16 @@ export function foldable(pack: OreCount = readPack()): PageKind[] {
 /** Why it isn't thrown: why nothing is put out, it is not there any more, the ship can carry no more, or the pack can't be kept. */
 export type NotThrown = NotOut | 'gone' | 'heavy' | 'unsaved';
 
-/** Throw it from there to where `find` says; `left`: units that the ship around them can still carry. Null once it is in the air, or why not. */
-export const throwPlane = (kind: PageKind, from: { x: number; z: number }, find: FindSpot, left: () => number, now = Date.now()): Promise<NotThrown | null> => inTurn((): NotThrown | null => {
+/** Throw it from there to where `find` says, both as they are once it is its turn: the fox may walk on meanwhile. `left`: units that the ship around them can still carry. Null once it is
+ *  in the air, or why not. */
+export const throwPlane = (kind: PageKind, from: () => { x: number; z: number } | null, find: FindSpot, left: () => number, now = Date.now()): Promise<NotThrown | null> => inTurn((): NotThrown | null => {
   if (!foldable().includes(kind)) return 'gone';
   if (left() < 1) return 'heavy';
+  const at = from();
+  if (!at) return 'coming';
   const id = freeCrate('sack-plane_');
   const item = whereToStand(id, find);
   if (typeof item === 'string') return item;
-  const label: CrateLabel = { by: me(), at: now, opens: 'all', flew: { x: from.x, z: from.z, to: { ...item.pos } } };
+  const label: CrateLabel = { by: me(), at: now, opens: 'all', flew: { x: at.x, z: at.z, to: { ...item.pos } } };
   return writeMove({ id, label }, 'in', { ...noOre(), [kind]: 1 }, { also: () => writeCrate(id, label, item) }) ? null : 'unsaved';
 });
