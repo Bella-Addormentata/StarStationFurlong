@@ -18,6 +18,8 @@ export interface StationOutside {
   group: THREE.Group;
   /** (A module that is whole while somebody is out there comes to them.) */
   bodies: Body[];
+  /** Every frame: 🔗 a dock's coupler that was on its way as they came out goes on. */
+  tick(): void;
   dispose(): void;
 }
 
@@ -55,6 +57,7 @@ export function stationOutside(roomId: string): StationOutside {
   group.add(hoses.group);
   return {
     group, bodies,
+    tick: () => hoses.tick(),
     dispose() {
       hoses.dispose();
       ship.dispose();

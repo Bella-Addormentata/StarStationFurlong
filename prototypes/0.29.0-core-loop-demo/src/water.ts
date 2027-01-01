@@ -222,7 +222,7 @@ export function cleanWater(v: unknown): WaterNews | undefined {
   return {
     brought,
     ...(isIce(owes) && owes > 0 && { owes }),
-    ...(typeof lent === 'object' && lent !== null && { lent: Object.fromEntries(Object.entries(lent).filter(([from, units]) => from.length <= 128 && isIce(units) && units > 0).slice(0, MAX_LENT)) }),
+    ...(typeof lent === 'object' && lent !== null && { lent: Object.fromEntries(Object.entries(lent).filter(([from, units]) => from.length <= 128 && isTally(units) && units > 0).slice(0, MAX_LENT)) }),
     ...(isIce(tanks) && tanks > 0 && { tanks }),
     pools: pools.slice(0, MAX_POOLS).flatMap((pool: Partial<PoolNews> | null): PoolNews[] => (
       pool && isIce(pool.needs) && isWhen(pool.at)

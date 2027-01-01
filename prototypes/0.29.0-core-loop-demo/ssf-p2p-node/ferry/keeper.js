@@ -8622,6 +8622,7 @@ ${err.toString()}`);
   var MAX_POOLS = 500;
   var MAX_LENT = 64;
   var isIce = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= MAX_ICE;
+  var isTally = (v) => Number.isSafeInteger(v) && v >= 0;
   var isWhen = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
   function cleanWater(v) {
     if (typeof v !== "object" || v === null) return void 0;
@@ -8630,7 +8631,7 @@ ${err.toString()}`);
     return {
       brought,
       ...isIce(owes) && owes > 0 && { owes },
-      ...typeof lent === "object" && lent !== null && { lent: Object.fromEntries(Object.entries(lent).filter(([from2, units]) => from2.length <= 128 && isIce(units) && units > 0).slice(0, MAX_LENT)) },
+      ...typeof lent === "object" && lent !== null && { lent: Object.fromEntries(Object.entries(lent).filter(([from2, units]) => from2.length <= 128 && isTally(units) && units > 0).slice(0, MAX_LENT)) },
       ...isIce(tanks) && tanks > 0 && { tanks },
       pools: pools.slice(0, MAX_POOLS).flatMap((pool) => pool && isIce(pool.needs) && isWhen(pool.at) ? [{ needs: pool.needs, at: pool.at, ...pool.first === true && { first: true }, ...pool.vat === true && { vat: true } }] : [])
     };

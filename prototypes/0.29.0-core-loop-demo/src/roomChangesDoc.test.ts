@@ -444,7 +444,7 @@ describe('what a changed game writes into the room', () => {
     expect(anew()).toBe(2);
     expect(stands(eve)).toMatchObject({ sofa: 1, lamp: 3 });
     for (const id of ['throne', 'stool']) expect(stands(eve)).not.toHaveProperty(id);
-  });
+  }, 30_000); // 600 signed lines: about 1.5 s alone, and 4 to 5 s on a slow runner
 
   it('is none of that, as long as only half of the list was read', async () => {
     const [ann, ben] = await hall('Ben');
