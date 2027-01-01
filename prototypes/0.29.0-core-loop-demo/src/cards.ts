@@ -1,10 +1,10 @@
 /**
  * 📇 Business cards: a player's name, what they do, and how to find them. Whoever was given one adds them to their contacts with it, on the PACK page of
- * their phone (cardPanel.ts), and can write to them from then on without ever having met them. They are made with TYPE on the desk computer
+ * their phone (cardPanel.ts), and can send them letters (letters.ts) from then on without ever having met them. They are made with TYPE on the desk computer
  * (crtCard.ts), five on a sheet.
  *
  * One is signed with the key of whoever it is of, so the key that it adds is theirs, and nobody can have it say something else. How to reach their
- * computer isn't on it, as anybody may have it: that the game finds out by their key.
+ * computer isn't on it, as anybody may have it: the games find that out once the two meet, or through friends of both.
  *
  * Pure: no DOM, no docs. Pinned by cards.test.ts.
  */

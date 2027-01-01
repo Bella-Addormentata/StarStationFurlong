@@ -73,7 +73,7 @@ export const SHEETS: Readonly<Record<SheetOn, OneSheet>> = {
   },
   bizcard: {
     button: 'BUSINESS CARDS', called: 'CARD', now: () => cardNow(), mount: mountCardPage, strip: A_STRIP,
-    then: 'GIVE THEM AWAY FROM THE PACK PAGE OF YOUR PHONE. WHOEVER HAS ONE ADDS YOU TO THEIR CONTACTS WITH IT THERE, AND CAN WRITE TO YOU THEN.',
+    then: 'GIVE THEM AWAY FROM THE PACK PAGE OF YOUR PHONE. WHOEVER HAS ONE ADDS YOU TO THEIR CONTACTS WITH IT THERE, AND CAN SEND YOU LETTERS THEN.',
     printed: (many) => `PRINTED. ${many} CARDS ARE IN YOUR PACK, TO GIVE AWAY`,
   },
 };
