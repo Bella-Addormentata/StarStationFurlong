@@ -45,7 +45,7 @@ export function callPrint(kind: PrintKind, title: string, color: number): void {
   infos.set(kind, { kind, name: `${one} “${plain}”`, many: `${many} “${plain}”`, color, css: isBook(kind) ? cssFor(color) : WHITE.css });
 }
 /** 🖼️ The same for pages that are a poster, 🗓️ a calendar, 📰 a newspaper, or 🪧 something else with a title. */
-export function callSheet(kind: PrintKind, one: 'poster' | 'calendar' | 'newspaper' | 'sign' | 'menu' | 'banner' | 'label' | 'guest book', title: string, color: number): void {
+export function callSheet(kind: PrintKind, one: 'poster' | 'calendar' | 'newspaper' | 'sign' | 'menu' | 'banner' | 'label' | 'guest book' | 'blueprint', title: string, color: number): void {
   const named = title ? ` “${plainWords(title)}”` : '';
   infos.set(kind, { kind, name: `${one}${named}`, many: `${one}s${named}`, color, css: cssFor(color) });
 }

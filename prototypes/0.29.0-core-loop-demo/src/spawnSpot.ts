@@ -7,11 +7,11 @@
 import { SLIM, around, smallThere, standBy } from './armsFloor';
 import { SEATS } from './seats';
 import { DEVICES } from './devices';
-import { DOORS } from './doors';
+import { DOORS, type DoorTarget } from './doors';
 import { validatePlacement } from './editMode';
 import type { PlacementContext } from './editMode';
 import { roomHalfExtents, roomPlaceBounds } from './floorPlanDoc';
-import { FURNITURE, FURNITURE_DEFS, footprintAabb, itemAabb, rotXZ, snapInteriorWall, snapItemPos } from './furniture';
+import { FURNITURE, FURNITURE_DEFS, footprintAabb, isRoomTerminalKind, itemAabb, rotXZ, snapInteriorWall, snapItemPos } from './furniture';
 import type { Box, FurnitureItem, Rot } from './furniture';
 import { RUG_SIZE } from './knitting';
 import { OBSTACLES } from './obstacles';
@@ -64,9 +64,12 @@ export function floodOrigin(player: Player): { x: number; z: number } {
  * Front points currently reachable from the origin that a spawn must keep
  * reachable (same set editMode.collectRequiredReachable guards for moves:
  * seat fronts, enabled door fronts, device fronts, 🏬 and one side of a rack).
+ * 📐 For a room that is built from a blueprint (`eased`) any place before a door
+ * will do, and the room's control panel makes way.
  */
 export function collectRequiredReachable(
   origin: { x: number; z: number },
+  eased = false,
 ): Needed[] {
   const reachable = computeReachable(OBSTACLES, origin.x, origin.z);
   const isReachable = (p: { x: number; z: number }): boolean => {
@@ -79,9 +82,12 @@ export function collectRequiredReachable(
     if (isReachable(seat.front)) pts.push({ x: seat.front.x, z: seat.front.z });
   }
   for (const door of DOORS) {
-    if (door.enabled && isReachable(door.front)) pts.push({ x: door.front.x, z: door.front.z });
+    if (door.enabled && isReachable(door.front)) pts.push(eased ? beforeDoor(door) : { x: door.front.x, z: door.front.z });
   }
-  for (const device of DEVICES) pts.push(...neededFor(device.id, device.front, isReachable));
+  for (const device of DEVICES) {
+    const kind = eased && FURNITURE.find(({ id }) => id === device.id)?.kind;
+    if (!kind || !isRoomTerminalKind(kind)) pts.push(...neededFor(device.id, device.front, isReachable));
+  }
   return pts;
 }
 
@@ -197,6 +203,27 @@ export function findSpawnSpot(world: World, item: FurnitureItem, passes = ANYWHE
     }
   }
   return null;
+}
+
+/** 📐 Before a door, where somebody stands who comes in by it. */
+const beforeDoor = ({ front, through }: DoorTarget): Needed => {
+  const [dx, dz] = [Math.sign(through.x - front.x), Math.sign(through.z - front.z)];
+  return { ...front, or: [0.5, 1].map((by) => ({ x: front.x + by * dx, z: front.z + by * dz })) };
+};
+
+/** 📐 Could each of these be put where it says, one after the other? By the rules that the drop gate has for a piece in EDIT ROOM, as the room and who is in it
+ *  are now: the room's control panel makes way. But somebody has to get to each door yet: a whole room is put down by one press. */
+export function placementGate(world: World): (piece: FurnitureItem) => boolean {
+  const player = world.getPlayer();
+  const { x, z } = player.getPosition();
+  const ctx: PlacementContext = {
+    playerPositions: [{ x, z }, ...world.getRemotePlayerPositions()],
+    floodFrom: floodOrigin(player),
+    requiredReachable: collectRequiredReachable(floodOrigin(player), true),
+    panelMakesWay: true,
+    asItStood: true,
+  };
+  return (piece) => validatePlacement(piece, piece.pos, piece.rot, ctx).ok;
 }
 
 /** 🎁 And for something that nobody bumps into: right in front of the player, or where they

@@ -52,6 +52,8 @@ let roomThemeWriter: ((theme: RoomTheme) => void) | null = null;
 export function setRoomThemeWriter(cb: (theme: RoomTheme) => void): void {
   roomThemeWriter = cb;
 }
+/** 📐 The same for a room that is built from a blueprint (blueprintsHere.ts). */
+export const stampRoomTheme = (theme: RoomTheme): void => roomThemeWriter?.(theme);
 
 
 /** The room "type"; each can have multiple design variants (casino-1, -2, …).
@@ -1144,6 +1146,23 @@ export function reconcileConcurrentAdds(): string[] {
   return losers;
 }
 
+/** Put these into the room, all of them in one press. Their ids as WRITTEN, aligned with `items`. */
+export function addAsOne(items: readonly FurnitureItem[]): string[] {
+  // Ids carry this PRESS's batch tag — the peer's id and a press counter —
+  // after a `~`: addFurniture only de-duplicates against the LOCAL map, so
+  // two peers pressing + ADD together minted the same ids and the map's
+  // per-key LWW collapsed each pair to one item while both reported
+  // everything written; and the tag is what reconcileConcurrentAdds reads
+  // to settle two presses that fitted the same room at the same moment
+  // (Copilot review, PR #169).
+  const tag = `${peerIdTag()}.${++addBatchSeq}.${Date.now().toString(36)}`;
+  const named = (of: string): string => `${of}${BATCH_SEP}${tag}`;
+  return addFurniture(items.map((i) => {
+    const at = asBay(i.bay); // 🗄️ of a rack of this set, which has another name now, too
+    return { ...i, id: named(i.id), ...(at ? { bay: bayOf(named(at.rack), at.no) } : {}) };
+  }));
+}
+
 /**
  * ➕ ADD a template's set to the CURRENT room without replacing anything.
  *
@@ -1175,19 +1194,7 @@ export function addRoomTemplateItems(
   // Occupied: everything in the room (roomOccupancy) and the ground the
   // caller asked to keep clear.
   const wanted = t.layout(roomHalfExtents(), [...roomOccupancy(FURNITURE), ...keepClear]);
-  // Ids carry this PRESS's batch tag — the peer's id and a press counter —
-  // after a `~`: addFurniture only de-duplicates against the LOCAL map, so
-  // two peers pressing + ADD together minted the same ids and the map's
-  // per-key LWW collapsed each pair to one item while both reported
-  // everything written; and the tag is what reconcileConcurrentAdds reads
-  // to settle two presses that fitted the same room at the same moment
-  // (Copilot review, PR #169).
-  const tag = `${peerIdTag()}.${++addBatchSeq}.${Date.now().toString(36)}`;
-  const named = (of: string): string => `${of}${BATCH_SEP}${tag}`;
-  const written = addFurniture(wanted.map((i) => {
-    const at = asBay(i.bay); // 🗄️ of a rack of this set, which has another name now, too
-    return { ...i, id: named(i.id), ...(at ? { bay: bayOf(named(at.rack), at.no) } : {}) };
-  }));
+  const written = addAsOne(wanted);
   configureTemplateDocks(t, wanted, written);
   // "Skipped" against what THIS room holds when empty — the set fitted to
   // these extents with nothing in the way — not against a 30 m room's longer

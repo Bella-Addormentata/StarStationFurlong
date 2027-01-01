@@ -1,0 +1,294 @@
+/**
+ * 📐 Blueprints: what is on one (blueprints.ts), that one is drawn up of a room and built in another (blueprintsHere.ts), what it looks like (planPaint.ts), and what
+ * TYPE and the PACK page say of it (crtPlan.ts, planPanel.ts).
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
+
+const me = vi.hoisted(() => {
+  (globalThis as { window?: unknown }).window ??= { location: { search: '' }, addEventListener() {}, removeEventListener() {} };
+  return { key: 'ann-key', name: 'Ann' };
+});
+vi.mock('./deviceFocus', () => ({ isDeviceFocusActive: () => false, deviceFocus: {} }));
+vi.mock('./identity', () => ({ getPlayerId: () => me.name, getPlayerName: () => me.name, getDefaultRoomId: () => 'home' }));
+vi.mock('./keypair', () => ({ getIdentityPub: () => me.key, hasStoredIdentity: () => true }));
+
+import { MAX_PLAN, MOST_PIECES, asBlueprint, boxAround, countOf, movedTo, piecesOn, sizeWords, turnedBox, type Blueprint } from './blueprints';
+import { buildHere, drawUp, fitHere, initBlueprints, isToMake, keepPlan, planNow, type Fitted } from './blueprintsHere';
+import { kindOfPrint, learnPrint, printIn } from './books';
+import { LEFT_OUT, NO_PLAN, planFacts } from './crtPlan';
+import { setRoomStateArrivedCheck } from './croupier';
+import { rebuildDevices } from './devices';
+import { bindDoorLayoutDoc, readAllDoorLayout, writeDoorLayout } from './doorLayoutDoc';
+import { rebuildDoors } from './doors';
+import { bindFloorPlan, writeRoomDims } from './floorPlanDoc';
+import { FURNITURE, itemAabb, rotXZ, type FurnitureItem, type FurnitureKind, type RoomTheme } from './furniture';
+import { bindFurnitureDoc, readAllFurniture, replaceAllFurniture } from './furnitureDoc';
+import { bindModuleBuildDoc } from './moduleBuildDoc';
+import { rebuildObstacles } from './obstacles';
+import { rebakeWalkableGrid } from './pathfinding';
+import { paintPlan, planScale } from './planPaint';
+import { buildRefusal, builtWords, fitLines, planAsks } from './planPanel';
+import { ROOM_TEMPLATES, setRoomThemeWriter, templateItemsFor } from './roomTemplates';
+import { rebuildSeats } from './seats';
+import { SHEET } from './sheetKit';
+import { placementGate } from './spawnSpot';
+import type { World } from './world';
+
+const stored = new Map<string, string>();
+let [edits, theme, name]: [boolean, RoomTheme, string] = [true, 'interior', 'The bar'];
+let fox = { x: 0, z: 5 };
+const world = { getPlayer: () => ({ getSeatedSeatId: () => null, getPosition: () => fox, getFacing: () => 0 }), getRemotePlayerPositions: () => [] } as unknown as World;
+let built = 0;
+
+/** As the room is drawn. */
+function follow(): void {
+  FURNITURE.splice(0, FURNITURE.length, ...[...readAllFurniture()].map(([id, { kind, x, z, rot, movable, mountParent }]): FurnitureItem => ({ id, kind, pos: { x, z }, rot, movable, ...(mountParent !== undefined && { mountParent }) })));
+  rebuildObstacles();
+  rebakeWalkableGrid();
+  rebuildSeats();
+  rebuildDoors(readAllDoorLayout());
+  rebuildDevices();
+}
+const piece = (kind: FurnitureKind, x = 0, z = 0, rot: FurnitureItem['rot'] = 0): FurnitureItem => ({ id: `${kind}-${x}-${z}`, kind, pos: { x, z }, rot, movable: true });
+const COMPUTER: FurnitureItem = { id: 'wall-computer', kind: 'wall-computer', pos: { x: 1.8, z: 5.97 }, rot: 2, movable: true };
+/** Another room, with a door in its west wall, its computer and these. */
+function room(items: readonly FurnitureItem[] = [], id = 'room'): void {
+  const doc = new Y.Doc();
+  bindFloorPlan(doc);
+  bindDoorLayoutDoc(doc);
+  bindFurnitureDoc(doc);
+  bindModuleBuildDoc(doc, id);
+  writeDoorLayout({ id: 'door', wall: 'x-', lateral: 0, size: 'large' });
+  replaceAllFurniture([COMPUTER, ...items]);
+  [theme, built, fox] = ['interior', 0, { x: 0, z: 5 }];
+  follow();
+}
+const kinds = (): string[] => FURNITURE.map(({ kind }) => kind).filter((kind) => kind !== 'wall-computer').sort();
+const plan = (): Blueprint => {
+  const is = drawUp();
+  if (typeof is === 'string') throw new Error(is);
+  return is;
+};
+
+beforeEach(() => {
+  stored.clear();
+  vi.stubGlobal('localStorage', { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value) });
+  setRoomStateArrivedCheck(() => true);
+  setRoomThemeWriter((is) => { theme = is; });
+  [edits, name] = [true, 'The bar'];
+  initBlueprints({ edits: () => edits, name: () => name, theme: () => theme, gate: () => placementGate(world), built: () => { built += 1; } });
+  room();
+});
+
+/** A small one, for what it says of itself isn't asked. */
+const some: Blueprint = { what: 'plan', title: 'Some', half: [6, 6], theme: 'interior', rows: [{ kind: 'armchair-left', at: [[0, 0, 0]] }], by: { key: 'ben-key', name: 'Ben' } };
+const kindsOn = ({ rows }: Blueprint): string[] => rows.map(({ kind, at }) => `${kind} ${at.length}`).sort();
+const fitted = (from: Blueprint): Fitted => {
+  const is = buildHere(from);
+  if (typeof is === 'string') throw new Error(is);
+  follow();
+  return is;
+};
+/** Where all of it stands, but for the room's own computer. */
+const layout = (): string[] => FURNITURE.filter(({ kind }) => kind !== 'wall-computer').map(({ kind, pos, rot }) => `${kind} ${pos.x} ${pos.z} ${rot}`).sort();
+
+describe('the record of one', () => {
+  const ann = { key: me.key, name: 'Ann' };
+  const bar: Blueprint = { what: 'plan', title: 'The bar', half: [6, 6], theme: 'casino', rows: [{ kind: 'sofa', box: { x0: -1, z0: -0.5, x1: 1, z1: 0.5 }, at: [[1, 2.25, 1], [-3, 0, 0]] }, { kind: 'rug', at: [[0, 0, 0]] }], by: ann };
+  it('comes back as it was, and is a sheet of its own kind in a pack', () => {
+    expect(asBlueprint(JSON.parse(JSON.stringify(bar)))).toEqual(bar);
+    expect([countOf(bar), sizeWords(bar.half), piecesOn(bar).length]).toEqual([3, '12 x 12 m', 3]);
+    const kind = kindOfPrint(bar);
+    learnPrint(kind, bar);
+    expect([kind.startsWith('page'), printIn(kind)]).toEqual([true, bar]);
+    expect(kindOfPrint({ ...bar, rows: [bar.rows[1]] })).not.toBe(kind);
+  });
+  it('and nonsense is none', () => {
+    const wrong: Array<Partial<Record<keyof Blueprint, unknown>>> = [
+      { what: 'sign' }, { title: '' }, { title: 7 }, { half: [6] }, { half: [6, 1000] }, { half: [6, Number.NaN] }, { half: [6.001, 6] }, { theme: 'toString' }, { theme: undefined }, { rows: [] }, { rows: {} }, { by: null },
+      { rows: [{ kind: 'sofa', at: [] }] }, { rows: [{ kind: 'Sofa!', at: [[0, 0, 0]] }] }, { rows: [{ kind: 'sofa', at: [[0, 0, 4]] }] }, { rows: [{ kind: 'sofa', at: [[0, 0]] }] }, { rows: [{ kind: 'sofa', at: [[0, '0', 0]] }] },
+      { rows: [{ kind: 'sofa', box: null, at: [[0, 0, 0]] }] }, { rows: [{ kind: 'sofa', box: { x0: 1, z0: 0, x1: -1, z1: 1 }, at: [[0, 0, 0]] }] }, { rows: [bar.rows[1], bar.rows[1]] },
+      { rows: [{ kind: 'sofa', at: Array.from({ length: MOST_PIECES }, () => [0, 0, 0]) }, bar.rows[1]] }, { rows: [null] },
+    ];
+    for (const some of wrong) expect([some, asBlueprint({ ...bar, ...some })]).toEqual([some, null]);
+    for (const none of [null, undefined, 7, 'plan', []]) expect(asBlueprint(none)).toBeNull();
+    // What another game wrote beside it isn't taken along, and no title is longer than its line.
+    expect(asBlueprint({ ...bar, more: 1, title: 'x'.repeat(99) })).toEqual({ ...bar, title: 'x'.repeat(MAX_PLAN) });
+  });
+  it('turns a piece as the room does', () => {
+    for (const rot of [0, 1, 2, 3] as const) {
+      const box = { x0: -1, z0: -0.5, x1: 2, z1: 0.25 };
+      const corners = [[-1, -0.5], [2, 0.25]].map(([x, z]) => rotXZ(x, z, rot));
+      const is = turnedBox(box, rot);
+      for (const at of corners) expect([is.x0, is.x1].some((x) => Math.abs(x - at.x) < 1e-9) && [is.z0, is.z1].some((z) => Math.abs(z - at.z) < 1e-9)).toBe(true);
+      const sofa = { ...piece('casino-booth', 1, 2, rot) };
+      room([sofa]);
+      const on = piecesOn(plan())[0];
+      const real = itemAabb(sofa)!;
+      expect(boxAround(on)).toEqual({ x0: real.x0, z0: real.z0, x1: real.x1, z1: real.z1 });
+    }
+  });
+  it('keeps to its wall in a room of another size', () => {
+    const at = (x: number, z: number, to: readonly [number, number]) => { const is = movedTo({ x, z }, [6, 6], to); return [is.x, is.z]; };
+    expect([at(5, 0, [9, 6]), at(-5, 5.5, [9, 9]), at(1, -2, [9, 9]), at(-5, 0, [3, 6]), at(5, -5, [6, 6])]).toEqual([[8, 0], [-8, 8.5], [1, -2], [-2, 0], [5, -5]]);
+  });
+});
+
+describe('drawing up a room', () => {
+  it('has its furniture, and nothing that is somebody’s own or the room’s', () => {
+    room([piece('casino-booth', 2, 2), piece('casino-booth', -2, 2, 2), piece('armchair-left', 0, 0), piece('cargo-crate', 4, 4), piece('poster', 0, -5.9), piece('guest-book', 3, 5.9, 2), piece('knit-rug', 1, 1), piece('gas-can', -4, 4), piece('gift-sack', -3, 4), piece('paper-plane', -3, -4)]);
+    expect([kindsOn(plan()), plan().title, plan().half, plan().by.key]).toEqual([['armchair-left 1', 'casino-booth 2'], 'The bar', [6, 6], me.key]);
+    keepPlan({ title: 'Ann’s own' });
+    expect(plan().title).toBe('Ann’s own');
+    expect(planNow()).toEqual(plan());
+    // It is drawn anew as soon as something moves.
+    FURNITURE.find(({ kind }) => kind === 'armchair-left')!.pos.x = 1;
+    expect(piecesOn(plan()).some(({ kind, x }) => kind === 'armchair-left' && x === 1)).toBe(true);
+  });
+  it('is for who may edit it, once it is all there, if there is anything and not too much', () => {
+    room([piece('armchair-left')]);
+    edits = false;
+    expect([drawUp(), planNow(), buildHere({ ...some })]).toEqual(['not yours', null, 'not yours']);
+    edits = true;
+    setRoomStateArrivedCheck(() => false);
+    expect([drawUp(), buildHere({ ...some })]).toEqual(['coming', 'coming']);
+    setRoomStateArrivedCheck(() => true);
+    room();
+    expect(drawUp()).toBe('empty');
+    room(Array.from({ length: MOST_PIECES + 1 }, (_, i) => piece('cherry-tree', (i % 20) / 4, Math.floor(i / 20) / 4)));
+    expect(drawUp()).toBe('many');
+  });
+  it('says in TYPE what it has', () => {
+    room([piece('storage-trunk', 2, 2), piece('armchair-left')]);
+    expect(planFacts(plan())).toEqual(['12 X 12 M, 2 PIECES', '1 OF THEM IS MADE AT A WORKBENCH. WHOEVER BUILDS THE ROOM SEES WHERE IT STANDS, AND MAKES IT.']);
+    for (const words of [...Object.values(NO_PLAN), LEFT_OUT]) expect(words).toBe(words.toUpperCase());
+  });
+});
+
+describe('building from one', () => {
+  it('makes the same room of each of the game’s own', () => {
+    for (const template of ROOM_TEMPLATES) {
+      const items = templateItemsFor(template);
+      if (items.every(({ kind }) => kind === 'wall-computer')) continue;
+      room(items.filter(({ kind }) => kind !== 'wall-computer'));
+      // (The fox stands where nothing will be: but the sea is all around.)
+      const free = [[0, 5], [3, -3.5], [-2.5, 3], [0, 0], [5, 5], [-5, 5], [5, 2.5]].find(([x, z]) => !FURNITURE.some((item) => { const box = itemAabb(item); return box && x > box.x0 - 0.5 && x < box.x1 + 0.5 && z > box.z0 - 0.5 && z < box.z1 + 0.5; }))!;
+      const [was, from] = [layout(), plan()];
+      room();
+      fox = { x: free[0], z: free[1] };
+      const is = fitted(from);
+      const toMake = [...is.toMake].reduce((sum, [, many]) => sum + many, 0);
+      const left = is.noRoom;
+      expect([template.id, is.items.length + toMake + left, is.unknown, is.there]).toEqual([template.id, countOf(from), 0, 0]);
+      // One may be too near to this room's door, and the sea has no place around somebody.
+      expect([template.id, left <= 1]).toEqual([template.id, true]);
+      const now = layout();
+      expect([template.id, now.filter((one) => !was.includes(one))]).toEqual([template.id, []]);
+      expect(now.length).toBe(is.items.length);
+      expect(built).toBe(is.items.length > 0 ? 1 : 0);
+    }
+  }, 20_000);
+  it('adds only what is missing, and takes nothing away', () => {
+    room([piece('casino-booth', 2, 2), piece('armchair-left', -2, 2), piece('cherry-tree', 4, -4)]);
+    const from = plan();
+    room([piece('casino-booth', 2, 2), piece('game-table', -2, 2)]);
+    const first = fitHere(from);
+    expect([first.items.map(({ kind }) => kind), first.there, first.noRoom]).toEqual([['cherry-tree'], 1, 1]);
+    expect(layout().length).toBe(2);
+    fitted(from);
+    expect(layout()).toEqual(['casino-booth 2 2 0', 'cherry-tree 4 -4 0', 'game-table -2 2 0']);
+    const again = fitted(from);
+    expect([again.items, again.there, again.noRoom, built]).toEqual([[], 2, 1, 1]);
+    // The table is gone, and so there is room for the chair.
+    replaceAllFurniture([...readAllFurniture()].filter(([, { kind }]) => kind !== 'game-table').map(([id, { kind, x, z, rot, movable }]) => ({ id, kind, pos: { x, z }, rot, movable })));
+    follow();
+    fitted(from);
+    expect(layout()).toEqual(['armchair-left -2 2 0', 'casino-booth 2 2 0', 'cherry-tree 4 -4 0']);
+  });
+  it('lets what stood in one another do so here, also if one of them stands already', () => {
+    room([piece('casino-booth', 2, 2), piece('armchair-left', 2.5, 2)]);
+    const [from, was] = [plan(), layout()];
+    room([piece('casino-booth', 2, 2)]);
+    fitted(from);
+    expect(layout()).toEqual(was);
+  });
+  it('is never in the way of a door, a panel on a wall, or somebody who stands there', () => {
+    const from: Blueprint = { ...some, rows: [{ kind: 'armchair-left', at: [[0, 5, 0], [-5.4, 0, 0]] }, { kind: 'cherry-tree', at: [[-5.5, 0.5, 0], [1.8, 5.6, 0], [0, -5.5, 0]] }] };
+    const is = fitted(from);
+    expect([layout(), is.noRoom]).toEqual([['cherry-tree 0 -5.5 0'], 4]);
+    fox = { x: 3, z: 0 };
+    fitted(from);
+    expect(layout()).toEqual(['armchair-left 0 5 0', 'cherry-tree 0 -5.5 0']);
+  });
+  it('says what is to make at a workbench, and never makes it', () => {
+    room([piece('storage-trunk', 2, 2), piece('storage-trunk', -2, 2), piece('bookshelf', 4, -4), piece('armchair-left')]);
+    const from = plan();
+    room([piece('storage-trunk', 4, 4)]);
+    const is = fitted(from);
+    expect([kinds(), [...is.toMake], is.there]).toEqual([['armchair-left', 'storage-trunk'], [['storage-trunk', 1], ['bookshelf', 1]], 1]);
+    expect(isToMake('storage-trunk') && !isToMake('armchair-left') && !isToMake('toString')).toBe(true);
+  });
+  it('leaves out what may not be on one, and what this game doesn’t know', () => {
+    const at = [[1, 1, 0]] as const;
+    const is = fitted({ ...some, rows: [{ kind: 'cargo-crate', at }, { kind: 'pallet-jack', at }, { kind: 'wall-computer', at }, { kind: 'clone-vat', at }, { kind: 'oven-of-2028', at }, { kind: 'constructor', at }] });
+    expect([layout(), is.noRoom, is.unknown, built]).toEqual([[], 4, 2, 0]);
+  });
+  it('gives a bare room the look of the one on it, and leaves that of any other', () => {
+    fitted({ ...some, theme: 'casino' });
+    expect(theme).toBe('casino');
+    room([piece('cherry-tree', 4, 4)]);
+    fitted({ ...some, theme: 'casino' });
+    expect(theme).toBe('interior');
+  });
+  it('fits into a larger and a smaller room, by the walls that it stood by', () => {
+    room([piece('armchair-left', 5, 0), piece('armchair-left', -4.5, -5, 2), piece('game-table', 0, 0), piece('armchair-right', 0, 5)]);
+    const from = plan();
+    room();
+    writeRoomDims(3, 3);
+    fox = { x: -7, z: 5 };
+    follow();
+    fitted(from);
+    expect(layout()).toEqual(['armchair-left -7.5 -8 2', 'armchair-left 8 0 0', 'armchair-right 0 8 0', 'game-table 0 0 0']);
+    room();
+    writeRoomDims(1, 1);
+    fox = { x: -2, z: 2 };
+    follow();
+    const small = fitted(from);
+    expect(small.items.length).toBeGreaterThan(0);
+    expect(small.items.length + small.noRoom).toBe(4);
+    for (const item of FURNITURE) { const box = item.kind === 'wall-computer' ? null : itemAabb(item); if (box) expect(Math.max(-box.x0, -box.z0, box.x1, box.z1)).toBeLessThanOrEqual(3.35); }
+  });
+});
+
+describe('what is said and shown of it', () => {
+  const fit = (more: Partial<Fitted> = {}): Fitted => ({ items: [], there: 0, noRoom: 0, toMake: new Map(), unknown: 0, ...more });
+  it('on the phone, before and after', () => {
+    room([piece('casino-booth', 2, 2), piece('storage-trunk', -2, 2), piece('armchair-left')]);
+    const from = plan();
+    const lines = fitLines(from, fit({ items: [piece('armchair-left')], noRoom: 1, toMake: new Map([['storage-trunk', 1], ['bookshelf', 2]]) })).join('\n');
+    expect(lines).toContain('1 of its 3 pieces can be built here.');
+    expect(lines).toContain('1 has no room here');
+    expect(lines).toMatch(/left for you to make: .*trunk.* and 2 × .*shelf/i);
+    expect(fitLines(from, fit({ there: 3 }))).toEqual(['Nothing of it can be built here.', '3 stand here already.']);
+    const html = planAsks('page' as never, { ...from, title: '<b>' }, fit({ items: [piece('armchair-left')] }), '');
+    expect([html.includes('YES, BUILD IT'), html.includes('<b>')]).toEqual([true, false]);
+    expect(planAsks('page' as never, from, null, buildRefusal('not yours'))).toContain('Only who may edit');
+    expect(builtWords(from, fit({ items: [piece('armchair-left')] }))).toContain('1 piece of furniture stands here now, as in “The bar”.');
+  });
+  it('and on the sheet: each piece in its place, and nothing outside of it, however large the room', () => {
+    room([piece('casino-booth', 2, 2), piece('storage-trunk', -2, 2), piece('cherry-tree')]);
+    const bar = plan();
+    for (const half of [[6, 6], [3, 30], [60, 2]] as const) for (const title of ['The bar', 'W'.repeat(MAX_PLAN)]) {
+      const boxes: number[][] = [];
+      paintPlan({ fillStyle: '', fillRect: (...box: number[]) => { boxes.push(box); } } as never, { ...bar, half, title });
+      expect(boxes.length).toBeGreaterThan(30);
+      for (const [x, y, w, h] of boxes) expect(x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= SHEET.w && y + h <= SHEET.h, `${half} ${title} ${[x, y, w, h]}`).toBe(true);
+    }
+    const { by, x, y } = planScale([6, 6]);
+    const boxes: number[][] = [];
+    paintPlan({ fillStyle: '', fillRect: (...box: number[]) => { boxes.push(box); } } as never, bar);
+    // The booth of 2 x 1 m around (2, 2): its upper edge.
+    expect(boxes.some(([left, top, wide]) => Math.abs(left - (x + 7 * by)) <= 1 && Math.abs(top - (y + 7.5 * by)) <= 1 && Math.abs(wide - 2 * by) <= 1.5)).toBe(true);
+  });
+});

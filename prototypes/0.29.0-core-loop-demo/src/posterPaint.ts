@@ -19,6 +19,7 @@ import { DOTS, type Poster } from './posters';
 import { TICKET, paintTicket } from './ticketPaint';
 import { SHEET, coloursOf, heightOf, penOn, setIn, type Colours, type Pen } from './sheetKit';
 import { GUESTS, paintGuestBook } from './guestPaint';
+import { paintPlan } from './planPaint';
 import { BANNER, SIGN, TAG, paintBanner, paintMenu, paintSign, paintTag } from './signPaint';
 
 /** From its edge to its frame, how thick that is, and to what is on it. */
@@ -109,7 +110,7 @@ function paintMonth(pen: Pen, month: number, letters: string, ground: string, al
 }
 
 /** How big one of any kind is, in pixels… */
-const SIZES: Readonly<Record<Single['what'], { w: number; h: number }>> = { poster: SHEET, news: SHEET, diploma: SHEET, menu: SHEET, sign: SIGN, banner: BANNER, letter: ENVELOPE, ticket: TICKET, bizcard: CARD, tag: TAG, guests: GUESTS };
+const SIZES: Readonly<Record<Single['what'], { w: number; h: number }>> = { poster: SHEET, news: SHEET, diploma: SHEET, menu: SHEET, sign: SIGN, banner: BANNER, letter: ENVELOPE, ticket: TICKET, bizcard: CARD, tag: TAG, guests: GUESTS, plan: SHEET };
 export const sizeOf = (sheet: Single): { w: number; h: number } => SIZES[sheet.what];
 /** …and all of it. `colours`: paper and ink of a screen, `names`: 📒 who wrote in a guest book last. */
 export function paintSheet(c2d: PixelSurface, sheet: Single, colours?: Colours, names?: readonly string[]): void {
@@ -122,10 +123,11 @@ export function paintSheet(c2d: PixelSurface, sheet: Single, colours?: Colours, 
   else if (sheet.what === 'menu') paintMenu(c2d, sheet, colours);
   else if (sheet.what === 'banner') paintBanner(c2d, sheet, colours);
   else if (sheet.what === 'tag') paintTag(c2d, sheet, colours);
+  else if (sheet.what === 'plan') paintPlan(c2d, sheet, colours);
   else if (sheet.what === 'guests') paintGuestBook(c2d, sheet, colours, names);
   else paintPoster(c2d, sheet, colours);
 }
-const ALT: Readonly<Record<Single['what'], string>> = { news: 'A newspaper', letter: 'A letter', ticket: 'A ticket', diploma: 'A diploma', bizcard: 'A business card', poster: 'A poster', sign: 'A sign', menu: 'A menu', banner: 'A banner', tag: 'A label', guests: 'A guest book' };
+const ALT: Readonly<Record<Single['what'], string>> = { news: 'A newspaper', letter: 'A letter', ticket: 'A ticket', diploma: 'A diploma', bizcard: 'A business card', poster: 'A poster', sign: 'A sign', menu: 'A menu', banner: 'A banner', tag: 'A label', guests: 'A guest book', plan: 'The blueprint of a room' };
 
 /** …on a canvas of its own; null where there is none. */
 export function sheetCanvas(sheet: Single, colours?: Colours, names?: readonly string[]): HTMLCanvasElement | null {
