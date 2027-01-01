@@ -64,7 +64,7 @@ export const SHEETS: Readonly<Record<SheetOn, OneSheet>> = {
     button: 'TICKETS', called: 'TICKET', now: () => ticketNow(), mount: mountTicketPage, strip: A_STRIP,
     then: 'GIVE THEM AWAY FROM THE PACK PAGE OF YOUR PHONE, OR SWAP THEM. WHOEVER HAS ONE HANDS IT IN WHERE YOU ARE: THAT PUNCHES IT, AND YOU HEAR OF IT. EACH IS GOOD ONCE.',
     printed: (many) => `PRINTED. ${many} TICKETS ARE IN YOUR PACK, TO GIVE AWAY OR TO SWAP`,
-    done: (is, many) => { if (is.what === 'ticket') ticketsPrinted(is, many); },
+    done: (is, many) => { if (is.what === 'ticket') void ticketsPrinted(is, many); },
   },
   diploma: {
     button: 'DIPLOMA', called: 'DIPLOMA', now: () => diplomaNow(), mount: mountDiplomaPage, one: true,

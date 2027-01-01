@@ -90,7 +90,7 @@ function handedInAll(value: unknown): HandedIn[] {
   return (Array.isArray(value) ? value.slice(-MOST_SAID) : []).flatMap((one: unknown) => {
     const { is, times } = (one ?? {}) as Partial<Record<keyof HandedIn, unknown>>;
     const ticket = asTicket(is);
-    if (!ticket?.punched || !Array.isArray(times)) return [];
+    if (left <= 0 || !ticket?.punched || !Array.isArray(times)) return [];
     const all = (times as unknown[]).slice(-left).filter((time): time is [number, string] => Array.isArray(time) && Number.isFinite(time[0]) && typeof time[1] === 'string').map(([at, sig]): [number, string] => [at, sig]);
     left -= all.length;
     return all.length > 0 ? [{ is: ticket, times: all }] : [];
@@ -138,14 +138,26 @@ interface Count {
   total: number;
   /** The one that came last is the last. */
   by: Array<[key: string, name: string, many: number]>;
-  /** When, for as long as anybody may still say so. */
+  /** When, for as long as anybody may still say so… */
   times: Array<[key: string, at: number]>;
+  /** …but of so many only those after this: whatever was before that is not looked at any more, or it could be counted twice. */
+  from?: number;
 }
 /** Of so many kinds of them, the last ones, and so many guests of each by name. */
-const [MOST_KINDS, MOST_GUESTS, MOST_TIMES] = [40, 200, 2_000];
+const [MOST_KINDS, MOST_GUESTS, MOST_TIMES] = [40, 200, 500];
 const DAY_MS = 86_400_000;
 
+/** What could not be kept, as the browser has no room for it: it is done to what is there each time, until it can be. */
+let owed: Array<[Ticket, (of: Count) => void]> = [];
+const MOST_OWED = 500;
+/** (Several players can play in one browser, one after the other.) */
+const isOwn = ({ by }: Ticket): boolean => by.key === getIdentityPub();
 function counts(): Map<string, Count> {
+  const all = keptCounts();
+  for (const [ticket, change] of owed) if (isOwn(ticket)) changeIn(all, ticket, change);
+  return all;
+}
+function keptCounts(): Map<string, Count> {
   try {
     const all = JSON.parse(storageOf().getItem(COUNT_KEY) ?? '[]') as unknown;
     const isCount = (one: unknown): one is [string, Count] => {
@@ -157,23 +169,28 @@ function counts(): Map<string, Count> {
     return new Map();
   }
 }
-/** Change what is kept of one, and keep it. */
-function count(ticket: Ticket, change: (of: Count) => void): Count {
-  const all = counts();
+function changeIn(all: Map<string, Count>, ticket: Ticket, change: (of: Count) => void): Count {
   const of = all.get(ticket.sig) ?? { title: ticket.title, printed: 0, total: 0, by: [], times: [] };
   change(of);
   // (The one that something was done with last comes last.)
   all.delete(ticket.sig);
   all.set(ticket.sig, of);
+  return of;
+}
+/** Change what is kept of one, and keep it (inside withPack: another tab may be at it, too). */
+function count(ticket: Ticket, change: (of: Count) => void): Count {
+  const all = counts();
+  const of = changeIn(all, ticket, change);
   try {
     storageOf().setItem(COUNT_KEY, JSON.stringify([...all].slice(-MOST_KINDS)));
+    owed = owed.filter(([of]) => !isOwn(of));
   } catch {
-    // They hear of each all the same.
+    owed = [...owed, [ticket, change] as (typeof owed)[number]].slice(-MOST_OWED);
   }
   return of;
 }
 /** So many of them came out of the player's own printer. */
-export const ticketsPrinted = (ticket: Ticket, many: number): void => void count(ticket, (of) => { of.printed += many; });
+export const ticketsPrinted = (ticket: Ticket, many: number): Promise<void> => withPack(() => void count(ticket, (of) => { of.printed += many; }));
 
 /** What was handed in of one kind, for whoever made it: how many, and by whom. The last first. */
 export interface CameIn {
@@ -194,30 +211,41 @@ export interface Came {
 }
 /** What they heard of already, whole: another player can say a part of the same, and that hides nothing. */
 const heard = new Set<string>();
+const MOST_HEARD = 4_000;
+/** What there is to tell them of that. */
+const news: Came[] = [];
 /** Once a second (main.ts), out of what the entries of the players in this room say: who handed in one of the player's own tickets since they looked
  *  last. Whoever did has signed that, so it is no matter in whose entry it stands, and whether their fox still stirs. */
 export function hearOfTickets(all: readonly unknown[], now = Date.now()): Came[] {
   const own = getIdentityPub();
-  return all.flatMap((says) => handedInAll(says).flatMap(({ is, times }) => {
+  const came = all.flatMap((says) => handedInAll(says).flatMap(({ is, times }) => {
     const who = is.punched!.who;
     if (is.by.key !== own || who.key === own) return [];
     const text = JSON.stringify(is);
-    return times.flatMap(([at, sig]): Came[] => {
+    return times.flatMap(([at, sig]) => {
       const whole = `${at} ${sig} ${text}`;
       if (!(Math.abs(now - at) < DAY_MS) || heard.has(whole)) return [];
-      if (heard.size > 2 * MOST_TIMES) heard.clear();
+      if (heard.size > MOST_HEARD) heard.clear();
       heard.add(whole);
-      if (!isGenuine(is) || !verifyIdentityStrict(who.key, handed(is, who, at), sig)) return [];
-      let many = 0;
-      const { total, printed } = count(is, (of) => {
-        // (Told before the page was loaded anew.)
-        if (of.times.some(([key, then]) => key === who.key && then === at)) return;
-        of.times = [...of.times.filter(([, then]) => now - then < 2 * DAY_MS), [who.key, at] as [string, number]].slice(-MOST_TIMES);
-        many = 1 + (of.by.find(([key]) => key === who.key)?.[2] ?? 0);
-        of.by = [...of.by.filter(([key]) => key !== who.key), [who.key, who.name, many] as [string, string, number]].slice(-MOST_GUESTS);
-        of.total += 1;
-      });
-      return many > 0 ? [{ who, ticket: is, many, over: printed > 0 && total > printed }] : [];
+      return isGenuine(is) && verifyIdentityStrict(who.key, handed(is, who, at), sig) ? [{ is, who, at }] : [];
     });
   }));
+  // (Where another tab of theirs is at it just now, they are told the next time.)
+  if (came.length > 0) void withPack(() => { for (const one of came) countIn(one, now); });
+  return news.splice(0);
+}
+function countIn({ is, who, at }: { is: Ticket; who: Named; at: number }, now: number): void {
+  let many = 0;
+  const { total, printed } = count(is, (of) => {
+    many = 0;
+    // (Told before the page was loaded anew, or so long ago that nobody knows any more.)
+    if (at <= (of.from ?? -Infinity) || of.times.some(([key, then]) => key === who.key && then === at)) return;
+    const times = [...of.times.filter(([, then]) => now - then < 2 * DAY_MS), [who.key, at] as [string, number]].sort(([, a], [, b]) => a - b);
+    if (times.length > MOST_TIMES) of.from = times[times.length - MOST_TIMES - 1][1];
+    of.times = times.slice(-MOST_TIMES);
+    many = 1 + (of.by.find(([key]) => key === who.key)?.[2] ?? 0);
+    of.by = [...of.by.filter(([key]) => key !== who.key), [who.key, who.name, many] as [string, string, number]].slice(-MOST_GUESTS);
+    of.total += 1;
+  });
+  if (many > 0) news.push({ who, ticket: is, many, over: printed > 0 && total > printed });
 }
