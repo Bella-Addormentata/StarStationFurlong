@@ -18,7 +18,7 @@ import { pageHtml, readingHtml } from './readingBar';
 import { shelfPanelHtml } from './shelfPanel';
 import { takeInPaws } from './spoolHere';
 import { MAX_PAGE, MOST_PAGES, MOST_PICTURES, asWritten, pagesWords, type StoryPage } from './stories';
-import { MOST_STORIES, beginStory, draftTitle, dropStory, isSignedStory, keepStory, openStory, stories, storyDraft, storyNow } from './storiesHere';
+import { MOST_STORIES, beginStory, draftTitle, dropStory, isSignedBook, isSignedStory, keepStory, openStory, stories, storyDraft, storyNow } from './storiesHere';
 import { bookmarkIn, keepBookmark } from './storiesRead';
 import { calledNow } from './typeSheets';
 
@@ -53,12 +53,12 @@ describe('a record', () => {
     expect((asBook({ ...story, title: '' }) as StoryBook).title).toBe('STORY');
   });
 
-  it('has a name by all that is in it, bound or not, and older games can pass it along', () => {
+  it('has a name by all that is in it, bound or not', () => {
     const pages = kindOfPrint({ ...story, cover: undefined } as never);
     expect([kind, pages]).toEqual([expect.stringMatching(/^book[a-z]{12}$/), expect.stringMatching(/^page[a-z]{12}$/)]);
     for (const other of [{ title: 'The ox' }, { pages: PAGES.slice(1) }, { by: { ...by, name: 'Cy' } }, { sig: 'y'.repeat(86) }]) expect(kindOfPrint({ ...story, ...other })).not.toBe(kind);
     expect([learnPrint('bookabcdefghijkl', copy(story)), learnPrint(kind, copy(story))]).toEqual([false, true]);
-    // (A kind of book that only a later version knows goes by the same rule.)
+    // (So does a kind of book that only a later version knows: a game passes that along as well.)
     const later = { what: 'atlas', maps: [1, 2], cover: 'card' };
     expect([learnPrint('bookabcdefghijkl', later), learnPrint('pageabcdefghijkl', later)]).toEqual([false, false]);
   });
@@ -119,6 +119,27 @@ describe('with TYPE', () => {
     expect([keepStory({ title: 'X' }), beginStory(), dropStory()]).toEqual([false, false, false]);
   });
 
+  it('each window goes on with its own one, whatever they write in another', () => {
+    keepStory({ title: 'First' });
+    beginStory();
+    keepStory({ title: 'Second' });
+    openStory(1);
+    // In the other window the second one is open, and they write on in it.
+    const { all } = JSON.parse(store.get('ssf-stories')!) as { all: Array<{ id: number }> };
+    store.set('ssf-stories', JSON.stringify({ all: all.map((one) => (one.id === 2 ? { ...one, title: 'Second, longer' } : one)), on: 2 }));
+    expect(storyDraft().title).toBe('First');
+    keepStory({ title: 'First, longer' });
+    expect(stories().map(({ title }) => title)).toEqual(['First, longer', 'Second, longer']);
+    // They throw away the first one there: this window goes on with what is left.
+    store.set('ssf-stories', JSON.stringify({ all: stories().slice(1), on: 2 }));
+    expect(storyDraft().title).toBe('Second, longer');
+    // And if nothing can be kept they can still look at another one of them.
+    beginStory();
+    localStorage.setItem = () => { throw new Error('full'); };
+    openStory(2);
+    expect(storyDraft().title).toBe('Second, longer');
+  });
+
   it('says what is on each page, and how much room there is', () => {
     expect([pageButton({ text: ' Once upon a time there was' }, 0), pageButton({ text: '', picture: PICTURE }, 1), pageButton({ text: 'A fox', picture: PICTURE }, 2), pageButton({ text: ' ' }, 11)]).toEqual(['1 · ONCE UPON A TIME', '2 · ▣ A PICTURE', '3 · ▣ A FOX', '12 · EMPTY']);
     const says = (...pages: string[]): string => storyWords({ id: 1, title: '', pages: pages.map((text) => ({ text })) }, 0);
@@ -170,6 +191,18 @@ describe('read', () => {
     expect(pageOpen(kind, story)).toBe(0);
   });
 
+  it('in a browser that can keep nothing it is turned all the same', () => {
+    localStorage.setItem = () => { throw new Error('full'); };
+    readBook(kind);
+    turnPages(1);
+    expect([pageOpen(kind, story), bookOf(kind).part]).toEqual([1, 2 / 3]);
+    turnPages(1);
+    turnPages(1);
+    expect([pageOpen(kind, story), hasRead(story)]).toEqual([0, false]);
+    shutBook();
+    expect(bookOf(kind).part).toBe(0);
+  });
+
   it('one of a single page has nothing to turn, and one that its author never signed says so', () => {
     const one: StoryBook = { ...story, pages: [PAGES[0]] };
     const single = kindOfPrint(one) as BookKind;
@@ -193,10 +226,12 @@ describe('read', () => {
   });
 
   it('on a shelf it is called what it is', () => {
-    const on = { kind, book: story, copies: 1, moves: 0, part: 1 / 3, read: false, reads: false };
+    const on = { kind, book: story, copies: 1, moves: 0, part: 1 / 3, read: false, reads: false, signed: true };
     const shelf = { id: 'shelf-a', stands: true, ore: { ...noOre(), [kind]: 1 }, owes: noOre(), label: { by, at: 0, opens: [] } } as never;
     const says = (over: object): string => words(shelfPanelHtml({ shelf, me: 'x', on: [{ ...on, ...over }], own: [], at: kind, arms: false, left: 9, lets: false, people: [], log: [], now: 0, refused: '' }));
     expect(says({})).toMatch(/STORY 3 PAGES The &lt;fox&gt; by Bo &lt;b&gt; A story of 3 pages You are at page 1 of 3 READ ON/);
     expect(says({ reads: true, part: 2 / 3 })).toContain('Your fox is reading it: page 2 of 3');
+    expect([says({}), says({ signed: false })].map((is) => is.includes('It isn’t signed with the key of Bo &lt;b&gt;, so somebody else may have written it.'))).toEqual([false, true]);
+    expect([isSignedBook(story), isSignedBook(null)]).toEqual([false, true]);
   });
 });

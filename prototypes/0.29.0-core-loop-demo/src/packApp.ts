@@ -70,9 +70,10 @@ import { HUNG, hangRefusal, postersPart, type OwnPosters } from './posterPanel';
 import { sheetImage } from './posterPaint';
 import { hangAgain, hangUp, ownPosters, takenDown } from './postersHere';
 import { isBook, isPages, type BookKind, type PageKind } from './bookKinds';
-import { aboutWords, beenWords, farWords, sheetIn, type Book, type Sheet } from './books';
+import { aboutWords, beenWords, farWords, sheetIn, unsignedWords, type Book, type Sheet } from './books';
 import { hasRead, twiceAt } from './booksRead';
 import { coverImage } from './coverPaint';
+import { isSignedBook } from './storiesHere';
 import { beginWords, bookOf, readBook, shutBook, subscribeReading } from './readingHere';
 import { isRoll } from './rollKinds';
 import { rollChip, rollRefusal } from './rollPanel';
@@ -175,6 +176,8 @@ export interface OwnBook {
   read: boolean;
   /** They are at it. */
   reads: boolean;
+  /** Did whoever it says wrote it sign it, or is it a book that nobody signs? */
+  signed: boolean;
 }
 
 /** A box around all there is to one of them. */
@@ -262,11 +265,11 @@ function rollPart({ pack, paws, arms, ravels, lays }: PackPage): string {
 /** 📖 The books in their pack. A fox reads with nothing in its arms. */
 function booksPart({ books, arms, pack, paws }: PackPage): string {
   if (books.length === 0) return '';
-  return panelTitle('📖 YOUR BOOKS') + books.map(({ kind, book, part, read, reads }) => {
+  return panelTitle('📖 YOUR BOOKS') + books.map(({ kind, book, part, read, reads, signed }) => {
     const more = pack[kind] > 1 ? ` · ${pack[kind]} COPIES` : '';
     if (!book) return panelLine(`A book${more}. Your game does not know yet what is in it.`);
     const words = [
-      `<b>${esc(book.title)}</b>${more}`, `by ${esc(book.by.name)}`, esc(aboutWords(book)),
+      `<b>${esc(book.title)}</b>${more}`, `by ${esc(book.by.name)}`, ...(signed ? [] : [`<span style="color:#ff9a7a;">${esc(unsignedWords(book))}</span>`]), esc(aboutWords(book)),
       ...(reads ? [`<span style="color:#2fe6a0;">Your fox is reading it: ${farWords(book, part)}</span>`] : read ? ['<span style="color:#2fe6a0;">✓ READ</span>'] : part > 0 ? [beenWords(book, part)] : []),
     ].map((line) => panelLine(line)).join('');
     return `<div style="display:flex; gap:10px; align-items:flex-start;">${coverImage(kind, 48)}<div style="flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:3px;">${words}${
@@ -446,7 +449,7 @@ function waitElsewhere(): string[] {
 function ownBooks(): OwnBook[] {
   return printsIn(readPack()).filter(isBook).map((kind) => {
     const { book, part, reads } = bookOf(kind);
-    return { kind, book, part, reads, read: book !== null && hasRead(book) };
+    return { kind, book, part, reads, read: book !== null && hasRead(book), signed: isSignedBook(book) };
   });
 }
 

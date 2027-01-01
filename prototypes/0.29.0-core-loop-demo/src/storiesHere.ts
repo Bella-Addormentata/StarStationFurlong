@@ -5,7 +5,7 @@
  * Pinned by stories.test.ts.
  */
 
-import { MAX_TITLE, asBook, plainTitle, type StoryBook } from './books';
+import { MAX_TITLE, asBook, plainTitle, type Book, type StoryBook } from './books';
 import { me } from './cratesHere';
 import { keepDraft, keptDraft, keptWords, textKept } from './keptDraft';
 import { signIdentity } from './keypair';
@@ -36,12 +36,15 @@ function asPageDraft(value: unknown): PageDraft {
   const { text, picture, photo } = (value ?? {}) as Partial<Record<keyof PageDraft, unknown>>;
   return { text: keptWords(text, MAX_PAGE), ...(isPicture(picture) && { picture, ...(typeof photo === 'string' && { photo }) }) };
 }
+/** The one that is open in this window: in another one they may write another. */
+let open: number | null = null;
 /** (They are long, and looked at with every letter that somebody writes.) */
 let read: { text: string | null; is: Kept } | null = null;
 function kept(): Kept {
   const text = textKept(KEY);
   if (read?.text !== text || text === null) read = { text, is: readKept() };
-  return read!.is;
+  const { all, on } = read!.is;
+  return { all, on: all.some(({ id }) => id === open) ? open! : on };
 }
 function readKept(): Kept {
   const { all, on } = keptDraft<Kept>(KEY);
@@ -63,27 +66,34 @@ export function storyDraft(): StoryDraft {
 export const isEmptyPage = (page: PageDraft): boolean => asPage(page) === null;
 export const isEmptyStory = ({ title, pages }: StoryDraft): boolean => title.trim() === '' && pages.every(isEmptyPage);
 
-/** All of these are false if it could not be kept: change the one that they are at… */
+/** False if it could not be kept, as all of these: change the one that they are at… */
 export function keepStory(change: Partial<Omit<StoryDraft, 'id'>>): boolean {
   const { all, on } = kept();
   return keep({ all: all.map((one) => (one.id === on ? { ...one, ...change } : one)), on });
 }
-/** …go on with another one of them… */
-export const openStory = (id: number): boolean => keep({ ...kept(), on: id });
+/** …go on with another one of them, whether or not that is kept… */
+export function openStory(id: number): void {
+  open = id;
+  keep(kept());
+}
 /** …begin one more, or go to one that they have begun already and not written anything in… */
 export function beginStory(): boolean {
   const { all } = kept();
   const empty = all.find(isEmptyStory);
-  if (empty) return openStory(empty.id);
-  if (all.length >= MOST_STORIES) return false;
-  const one = blank(1 + Math.max(...all.map(({ id }) => id)));
-  return keep({ all: [...all, one], on: one.id });
+  const one = empty ?? blank(1 + Math.max(...all.map(({ id }) => id)));
+  if (!empty && (all.length >= MOST_STORIES || !keep({ all: [...all, one], on: one.id }))) return false;
+  openStory(one.id);
+  return true;
 }
 /** …or throw away the one that they are at. (What was printed of it stays.) */
 export function dropStory(): boolean {
   const { all, on } = kept();
   const [at, left] = [all.findIndex(({ id }) => id === on), all.filter(({ id }) => id !== on)];
-  return keep(left.length === 0 ? { all: [blank(1)], on: 1 } : { all: left, on: left[Math.min(at, left.length - 1)].id });
+  const then = left.length === 0 ? [blank(1)] : left;
+  const { id } = then[Math.min(at, then.length - 1)];
+  if (!keep({ all: then, on: id })) return false;
+  open = id;
+  return true;
 }
 
 /** What one is called, for its author. */
@@ -105,3 +115,5 @@ export function storyNow(draft = storyDraft()): StoryBook | null {
 
 /** Did who it says wrote it sign it? */
 export const isSignedStory = (story: StoryBook): boolean => isSignedBy(story.by, toSign(story), story.sig);
+/** …or is it a book that nobody signs? */
+export const isSignedBook = (book: Book | null): boolean => book?.what !== 'story' || isSignedStory(book);

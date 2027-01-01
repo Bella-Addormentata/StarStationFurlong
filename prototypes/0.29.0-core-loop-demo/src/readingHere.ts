@@ -17,8 +17,9 @@ import { learnThings, learntWords } from './recipesHere';
 import { inPaws, subscribePaws, takeInPaws } from './spoolHere';
 import { bookmarkIn, keepBookmark } from './storiesRead';
 
-/** What they read, how long they have been at it, ms, and since when that has not been added, if they are at it. */
-let reads: { kind: BookKind; ms: number; since: number | null } | null = null;
+/** What they read, how long they have been at it, ms, and since when that has not been added, if they are at it. 📔 `page`: the one of a story that is
+ *  open. */
+let reads: { kind: BookKind; ms: number; since: number | null; page: number } | null = null;
 /** …as of when that was written down last. */
 let noted = 0;
 const NOTE_MS = 5_000;
@@ -35,10 +36,8 @@ export function subscribeReading(listener: () => void): () => void {
 
 const partOf = (ms: number, book: TaughtBook): number => Math.min(1, ms / msToRead(book));
 /** 📔 The part of it up to the page that they are at, and that one; nothing before they have opened it. */
-function pagePart(kind: BookKind, { pages }: StoryBook): number {
-  const mark = bookmarkIn(kind);
-  return mark ? Math.min(pages.length, mark.page + 1) / pages.length : 0;
-}
+const pagePart = (kind: BookKind, story: StoryBook): number =>
+  (reads?.kind === kind || bookmarkIn(kind) ? (pageOpen(kind, story) + 1) / story.pages.length : 0);
 export interface OpenBook {
   kind: BookKind;
   /** What is in it, or null: nobody has told this game yet. */
@@ -68,10 +67,11 @@ export function readBook(kind: BookKind, shelf: string | null = null): void {
   const book = bookIn(kind);
   if (!book) return;
   shutBook();
-  reads = { kind, ms: msRead(kind), since: null };
+  // (Who was at the end of a story begins anew.)
+  const page = book.what === 'story' ? (pageOpen(kind, book) + 1) % book.pages.length && pageOpen(kind, book) : 0;
+  reads = { kind, ms: msRead(kind), since: null, page };
   takeInPaws(kind, shelf);
-  // (Who was at its end begins anew.)
-  if (book.what === 'story') turnTo(kind, book, (pageOpen(kind, book) + 1) % book.pages.length === 0 ? 0 : pageOpen(kind, book));
+  if (book.what === 'story') keepBookmark(kind, page, book.pages.length);
   tell();
 }
 
@@ -79,13 +79,14 @@ export function readBook(kind: BookKind, shelf: string | null = null): void {
 export const beginWords = (kind: BookKind, where = ''): string => (bookIn(kind)?.what === 'story' ? '📖 It is open at the top of your screen. Turn its pages there.' : `📖 Your fox reads it for as long as it stands or sits still${where}.`);
 
 /** 📔 The page of it that is open, from 0 on. */
-export const pageOpen = (kind: BookKind, { pages }: StoryBook): number => Math.min(pages.length - 1, bookmarkIn(kind)?.page ?? 0);
-const turnTo = (kind: BookKind, { pages }: StoryBook, page: number): void => keepBookmark(kind, (page + pages.length) % pages.length, pages.length);
+export const pageOpen = (kind: BookKind, { pages }: StoryBook): number =>
+  Math.min(pages.length - 1, reads?.kind === kind ? reads.page : bookmarkIn(kind)?.page ?? 0);
 /** They turn so many pages on, or back. After the last one comes the first. */
 export function turnPages(by: number): void {
   const book = reads && bookIn(reads.kind);
   if (!reads || book?.what !== 'story') return;
-  turnTo(reads.kind, book, pageOpen(reads.kind, book) + by);
+  reads.page = (reads.page + by + book.pages.length) % book.pages.length;
+  keepBookmark(reads.kind, reads.page, book.pages.length);
   tell();
 }
 

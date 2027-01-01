@@ -5,7 +5,7 @@
  */
 
 import type { BookKind } from './bookKinds';
-import { aboutWords, beenWords, farWords, nameOfSkill, plainTitle, shortWords, type Book } from './books';
+import { aboutWords, beenWords, farWords, nameOfSkill, plainTitle, shortWords, unsignedWords, type Book } from './books';
 import { cargoList } from './cargo';
 import { coverImage } from './coverPaint';
 import { fullBar, letting, owesLine } from './cratePanel';
@@ -28,6 +28,8 @@ export interface ShownBook {
   part: number;
   read: boolean;
   reads: boolean;
+  /** Did whoever it says wrote it sign it, or is it a book that nobody signs? */
+  signed: boolean;
 }
 
 export interface ShelfState {
@@ -78,12 +80,13 @@ const covers = ({ on, at }: ShelfState): string => panelChips(on.map(({ kind, bo
 function lookedAt({ on, at, arms }: ShelfState): string {
   const one = on.find(({ kind }) => kind === at);
   if (!one) return on.length > 0 ? panelLine('Press one to see what it is.') : '';
-  const { kind, book, moves, part, read, reads } = one;
+  const { kind, book, moves, part, read, reads, signed } = one;
   const take = moves > 0 ? [panelChip('TAKE IT ALONG', `take:${kind}`)] : [];
   if (!book) return panelLine('Your game does not know yet what is in this one.') + (take.length > 0 ? panelChips(take) : '');
   return [
     panelLine(`<b>${esc(book.title)}</b>${copies(one.copies)}`, 'color:#e0e2ee;'),
     panelLine(`by ${esc(book.by.name)}`),
+    signed ? '' : panelLine(esc(unsignedWords(book)), PANEL_BAD),
     panelLine(esc(aboutWords(book))),
     reads ? panelLine(`Your fox is reading it: ${farWords(book, part)}`, PANEL_GOOD) : read ? panelLine('✓ READ', PANEL_GOOD) : part > 0 ? panelLine(beenWords(book, part)) : '',
     arms ? panelLine('To read it, set down first what is in your arms.') : '',

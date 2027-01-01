@@ -51,12 +51,17 @@ export function paintStoryOnTube(ctx: CrtScreenSurface, rect: { x: number; y: nu
 
 export function mountStoryPage({ changed, told, done }: SheetPageDeps): SheetPage {
   const NOTHING_KEPT = 'THIS BROWSER CAN KEEP NOTHING';
-  const change = (part: Partial<Omit<StoryDraft, 'id'>>): void => {
-    if (!keepStory(part)) told(NOTHING_KEPT);
+  const change = (part: Partial<Omit<StoryDraft, 'id'>>): boolean => {
+    const kept = keepStory(part);
+    if (!kept) told(NOTHING_KEPT);
     changed();
+    return kept;
   };
+  /** The story that is on the screen. (In another window they may have thrown it away.) */
+  let shows = storyDraft().id;
   const changePage = (part: Partial<PageDraft>): void => {
     const draft = storyDraft();
+    if (draft.id !== shows) return turn(0);
     change({ pages: draft.pages.map((page, i) => (i === pageNow(draft) ? { ...page, ...part } : page)) });
   };
   /** What takes away what they wrote they press twice. */
@@ -64,6 +69,7 @@ export function mountStoryPage({ changed, told, done }: SheetPageDeps): SheetPag
   /** Another page, or another story, is on the screen, even if they are writing. */
   const turn = (to: number): void => {
     at = to;
+    shows = storyDraft().id;
     asked = null;
     told('');
     photos.forget();
@@ -71,7 +77,7 @@ export function mountStoryPage({ changed, told, done }: SheetPageDeps): SheetPag
     changed();
   };
 
-  const title = nameInput('What it is called', MAX_TITLE, (to) => change({ title: to }), () => text.focus({ preventScroll: true }));
+  const title = nameInput('What it is called', MAX_TITLE, (to) => (storyDraft().id === shows ? change({ title: to }) : turn(0)), () => text.focus({ preventScroll: true }));
   // (It is on the cover as it is written here.)
   title.style.cssText = 'flex: 1 1 8em; width: 0; max-width: 20em; text-transform: none;';
   const anew = button('A NEW ONE', () => {
@@ -108,7 +114,7 @@ export function mountStoryPage({ changed, told, done }: SheetPageDeps): SheetPag
     const draft = storyDraft();
     const no = pageNow(draft);
     if (draft.pages.length >= MOST_PAGES) return;
-    change({ pages: [...draft.pages.slice(0, no + 1), EMPTY_PAGE, ...draft.pages.slice(no + 1)] });
+    if (!change({ pages: [...draft.pages.slice(0, no + 1), EMPTY_PAGE, ...draft.pages.slice(no + 1)] })) return;
     turn(no + 1);
     text.focus({ preventScroll: true });
   });
@@ -117,22 +123,19 @@ export function mountStoryPage({ changed, told, done }: SheetPageDeps): SheetPag
     const [no, all] = [pageNow(draft), [...draft.pages]];
     if (!all[no + by]) return;
     [all[no], all[no + by]] = [all[no + by], all[no]];
-    change({ pages: all });
-    turn(no + by);
+    if (change({ pages: all })) turn(no + by);
   };
   const [up, down] = [button('MOVE IT UP', () => move(-1)), button('MOVE IT DOWN', () => move(1))];
   const out = button('TAKE IT OUT', () => {
     const draft = storyDraft();
     const no = pageNow(draft);
     if (!isEmptyPage(draft.pages[no]) && !sure(out)) return;
-    change({ pages: draft.pages.length === 1 ? [EMPTY_PAGE] : draft.pages.filter((_, i) => i !== no) });
-    turn(Math.max(0, no - (no === draft.pages.length - 1 ? 1 : 0)));
+    if (change({ pages: draft.pages.length === 1 ? [EMPTY_PAGE] : draft.pages.filter((_, i) => i !== no) })) turn(Math.max(0, no - (no === draft.pages.length - 1 ? 1 : 0)));
   });
   const drop = button('THROW IT ALL AWAY', () => {
     if (!sure(drop)) return;
-    const gone = dropStory();
-    turn(0);
-    if (!gone) told(NOTHING_KEPT);
+    if (dropStory()) turn(0);
+    else told(NOTHING_KEPT);
   });
   function sure(b: HTMLElement): boolean {
     const is = asked?.b === b && Date.now() < asked.until;
@@ -158,6 +161,7 @@ export function mountStoryPage({ changed, told, done }: SheetPageDeps): SheetPag
     sheet,
     refresh() {
       const draft = storyDraft();
+      if (draft.id !== shows) return turn(0);
       const no = pageNow(draft);
       const page = draft.pages[no];
       if (document.activeElement !== title && title.value !== draft.title) title.value = draft.title;

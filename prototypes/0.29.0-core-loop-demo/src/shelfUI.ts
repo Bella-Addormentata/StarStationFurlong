@@ -7,6 +7,7 @@
 
 import { isBook } from './bookKinds';
 import { hasRead } from './booksRead';
+import { isSignedBook } from './storiesHere';
 import type { Named } from './crates';
 import { atHand, me, movable, moveCargo, type AtCrate } from './cratesHere';
 import { moveRefusal } from './cratePanel';
@@ -38,7 +39,7 @@ export function createShelfUI({ itemId, left, people, editsRoom, done }: ShelfUI
   let [looks, refused, gone] = ['', '', false];
   const shown = (kind: ShownBook['kind'], copies: number, moves: number): ShownBook => {
     const { book, part, reads } = bookOf(kind);
-    return { kind, book, copies, moves, part, reads, read: book !== null && hasRead(book) };
+    return { kind, book, copies, moves, part, reads, read: book !== null && hasRead(book), signed: isSignedBook(book) };
   };
   const panel = createMachinePanel({
     id: 'device-bookshelf',

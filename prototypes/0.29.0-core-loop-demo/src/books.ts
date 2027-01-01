@@ -296,6 +296,8 @@ export const shortWords = (book: Book): string => (book.what === 'skill' ? `${vo
 export const farWords = (book: Book, part: number): string => (book.what === 'story' ? `page ${Math.max(1, Math.round(part * book.pages.length))} of ${book.pages.length}` : `${Math.floor(100 * part)}%`);
 /** …said to them, while they are not at it. */
 export const beenWords = (book: Book, part: number): string => (book.what === 'story' ? `You are at ${farWords(book, part)}` : `${farWords(book, part)} read`);
+/** 📔 What there is to say of a story that its author never signed (storiesHere.ts): whoever has the pages can put another name on them. */
+export const unsignedWords = ({ by }: Pick<Book, 'by'>): string => `It isn’t signed with the key of ${by.name}, so somebody else may have written it.`;
 /** What a reader has of it, in a sentence. */
 export const helpsWords = (book: Pick<SkillBook, 'what' | 'skill' | 'vol' | 'to'> | Pick<RecipeBook, 'what' | 'things'> | Pick<StoryBook, 'what' | 'pages'>): string =>
   (book.what === 'skill' ? `What you make counts twice for ${nameOfSkill(book.skill)}, ${levelsWords(book)}.` : book.what === 'recipes' ? `Read it, and you can make what is in it: ${countWords(book.things)}.` : `${pagesWords(book.pages)}, to be read page by page.`);

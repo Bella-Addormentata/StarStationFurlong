@@ -10,7 +10,7 @@
  */
 
 import { BAR_CSS, barButton, barTop } from './armsBar';
-import { aboutWords, beenWords, farWords, helpsWords, minutesWords, msToRead, plainTitle, volumeOf, type Book, type StoryBook } from './books';
+import { aboutWords, beenWords, farWords, helpsWords, minutesWords, msToRead, plainTitle, unsignedWords, volumeOf, type Book, type StoryBook } from './books';
 import { hasRead } from './booksRead';
 import { readAt } from './bookTexts';
 import { coverImage } from './coverPaint';
@@ -19,7 +19,7 @@ import { showLive } from './machinePanel';
 import { bookInPaws, pageOpen, readBook, shutBook, tendReading, turnPages, type OpenBook } from './readingHere';
 import { skillLevel } from './skillsHere';
 import { lentFrom, takeInPaws, tendLent } from './spoolHere';
-import { isSignedStory } from './storiesHere';
+import { isSignedBook } from './storiesHere';
 import { PAGE, photoUrl } from './storyPaint';
 
 export interface ReadingState extends OpenBook {
@@ -62,8 +62,7 @@ export function readingHtml(state: ReadingState): string {
   if (!book) return bar('', ['📖 A book. Your game does not know yet what is in it.'], away);
   const title = `<b>${esc(book.title)}</b> <span style="${PALE}">by ${esc(book.by.name)}</span>`;
   if (book.what === 'story') {
-    // (Whoever has the pages can put another name on them, and then the signature is wrong.)
-    const forged = state.signed ? [] : [`<span style="color:#ff9a7a;">It isn’t signed with the key of ${esc(book.by.name)}, so somebody else may have written it.</span>`];
+    const forged = state.signed ? [] : [`<span style="color:#ff9a7a;">${esc(unsignedWords(book))}</span>`];
     const pages = book.pages.length;
     if (reads) {
       const turn = pages === 1 ? [] : [...(state.page > 0 ? [barButton('◂ BACK', 'turn:-1', 'The page before')] : []), barButton(state.page === pages - 1 ? 'PAGE 1 AGAIN' : 'NEXT ▸', 'turn:1', 'Turn the page', true)];
@@ -123,7 +122,7 @@ export class ReadingBar {
       html: () => {
         const state = bookInPaws();
         const story = state?.book?.what === 'story' ? state.book : null;
-        return state ? readingHtml({ ...state, page: story ? pageOpen(state.kind, story) : 0, signed: !story || isSignedStory(story), read: state.book !== null && hasRead(state.book), level: state.book?.what === 'skill' ? skillLevel(state.book.skill) : 0, lent: lentFrom() !== null }) : '';
+        return state ? readingHtml({ ...state, page: story ? pageOpen(state.kind, story) : 0, signed: isSignedBook(state.book), read: state.book !== null && hasRead(state.book), level: state.book?.what === 'skill' ? skillLevel(state.book.skill) : 0, lent: lentFrom() !== null }) : '';
       },
       press: (what) => {
         const kind = bookInPaws()?.kind;

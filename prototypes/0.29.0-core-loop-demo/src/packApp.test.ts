@@ -45,7 +45,7 @@ const buttons = (over?: Partial<PackPage>): string[] => [...packPageHtml(page(ov
 describe('📖 the books on the PACK page', () => {
   const book: Book = { what: 'skill', skill: 'assembly', vol: 2, to: 45, title: 'Bolts & <nuts>', by: bo, cover: 'card' };
   const kind = kindOfPrint(book) as BookKind;
-  const one: OwnBook = { kind, book, part: 0, read: false, reads: false };
+  const one: OwnBook = { kind, book, part: 0, read: false, reads: false, signed: true };
   const held = (over: Partial<PackPage> = {}): Partial<PackPage> => ({ pack: oreOf({ [kind]: 2, iron: 1 }), books: [one], ...over });
   it('are there to be read, with who wrote them and what they help with', () => {
     expect(words(held())).toMatch(/◆ 1 iron ore 📖 YOUR BOOKS Bolts &amp; &lt;nuts&gt; · 2 COPIES by Bo &lt;b&gt; ASSEMBLY, from level 25 to 45 READ IT TAKE IT IN YOUR PAWS 📚 Put one on a BOOKSHELF, and everybody in that room can read it\. ✋/);
@@ -54,6 +54,7 @@ describe('📖 the books on the PACK page', () => {
     expect([words(held({ books: [{ ...one, part: 0.42 }] })), words(held({ books: [{ ...one, read: true }] }))]).toEqual([expect.stringContaining('42% read READ ON'), expect.stringContaining('✓ READ READ IT AGAIN')]);
     const at = held({ paws: kind, books: [{ ...one, part: 0.42, reads: true }] });
     expect([words(at), buttons(at).slice(0, 2)]).toEqual([expect.stringContaining('Your fox is reading it: 42% SHUT IT PUT IT AWAY'), ['shut:', 'hold:']]);
+    expect(words(held({ books: [{ ...one, signed: false }] }))).toMatch(/by .* It isn’t signed with the key of .*, so somebody else may have written it\./);
     expect(words(held({ books: [{ ...one, book: null }] }))).toContain('A book · 2 COPIES. Your game does not know yet what is in it.');
     const arms = { kind: 'cooler' as const };
     expect([words(held({ arms })).includes('To read one, set down first what is in your arms.'), buttons(held({ arms })).some((what) => what.startsWith('read:'))]).toEqual([true, false]);
