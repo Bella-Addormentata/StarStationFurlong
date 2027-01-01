@@ -11,7 +11,7 @@
  */
 
 import type * as Y from 'yjs';
-import { kindOfPrint, type Print } from './books';
+import { kindOfPrint, learnPrint, type Print } from './books';
 import { MOST_FAXES, isFax, type Crate, type CrateLabel } from './crates';
 import { crateCountOf, crates, cratesIn, cratesVisit, noteCrateCount, writeLabel } from './cratesDoc';
 import { isMine, me, newName } from './cratesHere';
@@ -95,8 +95,9 @@ export function faxLine(): FaxLine | null {
 
 // ── Out it goes ──────────────────────────────────────────────────────────────
 
-/** What that room has yet to hear of. (What it is, and how much, is in the pack's own book.) */
-interface Due { id: string; room: string; address: string; name: string; since: number; ms: number; sheets: number }
+/** What that room has yet to hear of: how much of `kind` is in the pack's own book, and what is on that is here, as it is nowhere else for sure once the sender
+ *  has reloaded the page (toldGoods.ts keeps so many, those in the pack first). */
+interface Due { id: string; room: string; address: string; name: string; since: number; ms: number; sheets: number; kind: string; is: Print }
 const DUE = 'ssf-faxes-due';
 const isDue = (one: unknown): one is Due => (['id', 'room', 'address', 'name'] as const).every((key) => typeof (one as Due | null)?.[key] === 'string') && Number.isFinite((one as Due).since);
 /** (Where the browser can keep nothing, for as long as the page is open.) */
@@ -110,23 +111,30 @@ function keepDues(all: Due[]): void {
   inMemory = keepDraft(DUE, { all }) ? null : all;
 }
 
-/** Tell that room of it: true once it has it. */
-async function bring({ id, room, address, ms, sheets }: Due): Promise<boolean> {
-  const way = address || (await deps?.passTo(room).catch(() => null));
-  const isThere = !!way && !!deps && await deps.visit({ roomId: room, address: way }, (doc) => {
-    const { pack, crates: known } = cratedAll();
-    const mine = known.get(id);
-    // (A pack that has lost its book has nothing more to say of it.)
-    if (mine) doc.transact(() => {
-      // (A second time it isn't heard to print once more.)
-      if (oreTotal(crateCountOf(id, pack, doc).in) < oreTotal(mine.in)) tellPrinting(mine.label.tray ?? '', ms, sheets, Date.now(), doc);
-      writeLabel(id, mine.label, doc);
-      noteCrateCount(id, pack, mine, doc);
-    });
-    return true;
-  }).catch(() => false);
-  if (isThere) keepDues(dues().filter((one) => one.id !== id));
-  return isThere;
+/** Tell that room of it: whether it has it now. ('gone': the pack's book says nothing of it any more, so nobody can tell that room either.) */
+async function bring({ id, room, address, ms, sheets, kind, is }: Due): Promise<'there' | 'gone' | 'no answer'> {
+  learnPrint(kind, is);
+  // (The way there as it is known now, and as it was when it was sent.)
+  for (const way of new Set([await deps?.passTo(room).catch(() => null), address])) {
+    let out: 'there' | 'gone' = 'gone';
+    const isTold = !!way && !!deps && await deps.visit({ roomId: room, address: way }, (doc) => {
+      const { pack, crates: known } = cratedAll();
+      const mine = known.get(id);
+      if (!mine) return true;
+      out = 'there';
+      doc.transact(() => {
+        // (A second time it isn't heard to print once more.)
+        if (oreTotal(crateCountOf(id, pack, doc).in) < oreTotal(mine.in)) tellPrinting(mine.label.tray ?? '', ms, sheets, Date.now(), doc);
+        writeLabel(id, mine.label, doc);
+        noteCrateCount(id, pack, mine, doc);
+      });
+      return true;
+    }).catch(() => false);
+    if (!isTold) continue;
+    keepDues(dues().filter((one) => one.id !== id));
+    return out;
+  }
+  return 'no answer';
 }
 
 /** Send so many of it to the one that is picked: 'sent' once it has come out over there, 'later' if the line broke just then, or why nothing was sent. `ms`: so long the
@@ -143,13 +151,13 @@ export async function sendFax(is: Print, takes: SomeOre, many: number, { ms, she
     const id = again?.id ?? newName('fax');
     const label: CrateLabel = { by: me(), at: now, opens: 'all', tray: printersIn(doc)[0] };
     if (!makeInto({ id, label }, room, oreOf(takes), { ...noOre(), [kindOfPrint(is)]: many }, (pack) => crateCountOf(id, pack, doc))) return 'no paper';
-    const one: Due = { id, room, address, name: deps!.nameOf(room), since: now, ms, sheets };
+    const one: Due = { id, room, address, name: book().find((one) => one.room === room)?.name ?? room, since: now, ms, sheets, kind: kindOfPrint(is), is };
     keepDues([...dues(), one]);
     return one;
   });
   if (typeof due === 'string') return due;
   tries.set(due.id, { at: now, times: 1 });
-  return (await bring(due)) ? 'sent' : 'later';
+  return (await bring(due)) === 'there' ? 'sent' : 'later';
 }
 
 // ── Once a second ────────────────────────────────────────────────────────────
@@ -174,9 +182,9 @@ export function tendFaxes(now = Date.now()): FaxNews[] {
   });
   if (one && deps) {
     tries.set(one.id, { at: now, times: (tries.get(one.id)?.times ?? 0) + 1 });
-    void bring(one).then((isThere) => {
-      if (isThere) news.push({ sent: one.name });
-      else if (now - one.since > LOST_MS) {
+    void bring(one).then((out) => {
+      if (out === 'there') news.push({ sent: one.name });
+      else if (out === 'gone' || now - one.since > LOST_MS) {
         keepDues(dues().filter(({ id }) => id !== one.id));
         news.push({ lost: one.name });
       }

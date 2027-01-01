@@ -5028,6 +5028,7 @@ async function joinRoomAtEpoch(
   refuelLink.wake();
   flowLink.wake();
   rideLink.wake();
+  faxLink.wake();
   lastRouteShipStatus = "";
   planetSummaryBeat = 0;
   shipFlightWatch = window.setInterval(() => {
@@ -5895,6 +5896,7 @@ async function leaveRoomNow(closed: () => void): Promise<void> {
   refuelLink.close(); // ⛽ …and the one that fills up the ship
   flowLink.close(); // 🪢 …and the one of the hoses outside
   rideLink.close(); // 🚕 …and the one to the gates of a ride
+  faxLink.close(); // 📠 …and the one to where something is faxed to
   lastRouteShipStatus = "";
   boardWalkCaches.clear();
   // Invalidate any in-flight joinRoom (see the sessionEpoch declaration).

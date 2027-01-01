@@ -227,7 +227,32 @@ describe('the line breaks', () => {
     Object.assign(wire, { hears: false });
     await sends();
     const day = 86_400_000;
-    expect([await later(NOW + day), (await later(NOW + 3 * day + 1_000)).map(faxNews), await later(NOW + 9 * day)]).toEqual([[], ['📠 Nobody answered at Bo’s <bar> for three days. Your fax is lost.'], []]);
+    expect([await later(NOW + day), (await later(NOW + 3 * day + 1_000)).map(faxNews), await later(NOW + 9 * day)]).toEqual([[], ['📠 Your fax never got through to Bo’s <bar>, and it is lost.'], []]);
+  });
+
+  it('the way there may be another one by then, and the book of the pack may have lost it', async () => {
+    await call();
+    Object.assign(wire, { hears: false });
+    await sends();
+    const ways: string[] = [];
+    let knows = 'new-pass';
+    const comes = { link, nameOf: () => '', passTo: async () => knows, visit: async ({ address }: GateRoom, change: (doc: Y.Doc) => boolean) => (ways.push(address), address === 'new-pass' && change(rooms.get('bar')!)) };
+    initFaxes(comes);
+    expect([await later(NOW + 21_000), ways, inBar().length]).toEqual([[{ sent: 'Bo’s <bar>' }], ['new-pass'], 1]);
+    Object.assign(wire, { hears: false });
+    initFaxes({ ...comes, visit, passTo: async (room) => passes[room] ?? null });
+    await sends(undefined, 1, NOW + 30_000);
+    play(ann, { [PAPER]: 1 });
+    knows = 'old-pass';
+    initFaxes({ ...comes, visit: async ({ address }, change) => (ways.push(address), address === 'pass-bar' && change(rooms.get('bar')!)) });
+    expect([await later(NOW + 60_000), ways.slice(1), inBar().length, await later(NOW + 900_000)]).toEqual([[{ lost: 'Bo’s <bar>' }], ['old-pass', 'pass-bar'], 1, []]);
+  });
+
+  it('what is on it goes with it, whatever this browser still knew of', async () => {
+    await call();
+    Object.assign(wire, { hears: false });
+    await sends();
+    expect(JSON.parse(stores.get(me.key)!.get('ssf-faxes-due')!).all).toMatchObject([{ kind: SIGN, is: sign }]);
   });
 
   it('and it is there, too, if they come by themselves', async () => {

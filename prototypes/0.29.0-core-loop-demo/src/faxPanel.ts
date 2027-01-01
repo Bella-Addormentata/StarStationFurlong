@@ -54,7 +54,7 @@ export function faxTaken({ took, rest }: { took: Cargo; rest: Cargo }, { by }: P
 /** What the player is told. */
 export function faxNews(one: FaxNews): string {
   if ('sent' in one) return `📠 Your fax got through to ${one.sent} after all.`;
-  if ('lost' in one) return `📠 Nobody answered at ${one.lost} for three days. Your fax is lost.`;
+  if ('lost' in one) return `📠 Your fax never got through to ${one.lost}, and it is lost.`;
   const who = [...new Set(one.got.map(({ label }) => label.by.name))];
   return one.got.length === 1 ? `📠 A fax from ${who[0]} is in the printer here: ${cargoList(one.got[0].ore)}. Take it on the PACK page of your phone, or at the desk.`
     : `📠 ${one.got.length} faxes are in the printer here, from ${who.length > 4 ? `${who.slice(0, 3).join(', ')} and ${who.length - 3} more` : listed(who)}. Take them on the PACK page of your phone, or at the desk.`;
