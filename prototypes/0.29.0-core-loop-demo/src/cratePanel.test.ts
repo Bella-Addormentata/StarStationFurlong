@@ -397,3 +397,14 @@ describe('🧶 a pile of fabric', () => {
     expect(words(over)).toMatch(/PUT IN, out of your pack .*\+ 1 ROLL OF PLAIN .*TAKE OUT.* − 1 IRON ORE .*− 2 ROLLS OF FAIR ISLE/);
   });
 });
+
+it('🏷️ says what is on a label on it, and lets its owner stick one on, or peel it off', () => {
+  const kind = 'pageabcdefghijkl' as const;
+  const tags = [{ kind, title: 'Ice <b>', copies: 3 }];
+  const tagged = crate({}, undefined, { label: { ...label(), tag: { title: 'Copper <ore>', line: 'From <far> away', ink: 'black' } } });
+  expect([words({ tags }), words({ tags: [] }).includes('LABEL')]).toEqual([expect.stringContaining('🏷️ STICK A LABEL ON IT “ICE &lt;B&gt;” (3)'), false]);
+  expect(words({ crate: tagged, tags })).toMatch(/^📦 YOUR CRATE “COPPER &lt;ORE&gt;” Only you can open it\. 🏷️ From &lt;far&gt; away .* 🏷️ A LABEL IS ON IT PUT “ICE &lt;B&gt;” OVER IT \(3\) PEEL IT OFF/);
+  expect(buttons({ crate: tagged, tags }).filter((what) => /stick|peel/.test(what))).toEqual([`stick:${kind}`, 'peel']);
+  const theirs = { crate: tagged, me: bo.key };
+  expect([words(theirs).includes('ANN’S CRATE “COPPER &lt;ORE&gt;”'), words(theirs).includes('🏷️ From &lt;far&gt; away'), buttons(theirs).some((what) => /stick|peel/.test(what))]).toEqual([true, true, false]);
+});

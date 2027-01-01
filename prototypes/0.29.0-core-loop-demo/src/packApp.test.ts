@@ -37,7 +37,7 @@ import { useTrunk } from './trunksHere';
 const [ann, bo] = [{ key: 'ann-key', name: 'Ann' }, { key: 'bo-key', name: 'Bo <b>' }];
 const crate = (id: string, over: Partial<Crate> = {}): Crate => ({ id, label: { by: ann, at: 1, opens: [] }, ore: noOre(), owes: noOre(), stands: true, ...over });
 const page = (over: Partial<PackPage> = {}): PackPage => ({
-  pack: noOre(), paws: null, ravels: false, lays: true, arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), earned: crate('pay-1'), paid: noOre(), waits: [], elsewhere: [], clothes: [], hand: null, pieces: { metalwork: 0, assembly: 0, tailoring: 0, electronics: 0 }, books: [], posters: { own: [], down: [], hangs: true, looks: '', now: 0 }, letters: [], notPosted: '', tickets: [], cameIn: [], notPunched: '', cards: [], twice: {}, me: ann.key, mayTake: () => false, mayPutOut: () => false, notGiven: '', refused: '', ...over,
+  pack: noOre(), paws: null, ravels: false, lays: true, arms: null, people: [], to: null, amount: 10, gives: () => 0, left: Infinity, swaps: [], noMat: '', crates: [], bays: new Map(), along: [], drawers: [], freeDrawer: null, trunks: [], share: noOre(), earned: crate('pay-1'), paid: noOre(), waits: [], elsewhere: [], clothes: [], hand: null, pieces: { metalwork: 0, assembly: 0, tailoring: 0, electronics: 0 }, books: [], posters: { own: [], down: [], hangs: true, looks: '', now: 0 }, letters: [], notPosted: '', tickets: [], cameIn: [], notPunched: '', cards: [], tags: [], twice: {}, me: ann.key, mayTake: () => false, mayPutOut: () => false, notGiven: '', refused: '', ...over,
 });
 const words = (over?: Partial<PackPage>): string => packPageHtml(page(over)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = (over?: Partial<PackPage>): string[] => [...packPageHtml(page(over)).matchAll(/data-press="([^"]*)"/g)].map(([, what]) => what);
@@ -62,6 +62,14 @@ describe('📖 the books on the PACK page', () => {
     expect(words({ twice: { assembly: 45 } })).toMatch(/ASSEMBLY 0 .* 📖 You have read a book on it: what you make counts twice up to level 45\. .*TAILORING/);
     expect(words()).not.toContain('counts twice');
   });
+});
+
+it('🏷️ the labels for crates are on the PACK page, and where they go', () => {
+  const tag = { what: 'tag', title: 'Ice <b>', line: 'Cold', ink: 'black', by: bo } as const;
+  const kind = kindOfPrint(tag) as PageKind;
+  const over = { pack: oreOf({ [kind]: 5, iron: 1 }), tags: [{ kind, tag, copies: 5 }] };
+  expect(words(over)).toMatch(/◆ 1 iron ore 🏷️ LABELS Ice &lt;b&gt; · 5 LABELS Cold Go to a crate of yours to stick one on it\./);
+  expect(words()).not.toContain('LABELS');
 });
 
 describe('the PACK page', () => {

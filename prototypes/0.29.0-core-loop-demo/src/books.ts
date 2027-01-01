@@ -14,8 +14,8 @@
  *
  * 🖼️ A poster (posters.ts) is printed and told of in the same way, though there is nothing to bind.
  *
- * ✉️ So is what is for somebody's pack alone, and no wall: a sealed letter (letters.ts) 🎟️ a ticket (tickets.ts) 📇 or a business card (cards.ts). What a later version of the game prints this one takes
- * along, for those who know what it is.
+ * ✉️ So is what is for somebody's pack alone, and no wall: a sealed letter (letters.ts) 🎟️ a ticket (tickets.ts) 📇 a business card (cards.ts) 🏷️ or a
+ * label for a crate (signs.ts). What a later version of the game prints this one takes along, for those who know what it is.
  *
  * 📒 And there are recipe books, of what the author found or drew themselves (recipeBook.ts): whoever has read one can make that, too.
  *
@@ -37,6 +37,7 @@ import { printsIn, type OreCount } from './ore';
 import { peerName } from './peerName';
 import { asNews, type News } from './news';
 import { asPoster, nameOfSheet, type Poster } from './posters';
+import { asBanner, asMenu, asSign, asTag, type Banner, type Menu, type Sign, type Tag } from './signs';
 import { asThings, countWords, hoursFor, paperFor, thingsWords, type Thing } from './recipeBook';
 import { colorsOf, rollOf } from './rolls';
 import { SKILLS, TOP, type Skill } from './skills';
@@ -126,13 +127,15 @@ export type Print = Book | Single;
 /** …if it is a page of its own, and there is nothing to bind: 🖼️ something for a wall, ✉️ or not. */
 export type Single = Sheet | Slip;
 /** ✉️ What nobody hangs up. */
-export type Slip = Letter | Ticket | BusinessCard;
-/** 🖼️ What is a page of its own, and goes on a wall: a poster, 📰 a newspaper, 📜 or a diploma. */
-export type Sheet = Poster | News | Diploma;
-export const isSheet = (print: Print): print is Sheet => print.what === 'poster' || print.what === 'news' || print.what === 'diploma';
-export const isSlip = (print: Print): print is Slip => print.what === 'letter' || print.what === 'ticket' || print.what === 'bizcard';
+export type Slip = Letter | Ticket | BusinessCard | Tag;
+/** 🖼️ What is a page of its own, and goes on a wall: a poster, 📰 a newspaper, 📜 a diploma, 🪧 a sign, 🍹 a menu, 🎉 or a banner. */
+export type Sheet = Poster | News | Diploma | Sign | Menu | Banner;
+const SHEETS: readonly Sheet['what'][] = ['poster', 'news', 'diploma', 'sign', 'menu', 'banner'];
+const SLIPS: readonly Slip['what'][] = ['letter', 'ticket', 'bizcard', 'tag'];
+export const isSheet = (print: Print): print is Sheet => (SHEETS as readonly string[]).includes(print.what);
+export const isSlip = (print: Print): print is Slip => (SLIPS as readonly string[]).includes(print.what);
 export const isSingle = (print: Print): print is Single => isSheet(print) || isSlip(print);
-const asPrint = (value: unknown): Print | null => asPoster(value) ?? asNews(value) ?? asLetter(value) ?? asTicket(value) ?? asDiploma(value) ?? asCard(value) ?? asBook(value);
+const asPrint = (value: unknown): Print | null => [asPoster, asNews, asLetter, asTicket, asDiploma, asCard, asSign, asMenu, asBanner, asTag, asBook].reduce<Print | null>((is, as) => is ?? as(value), null);
 /** What a page of its own is called. */
 export const nameOfSingle = (is: Single): string => (is.what === 'letter' ? `For ${is.to.name}` : is.what === 'diploma' ? `Diploma for ${is.to.name}` : is.what === 'bizcard' ? `Card of ${is.by.name}` : is.what === 'poster' ? nameOfSheet(is) : is.title);
 
@@ -155,9 +158,10 @@ function inOrder(value: unknown, deep = 0): unknown {
 }
 
 function nameFor(print: Print): BookKind | PageKind {
-  if (isSlip(print) || print.what === 'diploma') return nameOfAny(print);
+  // (What there was before there were letters has a name of its own making.)
+  if (print.what !== 'poster' && print.what !== 'news' && print.what !== 'skill' && print.what !== 'recipes') return nameOfAny(print);
   const { what, title, by } = print;
-  const cover = isSheet(print) ? undefined : print.cover;
+  const cover = print.what === 'poster' || print.what === 'news' ? undefined : print.cover;
   const about = print.what === 'skill' ? [print.skill, print.vol, print.to] : print.what === 'recipes' ? [print.things] : print.what === 'news' ? [print.head, print.story, print.picture, print.day, print.market, print.jobs]
     : [print.line, print.ink, print.look, print.picture, ...(print.month === undefined ? [] : [print.month])];
   const word = wordFor(JSON.stringify([what, ...about, title, by.key, by.name, ...(cover ? [cover === 'card' ? cover : rollOf(cover)] : [])]));
@@ -183,6 +187,8 @@ function learn(kind: BookKind | PageKind, print: Print): void {
     callSlip(kind, `${is} “${print.title}”`, `${is}s “${print.title}”`, dyeOf(print.ink).colors.normal);
   }
   else if (print.what === 'diploma') callSlip(kind, `diploma for ${print.to.name}`, `diplomas for ${print.to.name}`, dyeOf(print.ink).colors.normal);
+  else if (print.what === 'sign' || print.what === 'menu' || print.what === 'banner') callSheet(kind, print.what, print.title, dyeOf(print.ink).colors.normal);
+  else if (print.what === 'tag') callSheet(kind, 'label', print.title, dyeOf(print.ink).colors.normal);
   else if (print.what === 'bizcard') callSlip(kind, `card of ${print.by.name}`, `cards of ${print.by.name}`, dyeOf(print.ink).colors.normal);
   else callPrint(kind, print.title, coverColors(print)[0]);
 }
@@ -200,7 +206,7 @@ export function learnPrint(kind: unknown, value: unknown): kind is BookKind | Pa
 
 /** What this version of the game doesn't know, and a later one does: it is told of as it is, and nothing else comes of it. */
 const later = new Map<BookKind | PageKind, object>();
-const WHATS: ReadonlyArray<Print['what']> = ['skill', 'recipes', 'poster', 'news', 'letter', 'ticket', 'diploma', 'bizcard'];
+const WHATS: ReadonlyArray<Print['what']> = ['skill', 'recipes', ...SHEETS, ...SLIPS];
 /** As long as the record of one may be. */
 const MOST_LATER = 20_000;
 function learnLater(kind: BookKind | PageKind, value: unknown): boolean {

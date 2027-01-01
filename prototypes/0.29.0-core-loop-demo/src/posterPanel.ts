@@ -1,6 +1,7 @@
 /**
  * 🖼️ What there is to say of posters (postersHere.ts): at one that hangs on a wall, and on the PACK page of the phone (packApp.ts). 📰 A newspaper
- * can be read there, too, by whoever was given one, 📜 and a diploma says whether whoever it names has signed it.
+ * can be read there, too, by whoever was given one, 📜 and a diploma says whether whoever it names has signed it. 🪧 The same goes for signs, menus and
+ * banners.
  *
  * Pure: strings in, HTML out. Pinned by postersHere.test.ts.
  */
@@ -58,6 +59,9 @@ export function sheetLines(sheet: Sheet, now: number, signed?: Signed): string[]
     const box = (name: string, lines: readonly string[]): string[] => (lines.length > 0 ? [strong(name), list(lines)] : []);
     return [strong(title), panelLine(esc(dateOf(day))), strong(head), ...(story ? [panelLine(esc(story))] : []), ...(market.length + jobs.length > 0 ? [...box(MARKET_HEAD, market), ...box(JOBS_HEAD, jobs)] : [panelLine(NO_NEWS)])];
   }
+  if (sheet.what === 'banner') return [strong(sheet.title)];
+  if (sheet.what === 'sign') return [strong(sheet.title), ...(sheet.line ? [panelLine(esc(sheet.line))] : [])];
+  if (sheet.what === 'menu') return [strong(sheet.title), list(sheet.dishes.map(({ name, price }) => `${name}${price ? `: ${price}` : ''}`))];
   const { title, line, month } = sheet;
   if (month === undefined) return [strong(nameOfSheet(sheet)), ...(title && line ? [panelLine(esc(line))] : [])];
   const rare = stillToCome(month, now);
@@ -66,7 +70,8 @@ export function sheetLines(sheet: Sheet, now: number, signed?: Signed): string[]
     ...(rare.length > 0 ? [panelLine('Rare rocks, by your clock:'), list(rare.map((one) => `🌟 ${one[0].toUpperCase()}${one.slice(1)}`))] : [panelLine('No more rare rocks come this month.')]),
   ];
 }
-const titleOf = (sheet: Sheet | null): string => (sheet?.what === 'news' ? '📰 NEWSPAPER' : sheet?.what === 'diploma' ? '📜 DIPLOMA' : sheet?.month !== undefined ? '🗓️ CALENDAR' : '🖼️ POSTER');
+const TITLES: Readonly<Record<Sheet['what'], string>> = { poster: '🖼️ POSTER', news: '📰 NEWSPAPER', diploma: '📜 DIPLOMA', sign: '🪧 SIGN', menu: '🍹 MENU', banner: '🎉 BANNER' };
+const titleOf = (sheet: Sheet | null): string => (sheet?.what === 'poster' && sheet.month !== undefined ? '🗓️ CALENDAR' : TITLES[sheet?.what ?? 'poster']);
 
 export function posterPanelHtml({ crate, poster, signed, image = '', me, edits, refused, now }: PosterState): string {
   const mine = crate?.label.by.key === me;

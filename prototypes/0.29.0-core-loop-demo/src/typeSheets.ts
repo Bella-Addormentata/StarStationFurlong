@@ -13,11 +13,13 @@ import { mountDiplomaPage } from './crtDiploma';
 import { mountLetterPage } from './crtLetter';
 import { mountNewsPage } from './crtNews';
 import { mountPosterPage, type SheetPage, type SheetPageDeps } from './crtPoster';
+import { mountBannerPage, mountMenuPage, mountSignPage, mountTagPage } from './crtSigns';
 import { mountTicketPage } from './crtTicket';
 import { diplomaNow } from './diplomasHere';
 import { letterNow } from './lettersHere';
 import { newsNow } from './newsHere';
 import { drafted, posterDraft } from './posterDraft';
+import { bannerNow, menuNow, signNow, tagNow } from './signsHere';
 import { A_STRIP } from './tickets';
 import { ticketNow, ticketsPrinted } from './ticketsHere';
 
@@ -75,6 +77,26 @@ export const SHEETS: Readonly<Record<SheetOn, OneSheet>> = {
     button: 'BUSINESS CARDS', called: 'CARD', now: () => cardNow(), mount: mountCardPage, strip: A_STRIP,
     then: 'GIVE THEM AWAY FROM THE PACK PAGE OF YOUR PHONE. WHOEVER HAS ONE ADDS YOU TO THEIR CONTACTS WITH IT THERE, AND CAN SEND YOU LETTERS THEN.',
     printed: (many) => `PRINTED. ${many} CARDS ARE IN YOUR PACK, TO GIVE AWAY`,
+  },
+  sign: {
+    button: 'SIGN', called: 'SIGN', now: () => signNow(), mount: mountSignPage,
+    then: 'HANG IT UP FROM THE PACK PAGE OF YOUR PHONE, IN A ROOM THAT YOU MAY EDIT. IN EDIT ROOM YOU MOVE IT TO WHERE IT BELONGS, LIKE BESIDE A DOOR.',
+    printed: (many) => `${onWall(many)}HANG ${many > 1 ? 'THEM' : 'IT'} UP ${PHONE}`,
+  },
+  menu: {
+    button: 'MENU', called: 'MENU', now: () => menuNow(), mount: mountMenuPage,
+    then: 'HANG IT UP BY THE BAR FROM THE PACK PAGE OF YOUR PHONE. WHAT IT SAYS THAT THINGS COST IS FOR YOU AND YOUR GUESTS TO SETTLE.',
+    printed: (many) => `${onWall(many)}HANG ${many > 1 ? 'THEM' : 'IT'} UP ${PHONE}`,
+  },
+  banner: {
+    button: 'BANNER', called: 'BANNER', now: () => bannerNow(), mount: mountBannerPage,
+    then: 'HANG IT UP FROM THE PACK PAGE OF YOUR PHONE, IN A ROOM THAT YOU MAY EDIT. IT GOES HIGH UP ON A WALL, OVER ALL THAT IS THERE.',
+    printed: (many) => `${onWall(many)}HANG ${many > 1 ? 'THEM' : 'IT'} UP ${PHONE}`,
+  },
+  tag: {
+    button: 'LABELS FOR CRATES', called: 'LABEL', now: () => tagNow(), mount: mountTagPage, strip: A_STRIP,
+    then: 'GO TO A CRATE OF YOURS AND STICK ONE ON IT. EVERYBODY SEES IT THERE.',
+    printed: (many) => `PRINTED. ${many} LABELS ARE IN YOUR PACK: GO TO A CRATE OF YOURS, AND STICK ONE ON IT`,
   },
 };
 export const ALL_SHEETS = Object.entries(SHEETS) as ReadonlyArray<[SheetOn, OneSheet]>;

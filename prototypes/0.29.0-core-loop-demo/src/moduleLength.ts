@@ -18,7 +18,7 @@ import type { DoorLayoutRecord, DoorWall } from './doorLayoutDoc';
 import { moduleHalves } from './doorMatch';
 import { TILE_SIZE, clampToRoomWalk, doorLateralLimitForWall, type RoomDims } from './floorPlanDoc';
 import {
-  FURNITURE_DEFS, deviceFrontFor, footprintAabb, isFloorCutKind, isRoomSizedKind, isWallMounted, wallMountBox, wallOf, wallOfMountRot,
+  FURNITURE_DEFS, deviceFrontFor, footprintAabb, hangsAbove, isFloorCutKind, isRoomSizedKind, isWallMounted, viewsOf, wallMountBox, wallOf, wallOfMountRot,
   type Box, type FurnitureItem,
 } from './furniture';
 import type { FurnitureRecord } from './furnitureDoc';
@@ -191,7 +191,7 @@ function inPartThatGoes(room: RoomLayout, next: RoomLayout, withCap: ReadonlySet
  *  on its wall and whatever stands there or where it is used from? What only
  *  decorates a wall hangs above the rest. */
 function meet(a: FurnitureRecord, b: FurnitureRecord): boolean {
-  const [onA, onB] = [a, b].map((f) => boxOf(f) ?? (FURNITURE_DEFS[f.kind].device ? wallMountBox(f.kind, f, f.rot) : null));
+  const [onA, onB] = [a, b].map((f) => boxOf(f) ?? (FURNITURE_DEFS[f.kind].device && !hangsAbove(f.kind) ? wallMountBox(f.kind, f, f.rot) : null));
   if (!onA || !onB) return false;
   const inFront = (f: FurnitureRecord, o: FurnitureRecord): boolean => {
     const box = boxOf(o);
@@ -202,11 +202,11 @@ function meet(a: FurnitureRecord, b: FurnitureRecord): boolean {
 }
 
 /** 🏬 Can a fox stand at this rack for what is in it, on one side at least, 🗄️ or before one for
- *  machines? */
+ *  machines, 🎉 and somewhere from where it sees this banner? */
 function isOpen(rack: FurnitureRecord, { dims, furniture, cupolas }: RoomLayout): boolean {
   const half = moduleHalves(dims);
   const glass = cupolaPlans(half, cupolas);
-  return waysTo(rack.kind, rack).some((at) => {
+  return (hangsAbove(rack.kind) ? viewsOf(rack, rack.rot) : waysTo(rack.kind, rack)).some((at) => {
     const { x, z } = clampToRoomWalk(at.x, at.z, half, glass);
     return x === at.x && z === at.z && ![...furniture.values()].some((f) => {
       const box = boxOf(f);
@@ -239,6 +239,6 @@ function atNewPlace(room: RoomLayout, next: RoomLayout, withCap: ReadonlySet<str
     }
   }
   // 🏬 (What is in a rack may be somebody else's.)
-  const shut = inside.find(([id, f]) => isRack(f.kind) && !isOpen(f, next) && isOpen(room.furniture.get(id)!, room));
+  const shut = inside.find(([id, f]) => (isRack(f.kind) || hangsAbove(f.kind)) && !isOpen(f, next) && isOpen(room.furniture.get(id)!, room));
   return shut ? `nobody could get to ${shut[0]} any more: move it first` : null;
 }

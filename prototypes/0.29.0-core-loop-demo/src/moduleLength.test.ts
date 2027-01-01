@@ -192,7 +192,11 @@ describe('🏬 crates in a rack', () => {
     expect([ask(corner), ask(corner, { cupolas: ['y+'] })]).toEqual([null, no]);
     // One that nobody can get to already is not what keeps the module from it.
     expect(ask({ rack: piece('cargo-rack', 0, 0), before: piece('lamp-table', 0, -1.5), behind: piece('lamp-table', 0, 1.5) })).toBeNull();
-    // Nothing but a rack asks for that.
+    // 🎉 A banner is seen from further off as well, and hangs over what stands there, but from somewhere it has to be.
+    const hangs = piece('banner', 0, 8.97, 2);
+    const row2 = (...z: number[]) => Object.fromEntries(z.flatMap((at) => [-1, 0, 1].map((x) => [`t${x}${at}`, piece('lamp-table', x, at)])));
+    expect([ask({ hangs }), ask({ hangs, ...row2(2) }), ask({ hangs, ...row2(-1.5, -0.5, 0.5, 1.5, 2.5) })]).toEqual([null, null, 'nobody could get to hangs any more: move it first']);
+    // Nothing but these asks for that.
     expect(ask({ sofa: piece('sofa-back', 0, 8.5), lamp: piece('lamp-table', 0, 1.5) })).toBeNull();
   });
 });

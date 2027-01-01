@@ -149,7 +149,7 @@ import { buildCrate } from "./crateBuild";
 import { buildGasCan } from "./gasCanBuild";
 import { buildRack } from "./rackBuild";
 import { buildBookshelf } from "./bookshelfBuild";
-import { POSTER_SIZE, POSTER_Y, buildPoster } from "./posterBuild";
+import { BANNER_SIZE, BANNER_Y, POSTER_SIZE, POSTER_Y, buildBanner, buildPoster } from "./posterBuild";
 import { asBay, highOf } from "./racks";
 import { buildMachineRack } from "./machineRackBuild";
 import { buildVatSite } from "./vatSiteBuild";
@@ -286,6 +286,8 @@ export type FurnitureKind =
   | "bookshelf"
   // 🖼️ Somebody's poster, on a wall (postersHere.ts).
   | "poster"
+  // 🎉 …and a banner, over all that is there.
+  | "banner"
   | "gift-sack"
   | "swap-mat"
   | "pallet-jack"
@@ -558,7 +560,7 @@ export interface FurnitureDef {
    * into it. Shrinking WALL_CLEARANCE, or adding a wall kind that protrudes
    * further, is what would break this; mounting height has nothing to do with it.
    */
-  wallMount?: { halfW: number };
+  wallMount?: { halfW: number; above?: true };
   /**
    * 🌊 Obstacle override for kinds whose blocked area is NOT one rectangle.
    * A winding river is the case that forced it: a single AABB around the band
@@ -5882,6 +5884,21 @@ export const FURNITURE_DEFS: Record<FurnitureKind, FurnitureDef> = {
       faceAngle: Math.PI,
       eye: { x: -0.45, y: 1.68, z: 2 },
       anchor: { x: -0.45, y: POSTER_Y, z: 0 },
+    },
+  },
+  // 🎉 The same for a banner, but that it is over screens and boards, and over what stands on the floor.
+  banner: {
+    kind: "banner",
+    build: buildBanner,
+    footprint: null,
+    wallMount: { halfW: BANNER_SIZE.w / 2, above: true },
+    functions: ["poster"],
+    device: {
+      kind: "poster",
+      front: { x: 0, z: 1.5 },
+      faceAngle: Math.PI,
+      eye: { x: -0.7, y: 2.3, z: 3.2 },
+      anchor: { x: -0.7, y: BANNER_Y - 0.1, z: 0 },
     },
   },
   // 🎁 A sack with something in it for somebody (sacksHere.ts), and as little for the DEV menu.
@@ -15109,6 +15126,13 @@ export function isWallMounted(kind: FurnitureKind): boolean {
   return FURNITURE_DEFS[kind].wallMount !== undefined;
 }
 
+/** 🎉 Does it hang over the screens and boards on a wall, and over whatever stands before that? (Not over a door: its sign is there.) */
+export const hangsAbove = (kind: FurnitureKind): boolean => FURNITURE_DEFS[kind].wallMount?.above === true;
+/** Does a window in that wall reach up to where such a piece would hang? To a banner only one that ends higher than where that begins. */
+export const reachedBy = (kind: FurnitureKind, { across, h }: { across: number; h: number }): boolean => !hangsAbove(kind) || across + h / 2 > BANNER_Y - BANNER_SIZE.h / 2 - 0.1;
+/** Could two kinds that hang on a wall be over one another there? 🌹 What only decorates a wall goes up as high as it likes. */
+const shareWall = (a: FurnitureKind, b: FurnitureKind): boolean => hangsAbove(a) === hangsAbove(b) || !FURNITURE_DEFS[a].device || !FURNITURE_DEFS[b].device;
+
 /** Gap from the wall plane to a mounted panel's origin — the flush-mount
  *  inset the wall computer has always used (its 0.12 m housing straddles the
  *  plane, so the screen face ends up just inside the room). */
@@ -15280,7 +15304,7 @@ export function wallMountHungOver(
   const slab = wallMountBox(kind, pos, rot);
   if (!slab) return null;
   for (const o of others) {
-    if (o.id === selfId || o.rot !== rot) continue;
+    if (o.id === selfId || o.rot !== rot || !shareWall(kind, o.kind)) continue;
     const ob = wallMountBox(o.kind, o.pos, o.rot);
     if (ob && slab.x0 < ob.x1 && slab.x1 > ob.x0 && slab.z0 < ob.z1 && slab.z1 > ob.z0) return o;
   }
@@ -15320,12 +15344,23 @@ export function deviceFrontFor(
   return computeFront({ x: pos.x + fr.x, z: pos.z + fr.z }, aabb, isWalkable);
 }
 
+/** 🎉 From where a banner is looked at: as near as there is floor to stand on beside whatever stands under it. */
+const OVER_IT = [1.5, 2, 2.5, 3, 3.5, 4].flatMap((z) => [0, -1, 1].map((x) => ({ x, z })));
+/** …in the room, of one that hangs here, the best first. Any of them will do: World has the fox go to the first that it gets to (rackFloor.ts). */
+export const viewsOf = (pos: { x: number; z: number }, rot: Rot): Array<{ x: number; z: number }> => OVER_IT.map(({ x, z }) => {
+  const at = rotXZ(x, z, rot);
+  return { x: pos.x + at.x, z: pos.z + at.z };
+});
 /** 🔌 A device's template, for one that can be used from either side the other
  *  way round where there is no floor to stand on at the first. */
 function deviceSide(
   kind: FurnitureKind, pos: { x: number; z: number }, rot: Rot, isWalkable: (x: number, z: number) => boolean,
 ): DeviceTemplate | undefined {
   const t = FURNITURE_DEFS[kind].device;
+  if (t && hangsAbove(kind)) {
+    const at = viewsOf(pos, rot).findIndex(({ x, z }) => isWalkable(x, z));
+    return at < 0 ? t : { ...t, front: OVER_IT[at] };
+  }
   if (!t?.mirrored) return t;
   const there = (x: number): boolean => {
     const fr = rotXZ(x, t.front.z, rot);
@@ -15453,7 +15488,7 @@ export function buildDeviceList(
       // the edit-mode placement gate calls it to predict where this line will
       // put the stand-point after a commit, and that prediction is only worth
       // anything while both sides are literally the same code.
-      // (🏬 At a rack, and at what stands in one, World has the fox elsewhere: rackFloor.ts.)
+      // (🏬 At a rack, at what stands in one, 🎉 and before a banner, World has the fox elsewhere: rackFloor.ts.)
       front: deviceFrontFor(item.kind, item.pos, item.rot, itemAabb(item), isWalkable)!,
       faceAngle: normalizeAngle(t.faceAngle + item.rot * (Math.PI / 2)),
       eye: new THREE.Vector3(item.pos.x + eye.x, t.eye.y, item.pos.z + eye.z),

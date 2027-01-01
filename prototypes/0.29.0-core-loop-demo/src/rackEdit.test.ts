@@ -305,12 +305,12 @@ describe('a warehouse', () => {
       return said.ok || said.reason;
     };
     // This shuts the gap, and a fox can walk past it, but not stand where it has to before the rack.
-    expect([says({ ...before, or: behind }), says({ ...behind, or: before })]).toEqual(['would seal off part of the room', 'would seal off part of the room']);
+    expect([says({ ...before, or: [behind] }), says({ ...behind, or: [before] })]).toEqual(['would seal off part of the room', 'would seal off part of the room']);
     expect(says(before)).toBe('would block a stand-point');
     // With another gap there is a way behind it.
     deleteFurnitureItem('row2');
     follow();
-    expect([says({ ...before, or: behind }), says({ ...behind, or: before })]).toEqual([true, true]);
+    expect([says({ ...before, or: [behind] }), says({ ...behind, or: [before] })]).toEqual([true, true]);
   });
 
   it('has a rack from a pallet jack, or the DEV menu, stand there too', () => {
