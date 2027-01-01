@@ -440,7 +440,7 @@ export function mountCrtType(host: HTMLElement, deps: CrtTypeDeps): CrtTypeApp {
     endPrint('');
     const gives = { [kindOfPrint(is)]: copies * madeOf(is) };
     const out = await withPack(() => (turnInto(takes, gives) ? '' : roomFor(takes, gives) ? `YOUR PACK HAS NO PAPER${Object.keys(takes).length > 1 ? ' OR INK' : ''} FOR IT ANY MORE` : NO_ROOM));
-    if (!out && is.what === 'ticket') ticketsPrinted(is, copies * A_STRIP);
+    if (!out && is.what === 'ticket') void ticketsPrinted(is, copies * A_STRIP);
     said = out || nowWhat(is, copies);
   }
 
