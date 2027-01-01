@@ -9,7 +9,7 @@
  *
  * 🖼️ Or a poster (posters.ts): that is made in no time, on a page of its own (crtPoster.ts), and printed in ink of a colour. 📰 And so is a
  * newspaper (news.ts, crtNews.ts). Those come out one at a time, or as a stack. ✉️ Or a letter to somebody, which comes out sealed (letters.ts,
- * crtLetter.ts). 🎟️ Or tickets, a strip of them at a time (tickets.ts, crtTicket.ts). All that is one sheet is in typeSheets.ts.
+ * crtLetter.ts). 📔 Or a story or a photo album, page by page, which is bound as a book is (stories.ts, crtStory.ts). 🎟️ Or tickets, a strip of them at a time (tickets.ts, crtTicket.ts). All that is one sheet is in typeSheets.ts.
  *
  * The book writes itself for as long as TYPE is open, and goes on from there the next time (writingHere.ts): the words that appear are in
  * bookTexts.ts. Whoever hits keys meanwhile helps it along a little. A PRINTER that stands on the desk (deskItems.ts) prints it, on paper out of
@@ -32,6 +32,7 @@ import { PIXEL_ADVANCE, PIXEL_LINE, drawPixelText } from './pixelFont';
 import { createPrinterSound, type PrinterSound } from './printerSound';
 import type { Named } from './crates';
 import { paintSheetOnTube, type SheetPage, type SheetPageDeps } from './crtPoster';
+import { paintStoryOnTube } from './crtStory';
 import { needsOf } from './posters';
 import { MOST_THINGS, thingKey, type Thing } from './recipeBook';
 import { ownThings } from './recipesHere';
@@ -69,7 +70,7 @@ export const printMs = (paper: number): number => 3_000 + 2_500 * paper;
 /** What is on the screen stays there while the desk shows something else: which book that is, and whether it is being written. */
 let on: Which | 'recipes' | SheetOn | null = null;
 const isOneSheet = (which: typeof on): which is SheetOn => typeof which === 'string' && which in SHEETS;
-const sheetNow = (which: SheetOn): Single | null => SHEETS[which].now();
+const sheetNow = (which: SheetOn): Print | null => SHEETS[which].now();
 let writes = false;
 /** What else there is to write is on the left, or else what there is to choose for that. */
 let menu = true;
@@ -140,7 +141,7 @@ export const timesMany = (takes: SomeOre, copies: number): SomeOre => Object.fro
 /** As many as that come out in a stack. */
 const STACK = 5;
 /** What there is to do with them, by what they are. */
-export const nowWhat = (is: Print, copies: number): string => (isSingle(is) ? SHEETS[is.what].printed(copies * madeOf(is)) : 'PRINTED. THE PAGES ARE IN YOUR PACK: BIND THEM AT A WORKBENCH');
+export const nowWhat = (is: Print, copies: number): string => SHEETS[isSingle(is) ? is.what : 'story'].printed(copies * madeOf(is));
 const inkOf = (takes: SomeOre) => ORES.filter(({ kind }) => (takes[kind] ?? 0) > 0);
 /** …said: "1 STACK OF PAPER AND 1 COBALT ORE". */
 export const takesWords = (takes: SomeOre): string => listed([stacks(takes[PAPER] ?? 0), ...inkOf(takes).map((ore) => `${takes[ore.kind]} ${oreName(ore, takes[ore.kind]!)}`)]).toUpperCase();
@@ -155,7 +156,8 @@ const THEN = 'BIND THE PAGES AT A WORKBENCH. ONLY YOU CAN PRINT MORE OF YOUR BOO
 
 /** TYPE on the desk's tube in the room: the page, and the bar under it. */
 export function paintTypeOnTube(ctx: CrtScreenSurface, rect: { x: number; y: number; w: number; h: number }): void {
-  if (isOneSheet(on)) return paintSheetOnTube(ctx, rect, sheetNow(on));
+  if (on === 'story') return paintStoryOnTube(ctx, rect);
+  if (isOneSheet(on)) return paintSheetOnTube(ctx, rect, sheetNow(on) as Single | null);
   const is = draftOf(on ?? { skill: SKILLS[0].skill, vol: 1 as VolumeNo });
   const [cols, rows] = [Math.floor((rect.w - 8) / PIXEL_ADVANCE), Math.floor((rect.h - 14) / PIXEL_LINE)];
   const lines = (is.part > 0 ? typedOf(is, is.part) : is.title).split('\n').flatMap((line) => (line ? inLines(line, cols, 99) : ['']));
@@ -177,6 +179,7 @@ const CSS = `
 .crtk textarea { font: inherit; width: 100%; box-sizing: border-box; resize: none; padding: 2px 6px; background: ${AMBER.black}; color: ${AMBER.white}; border: 1px solid ${AMBER.mid}; scrollbar-width: thin; scrollbar-color: ${AMBER.dim} transparent; }
 .crtk textarea:focus { outline: none; border-color: ${AMBER.white}; }
 .crtt-write { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.crtt-photo { flex: none; align-self: center; max-width: calc(100% - 24px); max-height: 48%; margin: 10px 12px 0; }
 .crtk .crtt-write textarea { flex: 1; min-height: 0; padding: 12px 16px; line-height: 1.35; border: 0; background: transparent; color: ${AMBER.hot}; text-transform: none; }
 .crtt-to { flex: 1 1 8em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; align-self: center; }
 .crtt-foot { flex: none; padding: 8px 12px 10px; border-top: 1px solid ${AMBER.dim}; color: ${AMBER.white}; }
@@ -266,7 +269,8 @@ export function mountCrtType(host: HTMLElement, deps: CrtTypeDeps): CrtTypeApp {
     keysTo(now);
     now.scrollIntoView({ block: 'nearest' });
   });
-  const choose = [pane('BOOK ON A SKILL', ...skills.map(({ b }) => b)), pane('RECIPE BOOK', recipes), pane('ONE SHEET', ...singles.map(({ b }) => b))];
+  const choose = [pane('BOOK ON A SKILL', ...skills.map(({ b }) => b)), pane('RECIPE BOOK', recipes), pane('IN YOUR OWN WORDS', ...singles.filter(({ what }) => what === 'story').map(({ b }) => b)),
+    pane('ONE SHEET', ...singles.filter(({ what }) => what !== 'story').map(({ b }) => b))];
   left.append(other, ...choose, picksLevels, picksThings, ...all('left'));
   /** What can go into a recipe book, as buttons; they stay the same ones for as long as nothing about them changes. */
   let things = '';
@@ -332,7 +336,7 @@ export function mountCrtType(host: HTMLElement, deps: CrtTypeDeps): CrtTypeApp {
     recipes.classList.toggle('on', which === 'recipes');
     for (const { what, b } of singles) b.classList.toggle('on', sheet === what);
     then.textContent = sheet ? SHEETS[sheet].then : THEN;
-    ink.textContent = sheet !== null && sheet !== 'news' && sheet !== 'letter' ? 'THE PRINTER MAKES BLACK INK OUT OF THE CO₂ IN THE AIR, AND THE OTHERS OF ORE FROM YOUR PACK.' : 'THE PRINTER MAKES ITS INK OUT OF THE CO₂ IN THE AIR.';
+    ink.textContent = sheet !== null && sheet !== 'news' && sheet !== 'letter' && sheet !== 'story' ? 'THE PRINTER MAKES BLACK INK OUT OF THE CO₂ IN THE AIR, AND THE OTHERS OF ORE FROM YOUR PACK.' : 'THE PRINTER MAKES ITS INK OUT OF THE CO₂ IN THE AIR.';
     if (isOneSheet(which)) {
       writes = false;
       pages.find(([one]) => one === which)![1].refresh();

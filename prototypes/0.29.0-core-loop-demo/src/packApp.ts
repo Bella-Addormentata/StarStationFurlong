@@ -70,10 +70,10 @@ import { HUNG, hangRefusal, postersPart, type OwnPosters } from './posterPanel';
 import { sheetImage } from './posterPaint';
 import { hangAgain, hangUp, ownPosters, takenDown } from './postersHere';
 import { isBook, isPages, type BookKind, type PageKind } from './bookKinds';
-import { aboutWords, sheetIn, type Book, type Sheet } from './books';
+import { aboutWords, beenWords, farWords, sheetIn, type Book, type Sheet } from './books';
 import { hasRead, twiceAt } from './booksRead';
 import { coverImage } from './coverPaint';
-import { bookOf, readBook, shutBook, subscribeReading } from './readingHere';
+import { beginWords, bookOf, readBook, shutBook, subscribeReading } from './readingHere';
 import { isRoll } from './rollKinds';
 import { rollChip, rollRefusal } from './rollPanel';
 import { knitOn } from './rolls';
@@ -267,7 +267,7 @@ function booksPart({ books, arms, pack, paws }: PackPage): string {
     if (!book) return panelLine(`A book${more}. Your game does not know yet what is in it.`);
     const words = [
       `<b>${esc(book.title)}</b>${more}`, `by ${esc(book.by.name)}`, esc(aboutWords(book)),
-      ...(reads ? [`<span style="color:#2fe6a0;">Your fox is reading it: ${Math.floor(100 * part)}%</span>`] : read ? ['<span style="color:#2fe6a0;">✓ READ</span>'] : part > 0 ? [`${Math.floor(100 * part)}% read`] : []),
+      ...(reads ? [`<span style="color:#2fe6a0;">Your fox is reading it: ${farWords(book, part)}</span>`] : read ? ['<span style="color:#2fe6a0;">✓ READ</span>'] : part > 0 ? [beenWords(book, part)] : []),
     ].map((line) => panelLine(line)).join('');
     return `<div style="display:flex; gap:10px; align-items:flex-start;">${coverImage(kind, 48)}<div style="flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:3px;">${words}${
       arms ? '' : panelChips([reads ? panelChip('SHUT IT', 'shut:') : panelChip(part > 0 && !read ? 'READ ON' : read ? 'READ IT AGAIN' : 'READ IT', `read:${kind}`), panelChip(kind === paws ? 'PUT IT AWAY' : 'TAKE IT IN YOUR PAWS', `hold:${kind === paws ? '' : kind}`)])}</div></div>`;
@@ -507,7 +507,7 @@ async function press(what: string): Promise<void> {
   if (verb === 'hold') takeInPaws(isMade(of) ? of : null);
   else if (verb === 'read' && isBook(of)) {
     readBook(of);
-    deps.done('📖 Your fox reads it for as long as it stands or sits still.');
+    deps.done(beginWords(of));
   }
   else if (verb === 'shut') shutBook();
   else if (verb === 'ravel' && wasRavels !== of) ravels = of;

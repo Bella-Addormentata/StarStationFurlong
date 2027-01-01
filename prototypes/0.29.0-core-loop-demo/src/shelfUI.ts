@@ -15,7 +15,7 @@ import type { DeviceUI } from './devices';
 import { createMachinePanel } from './machinePanel';
 import { noOre, printsIn } from './ore';
 import { inArms, readPack } from './orePack';
-import { bookOf, readBook, shutBook } from './readingHere';
+import { beginWords, bookOf, readBook, shutBook } from './readingHere';
 import { booksOn, letTakeBooks, shelfAt, shelfLog, useShelf } from './shelfHere';
 import { noShelfHtml, shelfPanelHtml, type ShownBook } from './shelfPanel';
 import { takeInPaws } from './spoolHere';
@@ -66,7 +66,7 @@ export function createShelfUI({ itemId, left, people, editsRoom, done }: ShelfUI
         if (verb === 'read') {
           if ((shelf.ore[of] ?? 0) < 1) return;
           readBook(of, shelf.id);
-          done('📖 Your fox reads it for as long as it stands or sits still in this room.');
+          done(beginWords(of, ' in this room'));
         } else if (verb === 'take' || verb === 'put') {
           const moved = await moveCargo(shelf.id, verb === 'put' ? 'in' : 'out', of, 1, at, () => !gone);
           if (typeof moved === 'string') refused = moveRefusal(moved);

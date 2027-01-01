@@ -2,7 +2,7 @@
  * 📖 Which skill books the player has read (books.ts): what they make counts twice from then on, for as long as their level is among
  * those that one of them is for (skills.ts learnt). And how far they are with those that they have begun.
  *
- * (📒 A recipe book leaves something else behind: recipesHere.ts.)
+ * (📒 A recipe book leaves something else behind: recipesHere.ts. 📔 And of a story it is kept at which page they are: storiesRead.ts.)
  *
  * It is kept for each player who plays in this browser, and what they have read is on the list that goes along with them to their
  * other computers (myThings.ts), an entry for each volume.
@@ -11,12 +11,13 @@
  */
 
 import { isBook, type BookKind } from './bookKinds';
-import { VOLUMES, volumeOf, type Book, type SkillBook, type VolumeNo } from './books';
+import { VOLUMES, kindOfPrint, volumeOf, type Book, type SkillBook, type TaughtBook, type VolumeNo } from './books';
 import { getIdentityPub } from './keypair';
 import { myThings, thingId } from './myThings';
 import { storageOf } from './playersHere';
 import { hasThing } from './recipesHere';
 import { SKILLS, type Levels, type Skill } from './skills';
+import { bookmarkIn } from './storiesRead';
 
 const KEY = 'ssf-books-read';
 /** Books that somebody has begun and not read to the end: the last so many. */
@@ -77,9 +78,9 @@ export function levelsRead(skill: Skill, now = Date.now()): Levels[] {
     return to === undefined ? [] : [[from, to] as const];
   });
 }
-/** Have they read that, or one that goes further? 📒 Or can they make all that is in it? */
+/** Have they read that, or one that goes further? 📒 Or can they make all that is in it? 📔 Or were they at its last page? */
 export const hasRead = (book: Book, now = Date.now()): boolean =>
-  (book.what === 'skill' ? (allRead(getIdentityPub(), now).get(volumeKey(book)) ?? 0) >= book.to : book.things.every(hasThing));
+  (book.what === 'skill' ? (allRead(getIdentityPub(), now).get(volumeKey(book)) ?? 0) >= book.to : book.what === 'recipes' ? book.things.every(hasThing) : bookmarkIn(kindOfPrint(book) as BookKind)?.read === true);
 
 /** What this computer has to say of that on the list. */
 export const readHere = (pub = getIdentityPub()): Array<{ thing: string; to: number }> =>
@@ -93,7 +94,7 @@ export function onBookRead(listener: (said: { thing: string; to: number }) => vo
 }
 
 /** They have read it to its end. */
-export function noteRead(kind: BookKind, book: Book, now = Date.now()): void {
+export function noteRead(kind: BookKind, book: TaughtBook, now = Date.now()): void {
   const pub = getIdentityPub();
   if (book.what !== 'skill') {
     const { read, begun } = own(pub);

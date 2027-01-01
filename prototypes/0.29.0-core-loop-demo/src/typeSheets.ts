@@ -1,11 +1,12 @@
 /**
  * 🗒️ All that TYPE on the desk computer (crtTypeApp.ts) makes that is one sheet, and in no time: what its button says, the page on which the player makes
- * it, and what there is to say of it once it is printed. What they give away comes out as a strip of several, from one stack of paper.
+ * it, and what there is to say of it once it is printed. What they give away comes out as a strip of several, from one stack of paper. 📔 And a story, which
+ * is a bundle of pages, and bound then, but they write it themselves, too.
  *
  * What it says is pinned by crtTypeApp.test.ts.
  */
 
-import { nameOfSingle, type Single } from './books';
+import { isSingle, nameOfSingle, type Print, type Single } from './books';
 import { cardNow } from './cardsHere';
 import type { Named } from './crates';
 import { mountCardPage } from './crtCard';
@@ -14,16 +15,18 @@ import { mountLetterPage } from './crtLetter';
 import { mountNewsPage } from './crtNews';
 import { mountPosterPage, type SheetPage, type SheetPageDeps } from './crtPoster';
 import { mountBannerPage, mountMenuPage, mountSignPage, mountTagPage } from './crtSigns';
+import { mountStoryPage } from './crtStory';
 import { mountTicketPage } from './crtTicket';
 import { diplomaNow } from './diplomasHere';
 import { letterNow } from './lettersHere';
 import { newsNow } from './newsHere';
 import { drafted, posterDraft } from './posterDraft';
 import { bannerNow, menuNow, signNow, tagNow } from './signsHere';
+import { storyNow } from './storiesHere';
 import { A_STRIP } from './tickets';
 import { ticketNow, ticketsPrinted } from './ticketsHere';
 
-export type SheetOn = Single['what'];
+export type SheetOn = Single['what'] | 'story';
 interface OneSheet {
   button: string;
   /** What it is called on the line at the bottom. */
@@ -31,22 +34,27 @@ interface OneSheet {
   /** What there is to do with one later. */
   then: string;
   /** It as it would be printed now. */
-  now(): Single | null;
+  now(): Print | null;
   mount(deps: SheetPageDeps, people: () => readonly Named[]): SheetPage;
   /** So many come out of one stack of paper, if that isn't one. */
   strip?: number;
   /** Nobody needs several of it at once. */
   one?: true;
-  /** What there is to do now with so many that were printed. */
+  /** What there is to do now with so many that were printed… */
   printed(many: number): string;
   /** …and what else there is to do about it. */
-  done?(is: Single, many: number): void;
+  done?(is: Print, many: number): void;
 }
 
 const onWall = (many: number): string => `PRINTED. ${many > 1 ? `ALL ${many} ARE` : 'IT IS'} IN YOUR PACK: `;
 const PHONE = 'FROM THE PACK PAGE OF YOUR PHONE';
 
 export const SHEETS: Readonly<Record<SheetOn, OneSheet>> = {
+  story: {
+    button: 'STORY OR PHOTO ALBUM', called: 'STORY', now: () => storyNow(), mount: mountStoryPage,
+    then: 'BIND THE PAGES AT A WORKBENCH. WHOEVER HAS IT READS IT PAGE BY PAGE. PUT IT ON A BOOKSHELF, AND EVERYBODY CAN.',
+    printed: () => 'PRINTED. THE PAGES ARE IN YOUR PACK: BIND THEM AT A WORKBENCH',
+  },
   poster: {
     button: 'POSTER OR CALENDAR', called: 'POSTER', now: () => drafted(posterDraft()), mount: mountPosterPage,
     then: 'HANG IT UP FROM THE PACK PAGE OF YOUR PHONE, IN A ROOM THAT YOU MAY EDIT.',
@@ -105,5 +113,5 @@ export const stripOf = (is: Single): number => SHEETS[is.what].strip ?? 1;
 /** What the line at the bottom says of it: "TICKET", and what that one is called. */
 export const calledNow = (which: SheetOn): [string, string] => {
   const is = SHEETS[which].now();
-  return [SHEETS[which].called, is ? nameOfSingle(is).toUpperCase() : 'A NEW ONE'];
+  return [SHEETS[which].called, is ? (isSingle(is) ? nameOfSingle(is) : is.title).toUpperCase() : 'A NEW ONE'];
 };

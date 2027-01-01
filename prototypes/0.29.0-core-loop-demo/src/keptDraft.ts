@@ -6,10 +6,18 @@
 
 import { storageOf } from './playersHere';
 
-/** All that was kept under that name, whatever it may be; nothing if that is no record. */
+/** What was kept under that name, as it is written down; null for nothing. */
+export function textKept(key: string): string | null {
+  try {
+    return storageOf().getItem(key);
+  } catch {
+    return null;
+  }
+}
+/** All of that, whatever it may be; nothing if it is no record. */
 export function keptDraft<T extends object>(key: string): Partial<Record<keyof T, unknown>> {
   try {
-    const kept = JSON.parse(storageOf().getItem(key) ?? 'null') as unknown;
+    const kept = JSON.parse(textKept(key) ?? 'null') as unknown;
     return typeof kept === 'object' && kept !== null ? kept : {};
   } catch {
     return {};
