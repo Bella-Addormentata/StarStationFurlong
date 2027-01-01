@@ -304,10 +304,16 @@ it('✈️ and it flies through nothing, nor further than it can', () => {
     expect(at()!.z).toBeGreaterThan(2);
   }
   // (All of the floor around a pool is a deck that is a little higher.)
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(12, 0.16, 12), new THREE.MeshBasicMaterial());
-  deck.position.y = 0.08;
+  furnish(piece('pool', 'lazy-pool'));
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(10.4, 0.157, 2.3), new THREE.MeshBasicMaterial());
+  deck.position.set(0, 0.0785, -4.05);
   drawn.set('box', new THREE.Group().add(deck));
-  expect(at()!.z).toBeGreaterThan(2);
+  me.x = -4.5;
+  facing = Math.PI / 2;
+  expect(at()!.x).toBeGreaterThan(1);
+  furnish();
+  expect(at()).toBeNull();
+  facing = 0;
   drawn.clear();
   Object.assign(me, { x: 0, z: 0 });
 });

@@ -20,14 +20,14 @@ import { outRefusal } from './cratePanel';
 import { setRoomStateArrivedCheck } from './croupier';
 import { bindDoorLayoutDoc } from './doorLayoutDoc';
 import { bindFloorPlan } from './floorPlanDoc';
-import { FURNITURE, FURNITURE_DEFS, buildItemGroup, type FurnitureItem } from './furniture';
+import { FURNITURE, FURNITURE_DEFS, buildItemGroup, deckAt, type FurnitureItem } from './furniture';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { rebuildObstacles } from './obstacles';
 import { noOre, type SomeOre } from './ore';
 import { PACK_LIMIT, readPack } from './orePack';
 import { rebakeWalkableGrid } from './pathfinding';
-import { PLANE, flyPlanes, showPlane } from './planeBuild';
+import { PLANE, fliesClear, flyPlanes, showPlane, solidAhead } from './planeBuild';
 import { planePart, throwRefusal } from './planePanel';
 import { MOST_PLANES, headingOf, pickedUpWords, poseAt, secondsOf, type Way } from './planes';
 import { foldable, throwPlane } from './planesHere';
@@ -119,30 +119,30 @@ describe('in the air', () => {
     const crate = (id: string, over: Partial<CrateLabel> = {}, ore: SomeOre = { [SIGN]: 1 }) => ({ id, label: { by: ann, at: Date.now(), opens: 'all', flew: FLEW, ...over }, ore: { ...noOre(), ...ore }, owes: noOre(), stands: true }) as Crate;
     const at = (of = plane) => [of.position.x, of.position.z].map((one) => Math.round(one * 100) / 100 + 0);
     const one = crate('sack-plane_a');
-    showPlane(piece, one, 1_000);
+    showPlane(piece, one, 0, 1_000);
     expect([at(), plane.position.y]).toEqual([[-5, -4], 1.15]);
     flyPlanes(2_500);
     expect([at()[0] > -4 && at()[0] < 0, plane.position.y > 0.1, plane.rotation.y]).toEqual([true, true, headingOf({ from: HERE, to: THERE })]);
     const anew = drawn();
-    showPlane(anew.piece, one, 2_600);
+    showPlane(anew.piece, one, 0, 2_600);
     expect(at(anew.plane)[0]).toBeGreaterThan(at()[0]);
     flyPlanes(9_000);
     expect([at(anew.plane), anew.plane.position.y]).toEqual([[0, 0], 0.03]);
     const third = drawn();
-    showPlane(third.piece, one, 9_100);
+    showPlane(third.piece, one, 0, 9_100);
     expect(at(third.plane)).toEqual([0, 0]);
     // Thrown again, it flies again.
     const again = drawn();
-    showPlane(again.piece, { ...one, label: { ...one.label, at: one.label.at + 5_000 } }, 9_200);
+    showPlane(again.piece, { ...one, label: { ...one.label, at: one.label.at + 5_000 } }, 0, 9_200);
     expect(at(again.plane)).toEqual([-5, -4]);
     flyPlanes(20_000);
     expect(at(again.plane)).toEqual([0, 0]);
     // Who moves or turns it in EDIT ROOM while it flies has it lie there at once.
     for (const edit of [(one: THREE.Group) => { one.rotation.y = Math.PI / 2; }, (one: THREE.Group) => { one.position.x += 1; }]) {
-      for (const sees of [(one: THREE.Object3D, is: Crate) => showPlane(one, is, 31_000), () => flyPlanes(31_000)]) {
+      for (const sees of [(one: THREE.Object3D, is: Crate) => showPlane(one, is, 0, 31_000), () => flyPlanes(31_000)]) {
         const moved = drawn();
         const is = crate(`sack-plane_${Math.random().toString(36).slice(2, 8)}`);
-        showPlane(moved.piece, is, 30_000);
+        showPlane(moved.piece, is, 0, 30_000);
         expect(at(moved.plane)).toEqual([-5, -4]);
         edit(moved.piece as THREE.Group);
         sees(moved.piece, is);
@@ -152,14 +152,57 @@ describe('in the air', () => {
     // …and so it does for who hears of that and of the throw in one.
     const late = drawn();
     late.piece.position.x += 1;
-    showPlane(late.piece, crate('sack-plane_late'), 30_000);
+    showPlane(late.piece, crate('sack-plane_late'), 0, 30_000);
     expect([at(late.plane), late.plane.position.y, late.plane.rotation.y]).toEqual([[0, 0], 0.03, headingOf({ from: HERE, to: THERE })]);
     // One that has lain there for long, or that nobody says was thrown, lies there.
     for (const other of [crate('sack-plane_b', { at: Date.now() - 600_000 }), crate('sack-plane_c', { flew: undefined })]) {
       const { piece: here, plane: lies } = drawn();
-      showPlane(here, other, 10_000);
+      showPlane(here, other, 0, 10_000);
       expect([at(lies), lies.position.y]).toEqual([[0, 0], 0.03]);
     }
+  });
+  it('beside a pool it lies on the deck, which is higher than the floor', () => {
+    const pool = [{ kind: 'lazy-pool' as const, pos: { x: 1, z: 0 } }];
+    expect([deckAt(pool, { x: -4, z: -4 }), deckAt(pool, { x: -4.5, z: -4 }), deckAt([{ kind: 'sofa-back', pos: { x: 0, z: 0 } }], HERE)]).toEqual([0.158, 0, 0]);
+    const way = { from: HERE, to: THERE, floor: 0.158 };
+    expect([poseAt(way, 0).y, poseAt(way, Infinity).y]).toEqual([1.15, 0.188]);
+    const { piece, plane } = drawn();
+    showPlane(piece, { id: 'sack-plane_e', label: { by: ann, at: 1, opens: 'all', flew: FLEW }, ore: noOre(), owes: noOre(), stands: true } as Crate, 0.158);
+    expect(plane.position.y).toBe(0.188);
+  });
+  it('whatever any part of it touches on its way is in its way', () => {
+    // (A crumb there.)
+    const at = ({ x, y, z }: THREE.Vector3) => [x, y, z, x + 1e-4, y, z, x, y, z + 1e-4];
+    for (const way of [...ways.slice(0, 3), { from: HERE, to: THERE, floor: 0.158 }]) {
+      expect(fliesClear(way, [])).toBe(true);
+      const { piece, plane } = drawn();
+      piece.position.set(way.to.x, 0, way.to.z);
+      const edges = new THREE.Box3();
+      for (let part = 0.01; part < 1; part += 0.07) {
+        const { x, y, z, pitch, roll } = poseAt(way, part * secondsOf(way));
+        plane.position.set(x - way.to.x, y, z - way.to.z);
+        plane.rotation.set(-pitch, headingOf(way), roll, 'YXZ');
+        piece.updateMatrixWorld(true);
+        plane.traverse((mesh) => {
+          if (!(mesh instanceof THREE.Mesh)) return;
+          for (let i = 0; i < mesh.geometry.attributes.position.count; i += 3) {
+            const corner = mesh.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(mesh.matrixWorld);
+            edges.expandByPoint(corner);
+            const gone = (corner.x - way.from.x) * Math.sin(headingOf(way)) + (corner.z - way.from.z) * Math.cos(headingOf(way));
+            if (gone > 0 && corner.y > (way.floor ?? 0) + 0.06) expect(fliesClear(way, at(corner.setY(corner.y - 0.005)))).toBe(false);
+          }
+        });
+      }
+      expect(edges.max.y).toBeLessThan(1.75);
+    }
+    // A shelf that its nose would go through, something low where it comes down, and a rug there.
+    const way = ways[2];
+    const board = (y: number, tall: number) => {
+      const box = new THREE.Mesh(new THREE.BoxGeometry(2, tall, 0.3), new THREE.MeshBasicMaterial());
+      box.position.set(0, y, 0.6);
+      return solidAhead([new THREE.Group().add(box)], way.from, 0);
+    };
+    expect([board(1.45, 0.02), board(0.05, 0.1), board(0.018, 0.036), board(1.72, 0.02)].map((solid) => fliesClear(way, solid))).toEqual([false, false, true, true]);
   });
   it('it is no bigger than it says, and what is printed on the page is to be seen on its wings', () => {
     const { piece, plane } = drawn();
