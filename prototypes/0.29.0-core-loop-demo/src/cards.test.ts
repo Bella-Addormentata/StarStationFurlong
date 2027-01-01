@@ -26,7 +26,8 @@ async function game(name: string) {
 }
 const copy = <T>(of: T): T => JSON.parse(JSON.stringify(of)) as T;
 
-it('Ann’s card adds her to Bo’s contacts, and only hers does', async () => {
+// (Each game is loaded anew, which takes a while.)
+it('Ann’s card adds her to Bo’s contacts, and only hers does', { timeout: 20_000 }, async () => {
   const bo = await game('Bo');
   const ann = await game('Ann');
   expect([ann.cardDraft(), ann.keepCard({ title: 'Taxi pilot', line: 'Any time, anywhere', ink: 'gold' }), ann.cardDraft().title]).toEqual([{ title: '', line: '', ink: 'black' }, true, 'Taxi pilot']);
