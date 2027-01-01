@@ -1,7 +1,7 @@
 /** 🪢 Where hoses go on the hulls of modules, how far they reach, and what is made of the words that others wrote of them (hoseLine.ts). */
 import { describe, expect, it } from 'vitest';
 import {
-  CARRIES, FORGET_MS, HOSE_REACH, PORTS, STUB, asHoseRecord, asHoseWord, bareDoor, cleanHoses, doorHoseId, endOn, hangingOf, heldBack, hoseCurve, hoseNews, isBare, isForgotten, isLater, kindsOf, nextCarried, placed, portsOf,
+  CARRIES, FORGET_MS, HOSE_REACH, PORTS, STUB, asHoseRecord, asHoseWord, bareDoor, cleanHoses, doorHoseId, endOn, hangingOf, heldBack, hoseCurve, hoseNews, isBare, isForgotten, isLater, kindsOf, laterHoses, nextCarried, placed, portsOf,
   pumped, reaches, tipOf, type HoseOn, type HoseRecord, type HoseWord, type V3,
 } from './hoseLine';
 import { farFrom, hullBody } from './hullFitting';
@@ -112,6 +112,19 @@ describe('what others wrote of one', () => {
     const second = hose('hose-2', 9, { ends: [{ room: 'c', port: 0 }, { room: 'b', port: 1 }] });
     expect([hangingOf([second], [hose('hose-1', 5)]).map(({ id }) => id), hangingOf([second]).map(({ id }) => id)]).toEqual([['hose-1'], ['hose-2']]);
     expect([endOn(second, 'b'), endOn(second, 'c'), endOn(second, 'x')]).toEqual([1, 0, null]);
+  });
+  it('is the later of each, whichever of two copies of a module has that, and no hose comes back that was forgotten', () => {
+    const [open, shut, off] = [hose('hose-1', 5, { to: 1 }), hose('hose-1', 6), { id: 'hose-1', at: 7, off: true } as const];
+    const copies = (newer: HoseWord[] | undefined, older: HoseWord[] | undefined): HoseWord[] | undefined => laterHoses(newer, 100, older);
+    expect([copies([open], [shut]), copies([shut], [open]), copies([shut], [off]), copies([off], [open])]).toEqual([[shut], [shut], [off], [off]]);
+    // Of one that the newer copy has nothing of: fitted since, or gone for good.
+    expect([copies([], [shut]), copies([open], [hose('hose-2', 101)])]).toEqual([[], [hose('hose-2', 101), open]]);
+    // However often a list has the same one.
+    expect([copies([off, open], [shut]), copies([open], [off, shut])]).toEqual([[off, open], [off]]);
+    // And where there is no room for all, what came last in the newer one goes: words of tubes that are no more.
+    const gone = Array.from({ length: 31 }, (_, i) => bareDoor('a', `was-${i}`, 10 + i));
+    expect(copies([open, ...gone], [hose('hose-2', 101)])).toEqual([hose('hose-2', 101), open, ...gone.slice(0, 30)]);
+    expect([copies(undefined, [shut]), copies([shut], undefined), copies(undefined, undefined)]).toEqual([[shut], [shut], undefined]);
   });
   it('goes on to the station without whose it is, those first that are on', () => {
     const all: HoseRecord[] = [{ id: 'hose-0', at: 99, off: true }, { ...hose('hose-1', 5), by }];

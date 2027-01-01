@@ -15,6 +15,7 @@ import {
 import type { AtlasDoor, BundledAtlasEntry } from './stationAtlas';
 import type { HullPanel } from './hullPanel';
 import type { HullTank } from './hullTank';
+import type { HoseOn, HoseWord } from './hoseLine';
 import type { BuildNews } from './moduleBuildNews';
 import { PLAYERS_TOLD_EVERY_MS, type AirNews } from './air';
 
@@ -1280,6 +1281,78 @@ describe('⛏️ whether a module is parked among the rocks travels with the atl
     for (const nonsense of ['there', { site: 7, at: Date.now() }, { site: '', at: Date.now() }, { site: 'x'.repeat(200), at: Date.now() }, { site: RING, at: Date.now() + 1e12 }]) {
       copy(nonsense, 4000);
       expect(readAtlas()['module-a'].rocks).toEqual(gone);
+    }
+  });
+});
+
+describe('🪢 the last word on each of a module’s hoses travels with the atlas', () => {
+  const ends: HoseOn['ends'] = [{ room: 'module-a', port: 0 }, { room: 'module-a-nbr', port: 1 }];
+  const [open, shut] = [{ id: 'hose-1', at: 5, ends, carries: 'all', to: 1 }, { id: 'hose-1', at: 6, ends, carries: 'all', to: null }] as const;
+  const copy = (updatedAt: number, ...hoses: HoseWord[]) => ({ ...shared('module-a', updatedAt), hoses });
+  const published = () => doc.getMap('atlas').get('module-a') as { hoses?: HoseWord[]; updatedAt: number };
+  const known = (updatedAt: number, ...hoses: HoseWord[]): void => {
+    const before = new Y.Doc();
+    before.getMap('atlas').set('module-a', copy(updatedAt, ...hoses));
+    bindStationAtlasDoc(before, { roomId: 'module-other', isPassagePublic: () => false });
+  };
+
+  it.each([['as new', 100], ['older', 90], ['newer', 110]])('out of a copy that is %s, into ours', (_, at) => {
+    known(100, open);
+    const next = new Y.Doc();
+    next.getMap('atlas').set('module-a', copy(at, shut));
+    expect(withSharedAtlasOf(next, readAtlas(), 'module-a')['module-a'].hoses).toEqual([shut]);
+    expect(readAtlas()['module-a'].hoses).toEqual([open]);
+    bindStationAtlasDoc(next, { roomId: 'module-self', isPassagePublic: () => false });
+    expect(readAtlas()['module-a'].hoses).toEqual([shut]);
+  });
+
+  it.each([['as new', 100], ['older', 90], ['newer', 110]])('and no earlier one out of a copy that is %s, which hears of ours', (_, at) => {
+    known(100, shut);
+    doc.getMap('atlas').set('module-a', copy(at, open));
+    expect(withSharedAtlasOf(doc, readAtlas(), 'module-a')['module-a'].hoses).toEqual([shut]);
+    bind();
+    pushAtlasToDoc();
+    expect([readAtlas()['module-a'].hoses, published().hoses]).toEqual([[shut], [shut]]);
+    // (And that is that: it isn't said again and again.)
+    const said = published().updatedAt;
+    pushAtlasToDoc();
+    expect(published().updatedAt).toBe(said);
+  });
+
+  it('out of a room next door that is kept loaded', () => {
+    known(100, open);
+    notePowerInAtlas({ 'module-a': { ...readAtlas()['module-a'], lastSeen: 50, hoses: [shut] } });
+    expect(readAtlas()['module-a'].hoses).toEqual([shut]);
+  });
+
+  it('but in the room itself it is what its own records say, whatever a copy next door still has', () => {
+    known(100, open);
+    bind('module-a');
+    harvestIntoAtlas({ roomId: 'module-a', name: 'A', doors: [], hoses: [] });
+    pushAtlasToDoc();
+    notePowerInAtlas({ 'module-a': { lastSeen: Date.now() + 1000, hoses: [open] } });
+    pushAtlasToDoc();
+    expect([readAtlas()['module-a'].hoses, published().hoses]).toEqual([[], []]);
+  });
+
+  it('and out of a room next door each is later or nothing: which there are at all goes with the copy', () => {
+    doc.getMap('atlas').set('module-a', copy(100, open));
+    bind();
+    notePowerInAtlas({ 'module-a': { lastSeen: 110, hoses: [] } });
+    expect([readAtlas()['module-a'].hoses, published().hoses]).toEqual([[open], [open]]);
+    doc.getMap('atlas').set('module-a', copy(110));
+    expect(readAtlas()['module-a'].hoses).toEqual([]);
+  });
+
+  it('unless it is from further ahead than any honest clock, which nobody could ever shut again', () => {
+    const ahead = { ...open, at: Date.now() + 1e12 };
+    known(100, shut);
+    for (const at of [90, 110]) {
+      doc.getMap('atlas').set('module-a', copy(at, ahead, { ...shut, id: 'hose-2' }));
+      expect(withSharedAtlasOf(doc, readAtlas(), 'module-a')['module-a'].hoses).not.toContainEqual(ahead);
+      bind();
+      notePowerInAtlas({ 'module-a': { lastSeen: at, hoses: [ahead] } });
+      expect(readAtlas()['module-a'].hoses).not.toContainEqual(ahead);
     }
   });
 });
