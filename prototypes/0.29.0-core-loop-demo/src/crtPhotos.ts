@@ -71,7 +71,8 @@ export function mountPhotos({ pick, told, is }: { pick(to: Picked): void; told(w
     if (gone || no !== picks) return;
     if (!picture) return told('THAT PICTURE CAN’T BE READ');
     told('');
-    pick({ picture, photo: shot.id });
+    // (What it was for may be gone by now.)
+    if (no === picks) pick({ picture, photo: shot.id });
   }
   const refresh = ({ picture, photo }: Picked): void => {
     press(none, !picture);

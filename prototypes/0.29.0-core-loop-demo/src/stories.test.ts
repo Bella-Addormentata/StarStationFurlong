@@ -18,7 +18,7 @@ import { pageHtml, readingHtml } from './readingBar';
 import { shelfPanelHtml } from './shelfPanel';
 import { takeInPaws } from './spoolHere';
 import { MAX_PAGE, MOST_PAGES, MOST_PICTURES, asWritten, pagesWords, type StoryPage } from './stories';
-import { MOST_STORIES, beginStory, draftTitle, dropStory, isSignedBook, isSignedStory, keepStory, openStory, stories, storyDraft, storyNow } from './storiesHere';
+import { MOST_STORIES, beginStory, draftTitle, dropStory, isSignedBook, isSignedStory, keepStory, openStory, stories, storyDraft, storyNow, type PageDraft, type StoryDraft } from './storiesHere';
 import { bookmarkIn, keepBookmark } from './storiesRead';
 import { calledNow } from './typeSheets';
 
@@ -72,11 +72,15 @@ describe('a record', () => {
   });
 });
 
+/** What there is before they wrote any; and pages as they come out of TYPE. */
+const FIRST = { id: 0, title: '', pages: [{ id: 0, text: '' }] };
+const drafts = (...pages: Array<Omit<PageDraft, 'id'>>): PageDraft[] => pages.map((page, id) => ({ id, ...page }));
+
 describe('with TYPE', () => {
   it('there is one to write, and it is kept; what is printed of it is signed, and without its empty pages', () => {
-    expect([stories().length, storyDraft(), storyNow()]).toEqual([1, { id: 1, title: '', pages: [{ text: '' }] }, null]);
+    expect([stories().length, storyDraft(), storyNow()]).toEqual([1, FIRST, null]);
     expect(calledNow('story')).toEqual(['STORY', 'A NEW ONE']);
-    keepStory({ title: 'Mine', pages: [{ text: 'One ' }, { text: '  ' }, { text: '', picture: PICTURE, photo: 'shot-1' }] });
+    keepStory({ title: 'Mine', pages: drafts({ text: 'One ' }, { text: '  ' }, { text: '', picture: PICTURE, photo: 'shot-1' }) });
     const is = storyNow()!;
     expect(is).toEqual({ what: 'story', title: 'Mine', pages: [{ text: 'One' }, { picture: PICTURE }], by: { key: getIdentityPub(), name: expect.any(String) }, sig: expect.any(String) });
     expect([isSignedStory(is), isSignedStory({ ...is, cover: 'card' }), storyNow() === is, calledNow('story')[1]]).toEqual([true, true, true, 'MINE']);
@@ -97,52 +101,62 @@ describe('with TYPE', () => {
       expect(beginStory()).toBe(i < MOST_STORIES);
     }
     expect(stories().map(({ title }) => title)).toEqual(Array.from({ length: MOST_STORIES }, (_, i) => `No. ${i + 1}`));
-    openStory(3);
+    const ids = stories().map(({ id }) => id);
+    expect(new Set(ids).size).toBe(MOST_STORIES);
+    openStory(ids[2]);
     dropStory();
     expect([storyDraft().title, stories().length]).toEqual(['No. 4', MOST_STORIES - 1]);
-    openStory(MOST_STORIES);
+    openStory(ids[MOST_STORIES - 1]);
     dropStory();
     expect(storyDraft().title).toBe(`No. ${MOST_STORIES - 1}`);
     while (stories().length > 1) dropStory();
-    dropStory();
-    expect(stories()).toEqual([{ id: 1, title: '', pages: [{ text: '' }] }]);
+    // (Another window may still have one of those on its screen: nothing that comes after it is called the same.)
+    for (const again of [() => dropStory(), () => { keepStory({ title: 'Once more' }); beginStory(); }]) {
+      again();
+      expect(storyDraft()).toEqual({ id: expect.any(Number), title: '', pages: [{ id: expect.any(Number), text: '' }] });
+      expect([0, ...ids]).not.toContain(storyDraft().id);
+      ids.push(storyDraft().id);
+    }
   });
 
   it('nonsense is nothing, and a browser that can keep nothing says so', () => {
     for (const wrong of ['{', '7', '{"all": 7}', '{"all": [7, null, {"id": "x"}, {"id": 2, "pages": []}], "on": 2}']) {
       store.set('ssf-stories', wrong);
-      expect(storyDraft()).toEqual({ id: 1, title: '', pages: [{ text: '' }] });
+      expect(storyDraft()).toEqual(FIRST);
     }
     store.set('ssf-stories', JSON.stringify({ all: [{ id: 4, title: 7, pages: [{ text: 'a'.repeat(900), picture: 'x', photo: 7 }, null] }], on: 9 }));
-    expect(storyDraft()).toEqual({ id: 4, title: '', pages: [{ text: 'a'.repeat(MAX_PAGE) }, { text: '' }] });
+    expect(storyDraft()).toEqual({ id: 4, title: '', pages: [{ id: -1, text: 'a'.repeat(MAX_PAGE) }, { id: -2, text: '' }] });
     localStorage.setItem = () => { throw new Error('full'); };
     expect([keepStory({ title: 'X' }), beginStory(), dropStory()]).toEqual([false, false, false]);
   });
 
   it('each window goes on with its own one, whatever they write in another', () => {
+    /** In the other window the last one is open, and they write on in that, or throw one away. */
+    const there = (change: (all: StoryDraft[]) => StoryDraft[]): void => {
+      const { all } = JSON.parse(store.get('ssf-stories')!) as { all: StoryDraft[] };
+      const then = change(all);
+      store.set('ssf-stories', JSON.stringify({ all: then, on: then.at(-1)!.id }));
+    };
     keepStory({ title: 'First' });
-    beginStory();
-    keepStory({ title: 'Second' });
-    openStory(1);
-    // In the other window the second one is open, and they write on in it.
-    const { all } = JSON.parse(store.get('ssf-stories')!) as { all: Array<{ id: number }> };
-    store.set('ssf-stories', JSON.stringify({ all: all.map((one) => (one.id === 2 ? { ...one, title: 'Second, longer' } : one)), on: 2 }));
+    // (Also before anything was opened or begun in this one.)
+    there((all) => [...all, { id: 7, title: 'Second', pages: drafts({ text: '' }) }]);
     expect(storyDraft().title).toBe('First');
+    there((all) => all.map((one) => (one.id === 7 ? { ...one, title: 'Second, longer' } : one)));
     keepStory({ title: 'First, longer' });
     expect(stories().map(({ title }) => title)).toEqual(['First, longer', 'Second, longer']);
     // They throw away the first one there: this window goes on with what is left.
-    store.set('ssf-stories', JSON.stringify({ all: stories().slice(1), on: 2 }));
+    there((all) => all.slice(1));
     expect(storyDraft().title).toBe('Second, longer');
     // And if nothing can be kept they can still look at another one of them.
     beginStory();
     localStorage.setItem = () => { throw new Error('full'); };
-    openStory(2);
+    openStory(7);
     expect(storyDraft().title).toBe('Second, longer');
   });
 
   it('says what is on each page, and how much room there is', () => {
-    expect([pageButton({ text: ' Once upon a time there was' }, 0), pageButton({ text: '', picture: PICTURE }, 1), pageButton({ text: 'A fox', picture: PICTURE }, 2), pageButton({ text: ' ' }, 11)]).toEqual(['1 · ONCE UPON A TIME', '2 · ▣ A PICTURE', '3 · ▣ A FOX', '12 · EMPTY']);
-    const says = (...pages: string[]): string => storyWords({ id: 1, title: '', pages: pages.map((text) => ({ text })) }, 0);
+    expect([pageButton({ id: 1, text: ' Once upon a time there was' }, 0), pageButton({ id: 1, text: '', picture: PICTURE }, 1), pageButton({ id: 1, text: 'A fox', picture: PICTURE }, 2), pageButton({ id: 1, text: ' ' }, 11)]).toEqual(['1 · ONCE UPON A TIME', '2 · ▣ A PICTURE', '3 · ▣ A FOX', '12 · EMPTY']);
+    const says = (...pages: string[]): string => storyWords({ id: 1, title: '', pages: pages.map((text, id) => ({ id, text })) }, 0);
     expect([says(''), says('🎉'.repeat(MAX_PAGE - 1), ''), says('a'.repeat(MAX_PAGE), '', ' '), says('a', 'b')]).toEqual([
       'PAGE 1 OF 1. ROOM FOR 500 MORE LETTERS. WRITE UP HERE, OR PICK A PICTURE.', 'PAGE 1 OF 2. ROOM FOR 1 MORE LETTER. AN EMPTY PAGE IS LEFT OUT WHEN IT IS PRINTED.',
       'PAGE 1 OF 3. IT IS FULL. EMPTY PAGES ARE LEFT OUT WHEN IT IS PRINTED.', 'PAGE 1 OF 2. ROOM FOR 499 MORE LETTERS.',
@@ -152,7 +166,7 @@ describe('with TYPE', () => {
   it('and the tube in the room shows the page, inside its window', () => {
     const [boxes, rect]: [number[][], { x: number; y: number; w: number; h: number }] = [[], { x: 25, y: 26, w: 227, h: 150 }];
     const surface = { fillStyle: '', globalAlpha: 1, fillRect: (...box: number[]) => { boxes.push(box); } } as unknown as CrtScreenSurface;
-    keepStory({ title: 'W'.repeat(32), pages: [{ text: 'Wwwwwww wwwwwwwwwwwwwwwwwwwwwww\n'.repeat(15), picture: PICTURE }] });
+    keepStory({ title: 'W'.repeat(32), pages: drafts({ text: 'Wwwwwww wwwwwwwwwwwwwwwwwwwwwww\n'.repeat(15), picture: PICTURE }) });
     paintStoryOnTube(surface, rect);
     expect(boxes.length).toBeGreaterThan(500);
     for (const [x, y, w, h] of boxes) expect(x >= rect.x && y >= rect.y && x + w <= rect.x + rect.w && y + h <= rect.y + rect.h, `${[x, y, w, h]}`).toBe(true);
