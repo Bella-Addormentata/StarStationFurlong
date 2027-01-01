@@ -1,4 +1,4 @@
-<!-- Written 2027-01-01 against main @ 1b83b6c. The owner, that day: "How do we plan to control material scarcity? After we retire the DEV menu that creates items for free, we want to transition to a method where everything is mined and then crafted." And: "Yes please write up the plan, also consider other catch 22s". And later that day, on the first home: "Players should be assigned a bunkbed and [given] a new storage trunk on SSF station. The bunk should be reserved by the storage trunk that is stored at the bunk. Owning a module will be a big goal and hard to achieve. Players might join someone else's ship and work for them, they can take their trunk with them." And an hour later: "Maybe let's drop the trunk idea. It seems too complicated to carry around, we can just have them available as short term storage for new players. Maybe we could have an NFC style tap on the locker to lock and unlock and also reserve and release the locker. Perhaps we can let new users use one of the SSF modules for storage of materials, this way they can save up materials for a module or other uses and not require an area of their own to store it". Then: "How can we let module owners operate a storage room like this too? Almost like a bank account?" And: "Yes let's make this part of the plan. We want to minimize the number of special rules in place for SSF. People should be able to replicate SSF station and it would work the same way." -->
+<!-- Written 2027-01-01 against main @ 1b83b6c. The owner, that day: "How do we plan to control material scarcity? After we retire the DEV menu that creates items for free, we want to transition to a method where everything is mined and then crafted." And: "Yes please write up the plan, also consider other catch 22s". And later that day, on the first home: "Players should be assigned a bunkbed and [given] a new storage trunk on SSF station. The bunk should be reserved by the storage trunk that is stored at the bunk. Owning a module will be a big goal and hard to achieve. Players might join someone else's ship and work for them, they can take their trunk with them." And an hour later: "Maybe let's drop the trunk idea. It seems too complicated to carry around, we can just have them available as short term storage for new players. Maybe we could have an NFC style tap on the locker to lock and unlock and also reserve and release the locker. Perhaps we can let new users use one of the SSF modules for storage of materials, this way they can save up materials for a module or other uses and not require an area of their own to store it". Then: "How can we let module owners operate a storage room like this too? Almost like a bank account?" And: "Yes let's make this part of the plan. We want to minimize the number of special rules in place for SSF. People should be able to replicate SSF station and it would work the same way." And: "Let's keep the ssf vat special and continue to make vat cloning cost resources everywhere. In theory we might be able to make ssf large enough to produce enough resources for the cloning vat to operate as a normal vat, it probably not yet, can you see what would be required to this?" -->
 
 # Everything mined, then crafted: the plan for after the DEV menu
 
@@ -232,7 +232,7 @@ Whoever builds a station like SSF‑WELCOME gets one that works like it. So noth
 
 | | What | What becomes of it |
 |---|---|---|
-| 1 | **Its clone vats are free** and use nothing up. Everywhere else a beam takes 5 ice, 8 CO₂ and 5 kWh of hydrogen out of the station's stores, from January 11. | Stays for now, so that nobody is ever stuck. It can go too, if beaming to one's own bunk is free on every station. Starting the game is free everywhere already. |
+| 1 | **Its clone vats are free** and use nothing up. Everywhere else a beam takes 5 ice, 8 CO₂ and 5 kWh of hydrogen out of the station's stores, from January 11. | **Stays for now** (decided on 2027-01-01). Everywhere else clones go on taking what they take. What it would need to be like the others is in §3.8. |
 | 2 | **What you carried when you beam away is put away**, and doesn't stand on the floor. | Becomes a setting of the room: KEEP THE FLOOR CLEAR. |
 | 3 | **New players start there**, and it is always on the list of places to beam to. | Has to stay: a new game must know one place. But whoever follows an invitation starts at that station instead. |
 | 4 | **It is always public**, as its key comes with the game. | Any room can be made public. |
@@ -244,6 +244,33 @@ So two rules of play are special, 1 and 2, and the rest is that every game knows
 **So that it stays like that:** a test, `noSpecialStation.test.ts`, has a list of the places in the code that may ask for the official station, and fails if there is a new one. And the public start (§7, step 3) is played through on a second station that somebody built, not only at SSF‑WELCOME.
 
 To build all of it is a big thing: twelve standard modules are 24,000 ore at the new price, before anything stands in them. That is something for a company.
+
+### 3.8 What SSF‑WELCOME would need for normal vats
+
+A clone takes 5 ice, 8 CO₂ and 5 kWh of hydrogen. That much is used only by players who **beam** in. Starting the game takes nothing, on any station, and so does a new player's first arrival. How many beam to SSF‑WELCOME in a day nobody knows, as free clones aren't counted. So here it is for three sizes:
+
+| A day | 10 clones | 50 clones | 200 clones | How that compares |
+|---|---|---|---|---|
+| **Ice** | 50 | 250 | 1,000 | The Silent Ring has 63 a day |
+| **Power** for the hydrogen, day and night | 4 kW | 21 kW | 83 kW | Twelve standard modules have 120 kW to spare, less what stands in them |
+| …full‑size electrolysis machines | 1 | 3 | 11 | 72 ore each |
+| **CO₂** | 80 | 400 | 1,600 | A player breathes out 1 an hour |
+| …so players aboard, day and night | 3 to 4 | 17 | 67 | |
+| …full‑size scrubbers that catch it | 1 | 3 | 9 | 80 ore each |
+
+- **Hydrogen is easy.** It takes power that the station has, and a few machines. For 50 clones a day those, the scrubbers, their racks and three big tanks come to about 800 ore at today's prices.
+- **Ice is a matter of hauling.** For 10 a day one robot ferry to the Ring is nearly enough. For more there isn't enough ice: once the rocks are there only once for everybody (§4.2), 63 ice a day are 12 clones in the whole game. And nobody melts it but a player, by hand, out of their pack. Loader robots would have to empty crates of ice into the water tanks.
+- **CO₂ is the real obstacle, and size doesn't help.** It comes only from breathing. One clone takes what a player breathes out in eight hours, and hardly anybody stays for eight hours each time that they beam in. A bigger station with more machines has no more of it.
+
+So three things are missing, and all of them would be good for every station:
+
+1. **Another source of CO₂: frozen, in the ice rocks,** as in real comets. It is dug, hauled and put into a tank like ice. A clone is then 13 units of digging and some power, so it is mined like everything else. (Making a clone take less CO₂ would be simpler, but cheaper everywhere too. Gas cans can bring CO₂ from other stations already, but those have the same trouble.)
+2. **More ice** in the far fields (§4.3).
+3. **Loader robots that fill the tanks** out of crates.
+
+With those, 10 clones a day take 130 units, so two or three ferry loads of what somebody can carry, or a few minutes of 16 robots. 50 a day take 650, which is more than all the ore that a day has now. That is a mining fleet of its own.
+
+**How to know when it is time:** the vats of SSF‑WELCOME stay free, but count. Their panel shows how many clones came out today, what they would have taken, and what the station made and brought in. Once that came out even for 30 days in a row, the special rule can go. Nobody gets stuck by it: where a vat lacks something, one stays where one is, and starting the game at one's own bunk is free all the same.
 
 ## 4. Where ore comes from
 
@@ -307,6 +334,7 @@ Each can be merged by itself. Rules that all games have to agree on begin on a s
 | **9. More far fields** | §4.3. | A trip there and back takes ice, and pays. |
 | **10. Wear** | §5, if the owner wants it. | A month away costs nothing. A busy workshop asks for a part now and then. |
 | **Any time after 2: stores of players** | What §3.6 has beyond step 2: fee, rent and notice. Then paying each other. | A store with two customers works while its owner is offline. One pays the other. The owner gives notice, and nobody loses anything. |
+| **Any time: the count at the vats** | §3.8, for SSF‑WELCOME. Frozen CO₂, more ice and loader robots that fill tanks come with step 9. | The panel shows a day's clones and what they would have taken. |
 
 Steps 1 to 4 are good for new players even if the DEV menu stays for a while. Step 2 can be played as soon as it is built, and needs nothing of the rest. Between steps 6 and 8 each ship still digs its own copy, so ore is plentiful then. That is a gentle start, and no harm.
 
@@ -329,7 +357,7 @@ Each has what this plan goes by until the owner says otherwise. (Decided on 2027
 6. **Does a module pay rent at SSF‑WELCOME?** The first month is free. Then a high rent in ore, as in the design document, so that players move on.
 7. **Does plain furniture cost anything?** Yes, a little. Otherwise a home is furnished for nothing, and only machines are crafted.
 8. **Do machines wear out?** Yes, lightly, and last of all.
-9. **Do the clone vats of SSF‑WELCOME stay special?** Yes for now. Or beaming to one's own bunk becomes free on every station, and then they can be like all others.
+9. **Where does CO₂ for clones come from, besides breathing?** Frozen, out of the ice rocks. The vats of SSF‑WELCOME stay free until the station can pay for its clones (§3.8).
 10. **When does the DEV menu go?** When step 5 has been played through on two computers.
 
 All other numbers in here are opening guesses, to be tuned after some play.
