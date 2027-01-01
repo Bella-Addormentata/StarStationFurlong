@@ -362,6 +362,8 @@ export interface Along {
   gives?: readonly Onward[];
   /** 🤝 Or all the swaps by which it is the player's (swapsHere.ts). */
   made?: CrateBook['made'];
+  /** 🏷️ Or this much of what is in the pack is used up for it: the label that is stuck on (signsHere.ts). */
+  uses?: SomeOre;
 }
 /** Some of what goes into a crate goes on into this one, through nobody's pack. */
 export interface Onward extends Pick<Crate, 'id' | 'label'> {
@@ -417,13 +419,14 @@ export function moveCrated(
 ): { pack: string; all: CrateCount; gave: Gave[]; parts?: CrateCount } | null {
   const pack = read();
   const fits = way === 'in' ? oreTotal(lessOre(cargo, pack.ore)) === 0 : packRoom(pack.ore) >= oreTotal(cargo);
-  if (!knownParts && !fits) return null;
+  const uses = oreOf(along?.uses ?? {});
+  if ((!knownParts && !fits) || oreTotal(lessOre(uses, pack.ore)) > 0) return null;
   const { so, ...counts } = crated(pack, crate, room, way, cargo, known(pack.id), pack.moves, along);
   if (knownParts) {
     const parts = ofRoom(pack, room, knownParts(pack.id), way, cargo);
     return write({ ...so, parts: room ? new Map(pack.parts).set(room, parts) : pack.parts }) ? { pack: pack.id, ...counts, parts } : null;
   }
-  return write({ ...so, ore: way === 'in' ? lessOre(so.ore, cargo) : moreOre(so.ore, cargo) }) ? { pack: pack.id, ...counts } : null;
+  return write({ ...so, ore: lessOre(way === 'in' ? lessOre(so.ore, cargo) : moreOre(so.ore, cargo), uses) }) ? { pack: pack.id, ...counts } : null;
 }
 
 /** 🏷️ So much that comes out of a crate, or goes into it, along with other such moves. */

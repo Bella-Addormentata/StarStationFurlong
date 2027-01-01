@@ -61,6 +61,7 @@ import {
   // 🖥️ Interior wall mounts (the room terminal).
   hangsAbove, isWallMounted, reachedBy, snapInteriorWall, wallMountBox, wallMountHalfWidth, wallMountHungOver,
   wallOf, wallOfMountRot, snapDockToWall, isRoomTerminalKind, isRoomAnchoredKind, deviceFrontFor, furnitureVisualYaw,
+  viewsOf,
 } from './furniture';
 // 🛰️ Hull space (exterior mounts + stacking) — moved out of furniture.ts.
 import {
@@ -236,7 +237,8 @@ export interface PlacementContext {
    * device fronts, and door fronts where the caller guards those —
    * pre-filtered by the caller against the pre-move grid, excluding the moved
    * item's own fronts, which are rebaked after commit anyway). 🏬 Of a rack
-   * one of its two sides has to stay so (rackFloor.ts neededFor).
+   * one of its two sides has to stay so, 🎉 and of a banner one of the places
+   * that it is seen from (rackFloor.ts neededFor).
    */
   requiredReachable: ReadonlyArray<Needed>;
   /**
@@ -441,7 +443,7 @@ export function validatePlacement(
     //    from the wall computer's front (1.8,4.97) — edit mode itself became
     //    unreachable, with no way to undo).
     for (const pt of ctx.requiredReachable) {
-      // (🏬 Where either of two places will do, check 5 asks for one of them.)
+      // (🏬 Where any of several places will do, check 5 asks for one of them.)
       if (!pt.or && standsIn(b, pt)) {
         return { ok: false, reason: 'would block a stand-point' };
       }
@@ -472,10 +474,10 @@ export function validatePlacement(
     const col = worldToCol(x);
     return row >= 0 && row < GRID_SIZE && col >= 0 && col < GRID_SIZE && reachable[row][col];
   };
-  // 🏬 (At a rack anything may stand in one of the two.)
+  // 🏬 (At a rack anything may stand in one of the two, 🎉 and before a banner in all but one.)
   const isOpen = (at: { x: number; z: number }): boolean => isReachable(at.x, at.z) && !scratch.some((b) => standsIn(b, at));
   for (const pt of ctx.requiredReachable) {
-    if (!(pt.or ? isOpen(pt) || isOpen(pt.or) : isReachable(pt.x, pt.z))) {
+    if (!(pt.or ? [pt, ...pt.or].some(isOpen) : isReachable(pt.x, pt.z))) {
       return { ok: false, reason: 'would seal off part of the room' };
     }
   }
@@ -484,6 +486,8 @@ export function validatePlacement(
   if (isRack(item.kind) && !waysTo(item.kind, { ...pos, rot }).some(isOpen)) {
     return { ok: false, reason: 'nobody could get to it there' };
   }
+  // 5b. 🎉 …and a banner is seen from somewhere.
+  if (hangsAbove(item.kind) && !viewsOf(pos, rot).some(isOpen)) return { ok: false, reason: 'nothing could stand in front of it there' };
 
   // 6. 🖥️ A WALL MOUNT's own stand-point must stay reachable. Its front is
   //    excluded from requiredReachable (it gets rebaked at the new spot), so
@@ -509,7 +513,7 @@ export function validatePlacement(
   //    to refuse. Widening to floor devices means fixing that first (predict
   //    the front against the scratch WALKABLE grid, then test reachability),
   //    which needs computeReachable to expose the grid it bakes internally.
-  if (hangs) {
+  if (hangs && !hangsAbove(item.kind)) {
     // `box` is null here by construction (wall-mounted kinds declare
     // footprint: null); it is passed through so this call reads as literally
     // the same derivation buildDeviceList performs.

@@ -98,6 +98,7 @@ import { metresLonger } from "./moduleSize";
 // 🚀 The robot captain (robot pilot routes §2a): where a Ship pilot robot
 // stands and what it announces, from the ship's shared timetable.
 import { pilotLine, pilotPost, pilotSpeechAfter, readPilotView, type PilotSpeech } from "./shipPilot";
+import { hangsAbove } from "./furniture";
 import type { StandSlot } from "./furniture";
 import { getDefaultRoomId } from "./identity";
 import {
@@ -357,7 +358,7 @@ import { createTrunkUI } from "./trunkUI";
 import { goToSack } from "./sackUI";
 import { showRack } from "./rackBuild";
 import { showSlots } from "./machineRackBuild";
-import { bayView, rackView } from "./rackFloor";
+import { bannerFront, bayView, rackView } from "./rackFloor";
 import { errands, goesToGate, loadOfFerry, nextWalks } from "./loaderHere";
 import type { Errand, Walk } from "./loaderHere";
 import type { LoaderConsole } from "./loaderPanel";
@@ -8517,15 +8518,20 @@ export class World {
     }));
   }
 
-  /** 🏬 At a rack, or at a crate in one, a fox stands on the side that it comes from
-   *  (rackFloor.ts). Null, and the player hears of it, where there is no way to either. */
+  /** 🏬 At a rack, or at a crate in one, a fox stands on the side that it comes from, 🎉 and before
+   *  a banner where there is a way to (rackFloor.ts). Null, and the player hears of it, where there
+   *  is none at all. */
   private atRack(device: DeviceTarget): DeviceTarget | null {
     const item = FURNITURE.find(({ id }) => id === device.id)!;
+    const from = this.player.getPosition();
+    const front = hangsAbove(item.kind) ? bannerFront(item, from) : null;
+    if (front) return { ...device, front };
     const see = isRack(item.kind) ? rackView : item.bay !== undefined ? bayView : null;
-    if (!see) return device;
-    const view = see(item, this.player.getPosition(), this.furnitureGroups);
-    if (!view) showHint("There is no way to get to it.");
-    return view && { ...device, ...view };
+    if (!see && !hangsAbove(item.kind)) return device;
+    const view = see?.(item, from, this.furnitureGroups);
+    if (view) return { ...device, ...view };
+    showHint("There is no way to get to it.");
+    return null;
   }
 
   /** `click`: where the click met the device and the mesh it met, when one
@@ -8640,7 +8646,9 @@ export class World {
     }
 
     if (device.kind === "poster") {
-      deviceFocus.beginFocus(this.player, device, createPosterUI({
+      const at = this.atRack(device);
+      if (!at) return;
+      deviceFocus.beginFocus(this.player, at, createPosterUI({
         itemId: deviceId, editsRoom: () => canEditRoom().ok, done: (text) => deviceFocus.releaseThen(() => showHint(text)),
       }));
       return;

@@ -12,12 +12,12 @@ import { farFrom, inBox, pieceBox } from './armsFloor';
 import { bindCratesDoc } from './cratesDoc';
 import { bindDoorLayoutDoc } from './doorLayoutDoc';
 import { bindFloorPlan } from './floorPlanDoc';
-import { FURNITURE, rotXZ } from './furniture';
+import { FURNITURE, rotXZ, viewsOf } from './furniture';
 import type { FurnitureItem, FurnitureKind, Rot } from './furniture';
 import { bindFurnitureDoc, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { rebuildObstacles } from './obstacles';
 import { canWalkTo, rebakeWalkableGrid, walkCanEndAt } from './pathfinding';
-import { bayView, baysAhead, inRackAt, neededFor, pieceInBay, rackView } from './rackFloor';
+import { bannerFront, bayView, baysAhead, inRackAt, neededFor, pieceInBay, rackView } from './rackFloor';
 import { BAYS, SHELF, bayHigh, bayLeft, bayOf } from './racks';
 import { rebuildSeats } from './seats';
 
@@ -241,17 +241,37 @@ describe('the bays before a fox', () => {
   });
 });
 
+it('🎉 before a banner a fox stands as near as it gets to, and not where there is only a hole between the furniture', () => {
+  const hangs = piece('hangs', 'banner', -5.97, 0, 1);
+  const views = viewsOf(hangs.pos, hangs.rot);
+  const from = { x: 3, z: 0 };
+  furnish(hangs);
+  expect(bannerFront(hangs, from)).toEqual(views[0]);
+  // A table on the best place: one of those beside it.
+  furnish(hangs, piece('table', 'lamp-table', views[0].x, views[0].z));
+  const beside = bannerFront(hangs, from)!;
+  expect([Math.hypot(beside.x - views[0].x, beside.z - views[0].z) > 0.5, canWalkTo(from, beside), walkCanEndAt(beside.x, beside.z)]).toEqual([true, true, true]);
+  // The nearest places are free, but shut in by a row of racks from one wall to the other: then it is before those.
+  const row = [-5, -3, -1, 1, 3, 5].map((z, i) => piece(`row${i}`, 'cargo-rack', views[0].x + 1.2, z, 1));
+  furnish(hangs, ...row);
+  const over = bannerFront(hangs, from)!;
+  expect([walkCanEndAt(views[0].x, views[0].z), canWalkTo(from, views[0]), over.x > views[0].x + 1.2, canWalkTo(from, over)]).toEqual([true, false, true, true]);
+  // And nowhere, if all of that is full.
+  furnish(hangs, ...row, ...[-3, -1, 1, 3].flatMap((z) => [-3, -2, -1, 0].map((x) => piece(`full${z}${x}`, 'cargo-rack', x, z, 1))));
+  expect(bannerFront(hangs, from)).toBeNull();
+});
+
 describe('where a fox has to be able to get to', () => {
   it('is one side of a rack or the other, and nowhere else for what is in it', () => {
+    const near = (a: { x: number; z: number }) => (b: { x: number; z: number }): boolean => Math.hypot(a.x - b.x, a.z - b.z) < 1e-6;
     for (const rot of ROTS) {
       const of = rack(1, -1, rot);
       furnish(of, crate(0), piece('table', 'game-table', -4, 4));
       const [before, behind] = [at(of, 0, -1.05), at(of, 0, 1.05)];
-      const near = (a: { x: number; z: number }) => (b: { x: number; z: number }): boolean => Math.hypot(a.x - b.x, a.z - b.z) < 1e-6;
       // (Either will do, as long as it gets to one of them now: what shuts the other may go.)
       for (const reached of [() => true, near(before), near(behind)]) {
         const all = neededFor('rack', before, reached);
-        expect([all.length, near(before)(all[0]), near(behind)(all[0].or!)], `rot ${rot}`).toEqual([1, true, true]);
+        expect([all.length, near(before)(all[0]), near(behind)(all[0].or![0])], `rot ${rot}`).toEqual([1, true, true]);
       }
       expect(neededFor('rack', before, () => false)).toEqual([]);
       // Where it can stand on neither, it is where it gets to the rack now, and only there.
@@ -263,6 +283,11 @@ describe('where a fox has to be able to get to', () => {
       furnish(of, ...[-1.55 - 0.45, 1.55 + 0.38].map((z, i) => ({ ...rack(0, 0, rot, `wall${i}`), pos: at(of, 0, z) })));
       expect([neededFor('rack', before, near(before)).length, neededFor('rack', { x: 9, z: 9 }, near(behind))], `rot ${rot}`).toEqual([1, []]);
     }
+    // 🎉 And one of those that a banner is seen from.
+    const hangs = piece('hangs', 'banner', -5.97, 0, 1);
+    const views = viewsOf(hangs.pos, hangs.rot);
+    furnish(hangs, piece('table', 'lamp-table', views[0].x, views[0].z));
+    expect([neededFor('hangs', views[0], () => true), neededFor('hangs', views[0], near(views[6])).length, neededFor('hangs', views[1], near(views[0]))]).toEqual([[{ ...views[0], or: views.slice(1) }], 1, []]);
     // Everything else has the one place that it had.
     expect([neededFor('table', { x: 1, z: 2 }, () => true), neededFor('table', { x: 1, z: 2 }, () => false), neededFor('nothing', { x: 1, z: 2 }, () => true)]).toEqual([[{ x: 1, z: 2 }], [], [{ x: 1, z: 2 }]]);
   });
