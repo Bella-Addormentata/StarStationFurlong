@@ -19,6 +19,8 @@ export interface VatStock {
   stores: CloneStores | null;
   /** Has it a tank for each of the gases? */
   tanks: { co2: boolean; hydrogen: boolean };
+  /** 🌫️ How much of the CO₂ ice in the player's pack there is room for in this module's tanks. */
+  thaws?: number;
   /** Ice still to come until this vat is full: its own, and what is short in the plant
    *  racks and older vats, which get theirs first. */
   wants: number;
@@ -38,7 +40,7 @@ function bar(name: string, has: number, takes: number, unit: string, color: stri
 }
 
 const co2From = (hasTank: boolean): string =>
-  `${hasTank ? 'The CO₂ tanks outside fill' : 'It takes a CO₂ tank outside, which fills'} with what the players aboard breathe out, where there is an air scrubber.`;
+  `${hasTank ? 'The CO₂ tanks outside fill' : 'It takes a CO₂ tank outside, which fills'} with what the players aboard breathe out, where there is an air scrubber, and with CO₂ ice, which is dug ${whereToDig('dryice')}.`;
 const hydrogenFrom = (hasTank: boolean): string =>
   `${hasTank ? 'The electrolysis machine makes hydrogen' : 'It takes an electrolysis machine, which makes hydrogen'} while there is power to spare.`;
 
@@ -63,7 +65,7 @@ export function vatNoticeHtml(from: string, tanks: VatStock['tanks']): string {
 }
 
 export function vatStockHtml(stock: VatStock): string {
-  const { free, stores, wants, ice, refused, price } = stock;
+  const { free, stores, wants, ice, thaws = 0, refused, price } = stock;
   if (free) return panelLine('Clones are free here, for everybody.', PANEL_GOOD);
   if (!stores) return panelLine('What there is for clones here is still being counted.');
   const put = Math.min(wants, ice);
@@ -73,6 +75,7 @@ export function vatStockHtml(stock: VatStock): string {
     bar('CO₂', stores.co2, CLONE_TAKES.co2, '', TANK_COLOR.co2),
     bar('HYDROGEN', stores.hydrogen / 1000, CLONE_TAKES.hydrogen / 1000, ' kWh', TANK_COLOR.hydrogen),
     ...(put > 0 ? [panelButton(`PUT IN ${put} ICE`, 'ice')] : []),
+    ...(thaws > 0 ? [panelButton(`PUT IN ${thaws} CO₂ ICE`, 'thaw')] : []),
     ...(refused ? [panelLine(refused, PANEL_BAD)] : []),
     ...sources({ ...stock, stores }).map((line) => panelLine(line)),
     ...(stores.full > 0 ? [panelLine(`${stores.full === 1 ? 'One vat stands' : `${stores.full} vats stand`} full here from before: the first clone out of ${stores.full === 1 ? 'it' : 'each'} takes nothing.`)] : []),

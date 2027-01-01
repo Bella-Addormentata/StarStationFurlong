@@ -6,7 +6,9 @@
  * What it says is plantRackPanel.ts's.
  */
 
+import { thaws } from './co2';
 import { co2Here } from './co2Here';
+import { co2IceHere, thawCo2Ice } from './co2IceHere';
 import type { DeviceUI } from './devices';
 import { createMachinePanel } from './machinePanel';
 import { packRoom, readPack } from './orePack';
@@ -24,7 +26,7 @@ export function createPlantRackUI(itemId: string, onPicked: (crop: CropName) => 
   let refused = '';
   return createMachinePanel({
     id: 'device-plant-rack',
-    html: () => rackPanelHtml({ wants: waterIn(itemId)?.wants ?? 0, sown: sownOn(itemId), ice: readPack().ice, co2: co2Here(), cotton: growsCotton(itemId), mayTend: mayTend(), refused }, Date.now()),
+    html: () => rackPanelHtml({ wants: waterIn(itemId)?.wants ?? 0, sown: sownOn(itemId), ice: readPack().ice, co2: co2Here(), thaws: thaws(co2IceHere()), cotton: growsCotton(itemId), mayTend: mayTend(), refused }, Date.now()),
     async press(what) {
       const crop = SHELVES.find(({ name }) => what === `pick:${name}`);
       const did = crop ? pickCrop(itemId, crop.name)
@@ -32,9 +34,10 @@ export function createPlantRackUI(itemId: string, onPicked: (crop: CropName) => 
         // (Asked again at each press, as the right to it may have gone since. 🌫️ Anybody may give a crop that waits its CO₂.)
         : what === 'pick:cotton' ? mayTend() && await pickCotton(itemId)
         : what === 'cotton' ? (mayTend() || growsCotton(itemId)) && sowCotton(itemId)
+        : what === 'thaw' ? await thawCo2Ice()
         : what === 'food' ? mayTend() && sowFood(itemId)
         : await meltIce(() => waterIn(itemId)?.wants ?? 0);
-      refused = typeof did === 'string' ? (what === '' ? meltRefusal(did as 'coming' | 'unsaved') : refusal(did)) : '';
+      refused = typeof did === 'string' ? (what === '' || what === 'thaw' ? meltRefusal(did as 'coming' | 'unsaved') : refusal(did)) : '';
       if (crop && did === true) onPicked(crop.name);
     },
   });

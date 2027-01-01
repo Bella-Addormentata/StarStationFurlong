@@ -3,9 +3,9 @@
 // the players' own cutting do to it.
 
 import { describe, expect, it } from 'vitest';
-import { ORES, asOreCount, noOre, oreOf, oreTotal } from './ore';
-import type { OreCount, OreKind } from './ore';
-import { ROCK_DAY_MS, rockDay, seamsOfDay } from './oreRocks';
+import { ORES, asOreCount, moreOre, noOre, oreOf, oreTotal } from './ore';
+import type { DugKind, OreCount, OreKind } from './ore';
+import { CO2_ICE_DAY, ROCK_DAY_MS, rockDay, seamsOfDay } from './oreRocks';
 import {
   HOPPER_LIMIT, MAX_DIGGERS, UNIT_MS, asDigBook, bookAt, bookIsOld, digBookRecord, digOn, doingOf, inHopper, loadLimit, loadOf, mergeBooks, siteOf,
 } from './robotDig';
@@ -113,6 +113,17 @@ describe('a robot among the rocks', () => {
     expect(total(all)).toBe(oreIn(DAY, 'ice'));
     expect(end.robots.a.got).toEqual(oreOf({ ice: end.robots.a.got.ice }));
     expect(end.robots.a.got.ice).toBeGreaterThan(0);
+  });
+
+  it('🌫️ leaves CO₂ ice as well, until it is told to dig that', () => {
+    const noon = (CO2_ICE_DAY + 0.5) * ROCK_DAY_MS;
+    const dug = (ore?: DugKind): OreCount => {
+      const { robots } = digOn(write(null, noon, new Map([...'abcdefgh'].map((dock) => [dock, ore]))), noon + 120 * MIN, alone).book;
+      return Object.values(robots).reduce((sum, { got }) => moreOre(sum, got), noOre());
+    };
+    const all = dug();
+    expect([all.ice, all.dryice, all.iron]).toEqual([0, 0, oreIn(CO2_ICE_DAY, 'iron')]);
+    expect(dug('dryice')).toEqual(oreOf({ dryice: oreIn(CO2_ICE_DAY, 'dryice') }));
   });
 
   it('is seen at the seam that its next unit comes from', () => {

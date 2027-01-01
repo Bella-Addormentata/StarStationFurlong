@@ -3,7 +3,8 @@
  * (oreRocks.ts), carry in their pack (orePack.ts) and make building materials
  * from (workshop.ts). 🧊 Ice is counted with them, as it comes out of the same
  * rocks into the same pack, but it is no ore: nothing is built from it, it
- * melts into a module's water (water.ts). 🧶 And so is cotton, which grows on a plant rack
+ * melts into a module's water (water.ts). 🌫️ So is CO₂ ice, which turns into the CO₂
+ * of a module's tanks (co2IceHere.ts). 🧶 And so is cotton, which grows on a plant rack
  * (plants.ts) and goes into the same pack: a knitting machine makes fabric of it (knit.ts).
  * 🌟 Three of them are rare: a rock with one of those in it comes about once a week, and only
  * players dig them (oreRocks.ts rareOn). Yarn is dyed with them, in colours that nothing else gives.
@@ -27,7 +28,7 @@ import { isYarn, yarnInfo, type YarnKind } from './yarn';
 /** 🌟 What there is only now and then. */
 export type RareKind = 'cobalt' | 'gold' | 'willemite';
 /** What there is in the rocks… */
-export type DugKind = 'iron' | 'silica' | 'copper' | 'anorthite' | 'ice' | RareKind;
+export type DugKind = 'iron' | 'silica' | 'copper' | 'anorthite' | 'ice' | 'dryice' | RareKind;
 /** …and all that goes into a pack, and is in the list. */
 export type ListedKind = DugKind | 'cotton';
 /** 🧵 And yarn, 🧶 rolls of fabric, 📖 and paper, pages and books. */
@@ -59,6 +60,8 @@ export const ORES: ReadonlyArray<OreInfo & { kind: ListedKind }> = [
   { kind: 'copper', name: 'copper ore', color: 0x2fd08c, css: '#5fdca6', site: 'ring' },
   { kind: 'anorthite', name: 'anorthite', color: 0xb48cff, css: '#cdb4ff', site: 'moon' },
   { kind: 'ice', name: 'ice', color: 0x6fb4ff, css: '#f2faff', site: 'ring' },
+  // Frozen CO₂, as there is in comets.
+  { kind: 'dryice', name: 'CO₂ ice', color: 0x9a8cc4, css: '#bdb2e0', site: 'ring' },
   { kind: 'cotton', name: 'cotton', color: 0xf6f1e4, css: '#efe6d2' },
   // The bloom on cobalt ore is crimson; willemite is a stone of zinc that glows green.
   { kind: 'cobalt', name: 'cobalt ore', color: 0xe0407f, css: '#ff86b4', site: 'ring', rare: true },
@@ -88,6 +91,9 @@ export const kindsIn = (...counts: OreCount[]): readonly OreInfo[] => [...ORES, 
 /** So many of a kind, in words. */
 export const oreName = ({ name, many = name }: OreInfo, units: number): string => (units === 1 ? name : many);
 
+/** 🧊 Is it ice, of water or of CO₂, and no ore? Robots dig it only when told to. */
+export const isIce = (kind: OreKind): kind is 'ice' | 'dryice' => kind === 'ice' || kind === 'dryice';
+
 export const isRare = (kind: OreKind): kind is RareKind => RARE.some((ore) => ore.kind === kind);
 
 export function oreInfo(kind: DugKind): (typeof DUG)[number];
@@ -97,7 +103,7 @@ export function oreInfo(kind: OreKind): OreInfo {
 }
 
 export function noOre(): OreCount {
-  return { iron: 0, silica: 0, copper: 0, anorthite: 0, ice: 0, cotton: 0, cobalt: 0, gold: 0, willemite: 0 };
+  return { iron: 0, silica: 0, copper: 0, anorthite: 0, ice: 0, dryice: 0, cotton: 0, cobalt: 0, gold: 0, willemite: 0 };
 }
 
 /** A count of just these. */

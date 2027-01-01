@@ -104,6 +104,7 @@ import { addMaterials, readRoomBuilds, skipBuildStep, subscribeModuleBuilds } fr
 import { moduleBill } from './moduleSize';
 import { whereToDig } from './digSites';
 import { robotsDigging, skipDigHour, subscribeRobotDig } from './robotDigDoc';
+import { oreInfo } from './ore';
 import { readPack, stowOre, subscribePack, withPack } from './orePack';
 import { tanksHere } from './iceFuelHere';
 import { ROBOT } from './recipes';
@@ -513,13 +514,13 @@ function skipHourOfDigging(): void {
 /** 🧊 Units per press, as many of them as the pack has room for. */
 const ICE_BUNDLE = 10;
 
-async function addIce(): Promise<void> {
+async function addIce(kind: 'ice' | 'dryice'): Promise<void> {
   const added = await withPack(() => {
     let n = 0;
-    while (n < ICE_BUNDLE && stowOre('ice')) n++;
+    while (n < ICE_BUNDLE && stowOre(kind)) n++;
     return n;
   });
-  showHint(added > 0 ? `DEV: 🧊 ${added} ice in your pack.` : 'DEV: your pack is full.');
+  showHint(added > 0 ? `DEV: 🧊 ${added} ${oreInfo(kind).name} in your pack.` : 'DEV: your pack is full.');
 }
 
 /** ⛽ This module's tanks full, for nothing. */
@@ -1128,7 +1129,8 @@ function buildPanel(): HTMLDivElement {
         refreshBuildRows();
         break;
       case 'skip-dig-hour': skipHourOfDigging(); break;
-      case 'add-ice': void addIce(); break;
+      case 'add-ice': void addIce('ice'); break;
+      case 'add-co2-ice': void addIce('dryice'); break;
       case 'fill-tanks': fillTanks(); break;
       // ── #62 P4 PARTS actions ──
       case 'add-flex': addParts('flex', 4); refreshPartsRows(); break;
@@ -1300,6 +1302,10 @@ function refreshDigRows(): void {
     rowOf(
       `🧊 ICE IN YOUR PACK ${countOf(readPack().ice)}`,
       `<button type="button" data-dev-action="add-ice" style="${BTN_STYLE}">+${ICE_BUNDLE}</button>`,
+    ),
+    rowOf(
+      `🌫️ CO₂ ICE IN YOUR PACK ${countOf(readPack().dryice)}`,
+      `<button type="button" data-dev-action="add-co2-ice" style="${BTN_STYLE}">+${ICE_BUNDLE}</button>`,
     ),
     rowOf(
       capacity > 0 ? `⛽ FUEL ${countOf(Math.floor(fuel))}` : '<span style="color:rgba(255,179,0,0.4);">no fuel tank in this module</span>',

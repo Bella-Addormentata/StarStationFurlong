@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { moduleBill } from './moduleSize';
 import { RARE, isRare } from './ore';
 import {
-  CRYSTALS, RARE_DAY, ROCK_DAY_MS, ROCKS_A_DAY, SEAM_UNITS_MAX, SEAM_UNITS_MIN, STRETCH_M, STRETCH_POINTS, crystalsOf, dot, nextRare, nextRocksAt, rareOn, rockDay,
+  CO2_ICE_DAY, CRYSTALS, RARE_DAY, ROCK_DAY_MS, ROCKS_A_DAY, SEAM_UNITS_MAX, SEAM_UNITS_MIN, STRETCH_M, STRETCH_POINTS, crystalsOf, dot, nextRare, nextRocksAt, rareOn, rockDay,
   rocksOfDay, seamOn, seamsOfDay, stretchOf, surfaceAt, tumbleAt,
 } from './oreRocks';
 import type { OreRock } from './oreRocks';
@@ -15,12 +15,13 @@ import type { DigSite } from './stations';
 const LAST_BEFORE_COPPER = 20_811;
 /** The 27th. */
 const FIRST_ICE = 20_814;
-const DAYS = [0, 1, 20_810, LAST_BEFORE_COPPER, LAST_BEFORE_COPPER + 1, FIRST_ICE, 25_000];
+const DAYS = [0, 1, 20_810, LAST_BEFORE_COPPER, LAST_BEFORE_COPPER + 1, FIRST_ICE, CO2_ICE_DAY, 25_000];
 const SITES: DigSite[] = ['ring', 'moon'];
 const total = (seams: ReturnType<typeof seamsOfDay>): number => seams.reduce((n, s) => n + s.units, 0);
 /** At the Ring. */
 const common = (seams: ReturnType<typeof seamsOfDay>): ReturnType<typeof seamsOfDay> => seams.filter((s) => !isRare(s.ore));
-const yieldOf = (day: number, ore: string): number => total(seamsOfDay(day, 'ring').filter((s) => s.ore === ore));
+const yieldIn = (day: number, site: DigSite, ore: string): number => total(seamsOfDay(day, site).filter((s) => s.ore === ore));
+const yieldOf = (day: number, ore: string): number => yieldIn(day, 'ring', ore);
 const inThem = (day: number, site: DigSite): string[] => (
   rocksOfDay(day, site).map((r) => `${r.name}: ${r.seams.map((s) => `${s.ore} ${s.units}`).join(', ')}`)
 );
@@ -111,15 +112,43 @@ describe("the day's rocks", () => {
     const days = 3653;
     let ice = 0;
     for (let day = FIRST_ICE; day < FIRST_ICE + days; day++) {
-      const seams = common(seamsOfDay(day, 'ring'));
-      expect(seams.filter((s) => s.ore === 'ice').map((s) => s.id)).toEqual(seams.slice(-7).map((s) => s.id));
-      expect(new Set(seams.slice(-7).map((s) => s.id.split(':')[0]))).toEqual(new Set(['6', '7']));
+      const seams = seamsOfDay(day, 'ring').filter((s) => /^[67]:/.test(s.id) && s.ore !== 'dryice');
+      expect(seams.map((s) => s.ore)).toEqual(Array(7).fill('ice'));
+      expect(seamsOfDay(day, 'ring').filter((s) => s.ore === 'ice')).toEqual(seams);
       // A pool takes 30.
       expect(yieldOf(day, 'ice')).toBeGreaterThan(40);
       ice += yieldOf(day, 'ice');
     }
     expect(ice / days).toBeGreaterThan(60);
     expect(ice / days).toBeLessThan(66);
+  });
+
+  it('have CO₂ ice in those from the 4th of January 2027 on, and all else is as it would be without', () => {
+    expect(rockDay(Date.UTC(2027, 0, 4))).toBe(CO2_ICE_DAY);
+    for (const [day, site] of [[CO2_ICE_DAY - 1, 'ring'], [CO2_ICE_DAY, 'moon']] as const) expect(yieldIn(day, site, 'dryice')).toBe(0);
+    // (The six, the ice and its rocks as v0.64.0 has them.)
+    expect(inThem(CO2_ICE_DAY, 'ring')).toMatchInlineSnapshot(`
+      [
+        "Half a Ham: iron 8, iron 10, iron 10, iron 9, silica 9",
+        "Big Potato: copper 7, iron 7, iron 11, iron 7, silica 7",
+        "Broken Tooth: iron 11, silica 10, copper 10, copper 6, copper 7",
+        "Sleepy Whale: copper 8, silica 11, silica 12, iron 8, silica 6",
+        "The Pillow: silica 11, silica 12, iron 6, iron 11, iron 11",
+        "Tin Mitten: iron 11, iron 6, iron 9, silica 6, iron 6",
+        "Ice Cream Van: ice 12, ice 8, ice 6, ice 11, dryice 11",
+        "Cold Feet: ice 6, ice 7, ice 10, dryice 10, dryice 8",
+      ]
+    `);
+    const days = 3653;
+    let units = 0;
+    for (let day = CO2_ICE_DAY; day < CO2_ICE_DAY + days; day++) {
+      const icy = seamsOfDay(day, 'ring').filter((s) => /^[67]:/.test(s.id));
+      expect(icy.map((s) => s.id)).toEqual([6, 7].flatMap((rock) => [0, 1, 2, 3, 4].map((seam) => `${rock}:${seam}`)));
+      expect(icy.filter((s) => s.ore === 'dryice').map((s) => s.id).sort().join()).toMatch(/^(6:4,7:3,7:4|6:3,6:4,7:4)$/);
+      units += yieldOf(day, 'dryice');
+    }
+    expect(units / days).toBeGreaterThan(26);
+    expect(units / days).toBeLessThan(28);
   });
 
   it('begin at midnight UTC', () => {

@@ -23,13 +23,13 @@ describe("a mining robot's console", () => {
       '◆ 14 iron ore', 'TAKE 14', '◆ 9 silica', 'TAKE 9',
       '🎒 Your pack holds 12 of 50.',
       'Ship: 38 of 100 units, all hoppers together.',
-      'Digs', 'ANY ORE', 'IRON ORE', 'SILICA', 'COPPER ORE', 'ANORTHITE', 'ICE',
+      'Digs', 'ANY ORE', 'IRON ORE', 'SILICA', 'COPPER ORE', 'ANORTHITE', 'ICE', 'CO₂ ICE',
     ].join('\n'));
     expect(show()).toContain('width:46%');
     expect(buttons()).toEqual([
       'data-take-ore="iron" TAKE 14', 'data-take-ore="silica" TAKE 9',
       'data-dig-ore="" ANY ORE', 'data-dig-ore="iron" IRON ORE', 'data-dig-ore="silica" SILICA', 'data-dig-ore="copper" COPPER ORE',
-      'data-dig-ore="anorthite" ANORTHITE', 'data-dig-ore="ice" ICE',
+      'data-dig-ore="anorthite" ANORTHITE', 'data-dig-ore="ice" ICE', 'data-dig-ore="dryice" CO₂ ICE',
     ]);
   });
 
@@ -73,7 +73,7 @@ describe("a mining robot's console", () => {
     expect(text).not.toContain('Your pack');
     expect(buttons({ owner: false })).toEqual([
       'data-dig-ore="" off ANY ORE', 'data-dig-ore="iron" off IRON ORE', 'data-dig-ore="silica" off SILICA', 'data-dig-ore="copper" off COPPER ORE',
-      'data-dig-ore="anorthite" off ANORTHITE', 'data-dig-ore="ice" off ICE',
+      'data-dig-ore="anorthite" off ANORTHITE', 'data-dig-ore="ice" off ICE', 'data-dig-ore="dryice" off CO₂ ICE',
     ]);
   });
 

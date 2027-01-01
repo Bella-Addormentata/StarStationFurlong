@@ -288,7 +288,8 @@ import { powerSectionHtml, screenPower, type ScreenLine } from './powerPanel';
 import { gridHere, lowPower } from './powerState';
 import { showLive, type LivePanel } from './machinePanel';
 import { meltIce, takeIce, waterHere } from './waterHere';
-import { meltRefusal, waterSectionHtml } from './waterPanel';
+import { co2IceSectionHtml, meltRefusal, waterSectionHtml } from './waterPanel';
+import { co2IceHere, thawCo2Ice } from './co2IceHere';
 import { hosesInside, hosesSectionHtml, noHoses, shutInside } from './hosesInside';
 import { rowText } from './departuresBoard';
 import type { BoardView } from './departuresBoard';
@@ -958,6 +959,7 @@ export function createRoomTerminalUI(deps: RoomTerminalDeps): DeviceUI {
   let refreshTimer = 0;
   /** 💧 Why the ice did not melt, or was not taken, when it was last tried. */
   let noMelt = '';
+  let noThaw = '';
   /** 💧 May the player take any of the water there is here? */
   const mayChange = (): boolean => deps.editRoom?.permission().ok === true;
 
@@ -988,7 +990,7 @@ export function createRoomTerminalUI(deps: RoomTerminalDeps): DeviceUI {
     // uses and makes, and AIR LOW and LOW POWER in red.
     const powerEl = panel.querySelector<HTMLElement>('#device-terminal-power');
     if (powerEl) {
-      const html = airSectionHtml(airHere()) + waterSectionHtml(waterHere(), { ice: readPack().ice, room: packRoom(), may: mayChange() }, noMelt) + hosesSectionHtml(hosesInside(mayChange), noHoses()) + powerSectionHtml(powerHere(), gridHere(), (window as unknown as { __ssfRoomId?: string }).__ssfRoomId ?? '', lowPower());
+      const html = airSectionHtml(airHere()) + co2IceSectionHtml(co2IceHere(), noThaw) + waterSectionHtml(waterHere(), { ice: readPack().ice, room: packRoom(), may: mayChange() }, noMelt) + hosesSectionHtml(hosesInside(mayChange), noHoses()) + powerSectionHtml(powerHere(), gridHere(), (window as unknown as { __ssfRoomId?: string }).__ssfRoomId ?? '', lowPower());
       if (powerEl.dataset.shown !== html) {
         // 💧 The buttons for the ice go with it: who was on one by the keyboard
         // is on the new one, or goes on from the first of the others.
@@ -1365,6 +1367,11 @@ export function createRoomTerminalUI(deps: RoomTerminalDeps): DeviceUI {
       panel.querySelector('#device-terminal-power')!.addEventListener('click', async (e) => {
         const pressed = (e.target as HTMLElement).closest('[data-ice]')?.getAttribute('data-ice');
         if (!pressed) return;
+        if (pressed === 'thaw') {
+          const went = await thawCo2Ice();
+          noThaw = typeof went === 'string' ? meltRefusal(went) : '';
+          return refresh();
+        }
         // 🪢 The others shut a hose.
         if (pressed !== 'take' && pressed !== 'melt') {
           await shutInside(pressed, mayChange);

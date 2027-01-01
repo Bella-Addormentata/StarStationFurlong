@@ -1,6 +1,6 @@
 /**
  * 🧬 At a clone vat, from the day on that a clone takes anything (cloneCost.ts): how many
- * its station can make, and ice out of the player's pack into it. Anybody may put some in.
+ * its station can make, and ice out of the player's pack into it, 🌫️ or CO₂ ice into the tanks. Anybody may put some in.
  * Until then, when that begins.
  * 🏷️ Whose module it is has two more pages there: what a clone costs and who goes free, and
  * the sales (salesHere.ts).
@@ -12,7 +12,9 @@
 import { CLONE_DAY, cloneDayWords, clonesCost } from './cloneCost';
 import { cloneStoresHere } from './cloneHere';
 import { vatNoticeHtml, vatStockHtml, type VatStock } from './cloneVatPanel';
+import { thaws } from './co2';
 import { co2Here } from './co2Here';
+import { co2IceHere, thawCo2Ice } from './co2IceHere';
 import type { Named } from './crates';
 import { hydrogenHere } from './hydrogenHere';
 import type { LivePanel } from './machinePanel';
@@ -39,7 +41,7 @@ export function vatStock(itemId: string, free: boolean, people: () => readonly N
   let isAsking = false;
   const wants = (): number => waterIn(itemId)?.wants ?? 0;
   const vat = (): string => vatStockHtml({
-    free, stores: cloneStoresHere(), tanks: tanksHere(), wants: wants(), ice: readPack().ice, refused,
+    free, stores: cloneStoresHere(), tanks: tanksHere(), wants: wants(), ice: readPack().ice, thaws: thaws(co2IceHere()), refused,
     price: priceHere('clone'),
   });
   const ask = async (does: Promise<Came | null>): Promise<void> => {
@@ -54,8 +56,8 @@ export function vatStock(itemId: string, free: boolean, people: () => readonly N
     },
     async press(what) {
       const [verb, of] = what.split(':');
-      if (verb === 'ice') {
-        const put = await meltIce(wants);
+      if (verb === 'ice' || verb === 'thaw') {
+        const put = await (verb === 'ice' ? meltIce(wants) : thawCo2Ice());
         refused = typeof put === 'string' ? meltRefusal(put) : '';
       } else if (verb === 'page') {
         [page, came] = [of as VatPage, isAsking ? came : null];

@@ -123,8 +123,7 @@ export function listingsOf(rows: readonly Row[], kind: GoodKind): Row[] {
 
 // ── In words ─────────────────────────────────────────────────────────────────
 
-/** "O2 · OXYGEN": its code, and what it is called, once where that is the same. (The pixel letters
- *  have no small ₂.) */
+/** "O2 · OXYGEN": its code, and what it is called, once where that is the same. */
 export const titleOf = ({ kind, code, name }: Good): string =>
   [...new Set([code, kind === 'carbondioxide' ? 'CARBON DIOXIDE' : name.toUpperCase()])].join(' · ');
 export const codeOf = (kind: GoodKind): string => goodOf(kind)!.code;

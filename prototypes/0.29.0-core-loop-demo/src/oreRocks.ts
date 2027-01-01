@@ -4,7 +4,7 @@
  *
  * Nobody hands the rocks out and nobody keeps them. Every game works them out
  * from the day's number alone, so all of them see the same six rocks at a
- * place, two of ice besides at the Ring, and one day a week a rare one at
+ * place, two of ice besides at the Ring (with CO₂ ice in them, too), and one day a week a rare one at
  * either (rareOn), with the same seams of the same size, tumbling the same way on the same clock. Only what was dug is ever
  * written down (oreDoc.ts), and a new day (UTC) brings new rocks: at the Ring
  * others drift in, and on the moon, which its planet pulls at, others are
@@ -133,6 +133,13 @@ const ICE_NAMES = [
   'Lost Mitten', 'Penguin Egg', 'The Sorbet', 'Cold Potato',
 ] as const;
 
+/** 🌫️ And there is frozen CO₂ in them, as in a comet: a seam or two of it in each, so that they have
+ *  as many seams as the others. That is some 27 units a day, a CO₂ each (co2IceHere.ts). From the 4th
+ *  of January 2027 on. It is drawn apart too, so the ice is where it would be without it. */
+export const CO2_ICE_DAY = 20_822;
+const ICE_ROCK_SEAMS = 5;
+const CO2_ICE_LOTS = 300;
+
 /** 🌟 One day a week there is a rock besides those with something rare in it, that yarn is dyed with
  *  (knit.ts): cobalt ore or gold at the Ring, or willemite on the moon, each of them once in three
  *  weeks. On all the other days there is none anywhere, so the helm and KNIT-CAD say when the next one
@@ -245,11 +252,13 @@ interface Contents {
   seams: SeamOre[];
 }
 
+const someUnits = (amounts: () => number): number => SEAM_UNITS_MIN + amounts() % (SEAM_UNITS_MAX - SEAM_UNITS_MIN + 1);
+
 /** Rocks numbered from `first` on: the amounts first, from a stream of their
  *  own. */
 function filled(first: number, makes: Makes, names: readonly string[], amounts: () => number): Contents[] {
   const seams = shuffled(makes, amounts).map((ores, rock) => shuffled(ores, amounts).map((ore, seam) => ({
-    id: `${first + rock}:${seam}`, ore, units: SEAM_UNITS_MIN + amounts() % (SEAM_UNITS_MAX - SEAM_UNITS_MIN + 1),
+    id: `${first + rock}:${seam}`, ore, units: someUnits(amounts),
   })));
   const named = shuffled(names, amounts);
   return seams.map((of, rock) => ({ index: first + rock, name: named[rock], seams: of }));
@@ -259,8 +268,19 @@ function filled(first: number, makes: Makes, names: readonly string[], amounts: 
 function contentsOf(day: number, site: DigSite): Contents[] {
   const makes = site === 'moon' ? MOON_MAKES : day < COPPER_DAY ? MAKES_BEFORE : MAKES;
   const rocks = filled(FIRST[site], makes, NAMES[site], lots(seedOf(day, FIRST[site])));
-  const ice = site === 'ring' && day >= ICE_DAY ? filled(ROCKS_A_DAY, ICE_MAKES, ICE_NAMES, lots(seedOf(day, ICE_LOTS))) : [];
-  return [...rocks, ...ice, ...rareAt(day, site)];
+  return [...rocks, ...(site === 'ring' ? iceOn(day) : []), ...rareAt(day, site)];
+}
+
+/** 🧊 The rocks of ice at the Ring, 🌫️ with the CO₂ ice in them after the other. */
+function iceOn(day: number): Contents[] {
+  if (day < ICE_DAY) return [];
+  const rocks = filled(ROCKS_A_DAY, ICE_MAKES, ICE_NAMES, lots(seedOf(day, ICE_LOTS)));
+  if (day < CO2_ICE_DAY) return rocks;
+  const amounts = lots(seedOf(day, CO2_ICE_LOTS));
+  return rocks.map((rock) => ({
+    ...rock,
+    seams: Array.from({ length: ICE_ROCK_SEAMS }, (_, seam) => rock.seams[seam] ?? { id: `${rock.index}:${seam}`, ore: 'dryice' as const, units: someUnits(amounts) }),
+  }));
 }
 
 /** 🌟 The rare thing there is to dig on a day, if any, and where. */

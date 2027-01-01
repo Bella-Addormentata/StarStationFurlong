@@ -1,5 +1,5 @@
 /**
- * 💧 Water in words: the wall computer's WATER line with its button, and what a
+ * 💧 Water in words: the wall computer's WATER line with its button, 🌫️ the one on the CO₂ ice in the player's pack, and what a
  * pool or hot tub that is not full yet says when it is clicked. (A plant rack
  * has a panel of its own: plantRackUI.ts.)
  *
@@ -7,6 +7,7 @@
  */
 
 import { CLONE_TAKES, clonesCost } from './cloneCost';
+import { thaws, type Co2IceHere } from './co2';
 import { whereToDig } from './digSites';
 import { listed } from './hullFitting';
 import { powerName } from './power';
@@ -22,7 +23,7 @@ export interface PackHere {
   may: boolean;
 }
 
-const button = (what: 'melt' | 'take', text: string): string => `<button type="button" data-ice="${what}" style="margin:4px 6px 6px 0; border-radius:6px; border:1px solid rgba(212,168,75,0.45); background:rgba(212,168,75,0.08); color:#f0c060; font-family:inherit; font-size:10px; font-weight:800; padding:5px 9px; cursor:pointer;">${text}</button>`;
+export const iceButton = (what: 'melt' | 'take' | 'thaw', text: string): string => `<button type="button" data-ice="${what}" style="margin:4px 6px 6px 0; border-radius:6px; border:1px solid rgba(212,168,75,0.45); background:rgba(212,168,75,0.08); color:#f0c060; font-family:inherit; font-size:10px; font-weight:800; padding:5px 9px; cursor:pointer;">${text}</button>`;
 
 /** …the clone vats among it only once clones take anything. */
 const orVats = (what: readonly string[], vats: string): string => listed(clonesCost() ? [...what, vats] : what);
@@ -65,12 +66,25 @@ export function waterSectionHtml(here: WaterHere, pack: PackHere, refused = ''):
     ...(pack.ice > 0 ? ['An electrolysis machine makes fuel of ice, too'] : []),
   ].map((sentence) => `${sentence}.`).join(' ');
   return panelRow('WATER', `${text}${refused && ` ${refused}`}`)
-    + (melts > 0 ? button('melt', `MELT ${melts < pack.ice ? `${melts} OF ` : ''}THE ${pack.ice} ICE IN YOUR PACK`) : '')
-    + (takes > 0 ? button('take', `TAKE ${takes} ICE INTO YOUR PACK`) : '');
+    + (melts > 0 ? iceButton('melt', `MELT ${melts < pack.ice ? `${melts} OF ` : ''}THE ${pack.ice} ICE IN YOUR PACK`) : '')
+    + (takes > 0 ? iceButton('take', `TAKE ${takes} ICE INTO YOUR PACK`) : '');
+}
+
+/** 🌫️ The wall computer's line on the CO₂ ice in the player's pack; '' where there is none. Its button is `data-ice`,
+ *  too. `refused`: as for the water. */
+export function co2IceSectionHtml(pack: Co2IceHere, refused = ''): string {
+  const { ice, room } = pack;
+  if (ice === 0) return '';
+  const fits = thaws(pack);
+  const text = [
+    `${ice} in your pack. Each makes one CO₂ in a tank for it outside`,
+    ...(room === null ? ['This module has none'] : fits < ice ? [fits === 0 ? 'The one here is full' : `There is room for ${fits} more here`] : []),
+  ].map((sentence) => `${sentence}.`).join(' ');
+  return panelRow('CO₂ ICE', `${text}${refused && ` ${refused}`}`) + (fits > 0 ? iceButton('thaw', `PUT ${fits < ice ? `${fits} OF ` : ''}THE ${ice} CO₂ ICE INTO THE TANKS`) : '');
 }
 
 /** What came of a try to melt ice or to take some (waterHere.ts meltIce, takeIce),
- *  where nothing did. */
+ *  🌫️ or to put CO₂ ice into the tanks, where nothing did. */
 export const meltRefusal = (why: 'coming' | 'unsaved'): string => (why === 'coming'
   ? 'This room is still coming in: try again in a moment.'
   : 'Your pack cannot be saved in this browser, so the ice stays where it is.');

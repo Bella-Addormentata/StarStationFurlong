@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { tryCloneRules } from './cloneCost';
 import { playBeforeClonesCost } from './cloneTestKit';
 import { shareWater, type WaterHere } from './water';
-import { fillingLine, meltRefusal, waterSectionHtml, type PackHere } from './waterPanel';
+import { co2IceSectionHtml, fillingLine, meltRefusal, waterSectionHtml, type PackHere } from './waterPanel';
 
 /** So much ice was brought, to a module with these pools and water tanks. */
 const water = (brought = 0, needs: readonly number[] = [], tanks = 0, modules = 1): WaterHere => ({
@@ -17,6 +17,16 @@ const TAKES = 'A pool takes 30 ice, a hot tub 4 and a plant rack 1.';
 
 playBeforeClonesCost();
 afterEach(() => tryCloneRules(false));
+
+it("🌫️ the wall computer's line on the CO₂ ice in the pack has a button for as much as the tanks have room for", () => {
+  const says = (ice: number, room: number | null, refused?: string): string => co2IceSectionHtml({ ice, room }, refused).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  expect(says(0, 48)).toBe('');
+  expect(says(9, 48)).toBe('CO₂ ICE 9 in your pack. Each makes one CO₂ in a tank for it outside. PUT THE 9 CO₂ ICE INTO THE TANKS');
+  expect(says(9, 4)).toBe('CO₂ ICE 9 in your pack. Each makes one CO₂ in a tank for it outside. There is room for 4 more here. PUT 4 OF THE 9 CO₂ ICE INTO THE TANKS');
+  expect(says(9, 0)).toBe('CO₂ ICE 9 in your pack. Each makes one CO₂ in a tank for it outside. The one here is full.');
+  expect(says(9, null, 'Not now.')).toBe('CO₂ ICE 9 in your pack. Each makes one CO₂ in a tank for it outside. This module has none. Not now.');
+  expect([co2IceSectionHtml({ ice: 1, room: 1 }), co2IceSectionHtml({ ice: 1, room: 0 })].map((html) => html.includes('data-ice="thaw"'))).toEqual([true, false]);
+});
 
 describe("the wall computer's line", () => {
   it('is not there while there is no pool to fill, no tank, no water and no ice', () => {

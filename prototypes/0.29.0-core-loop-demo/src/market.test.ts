@@ -35,7 +35,7 @@ describe('the goods', () => {
     expect(new Set(GOODS.map(({ code }) => code)).size).toBe(GOODS.length);
     expect(new Set(GOODS.map(({ kind }) => kind)).size).toBe(GOODS.length);
     for (const { kind, many } of CARGO) expect(goodOf(kind)?.name).toBe(many);
-    expect(GOODS.map(({ code }) => code)).toEqual(['FE-ORE', 'SIO2', 'CU-ORE', 'ANOR', 'ICE', 'COTTON', 'CO-ORE', 'AU-ORE', 'WILLEM', 'BEAM', 'PLATE', 'INSUL', 'PIPE', 'E-MOTOR', 'C-BOARD', 'M-BLOCK', 'NOZZLE', 'E-BELL', 'GAS-CYL', 'VALVES', 'N-RING', 'F-PANEL', 'SQ-TUBE', 'RD-TUBE', 'F-HOSE', 'H2', 'O2', 'H2O', 'CO2']);
+    expect(GOODS.map(({ code }) => code)).toEqual(['FE-ORE', 'SIO2', 'CU-ORE', 'ANOR', 'ICE', 'CO2-ICE', 'COTTON', 'CO-ORE', 'AU-ORE', 'WILLEM', 'BEAM', 'PLATE', 'INSUL', 'PIPE', 'E-MOTOR', 'C-BOARD', 'M-BLOCK', 'NOZZLE', 'E-BELL', 'GAS-CYL', 'VALVES', 'N-RING', 'F-PANEL', 'SQ-TUBE', 'RD-TUBE', 'F-HOSE', 'H2', 'O2', 'H2O', 'CO2']);
     expect(goodOf('plutonium')).toBeUndefined();
   });
 
