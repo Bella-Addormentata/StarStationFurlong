@@ -393,6 +393,11 @@ export function buildPhoneDockModel(m: BuildCtx['m'], screen?: THREE.Texture): P
   };
 }
 
+/** 📠 In the printer on this desk a fax waits, or none any more. */
+export function showFaxed(piece: THREE.Object3D, waits: boolean): void {
+  piece.traverse((part) => (part.userData.crtDesk as CrtDeskHandle | undefined)?.setFaxed(waits));
+}
+
 /** Build the desk into `ctx` and return its handle (also on the tube's userData). */
 export function buildCrtDesk(ctx: BuildCtx): CrtDeskHandle {
   const { m, place, addLight, attach } = ctx;
