@@ -73,6 +73,7 @@ import { mountCrtGames, paintGamesOnTube, type CrtGamesApp } from './crtGamesApp
 import { mountCrtMarket, paintMarketOnTube, type CrtMarketApp } from './crtMarketApp';
 import { mountCrtKnit, paintKnitOnTube, type CrtKnitApp } from './crtKnitApp';
 import { mountCrtSew, paintSewOnTube, type CrtSewApp } from './crtSewApp';
+import type { Named } from './crates';
 import { mountCrtType, paintTypeOnTube, type CrtTypeApp } from './crtTypeApp';
 import { mountCrtSettings, paintSettingsOnTube, type CrtSettingsApp } from './crtSettingsApp';
 import { deskHasWebcam, mayLockDrawers, mayUseDrawer, readDeskPlaces, setDeskPlace, subscribeDeskGear } from './deskGearDoc';
@@ -121,6 +122,8 @@ export interface CrtDeskUIDeps {
   handle: CrtDeskHandle | null;
   /** 🏗️ The room and its doors, for BUILD. */
   builds: { desk: BuildDesk | null; roomId(): string };
+  /** ✉️ Who is in this room, and the player's friends, for TYPE. */
+  people(): readonly Named[];
 }
 
 // ── Styles ───────────────────────────────────────────────────────────────────
@@ -794,6 +797,7 @@ export function createCrtDeskUI(deps: CrtDeskUIDeps): DeviceUI {
         itemId: deps.itemId,
         onPicture: () => { if (app === 'type') deps.handle?.setApp('type', paintTypeOnTube); },
         openDrawer: () => enterDrawer(),
+        people: deps.people,
       });
     } else if (a.id === 'settings') {
       content.classList.remove('slot');

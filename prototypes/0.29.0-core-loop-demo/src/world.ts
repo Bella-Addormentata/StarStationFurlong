@@ -9154,6 +9154,7 @@ export class World {
         itemId: deviceId,
         handle: this.crtDesks.get(deviceId) ?? null,
         builds: { desk: this.dockingSystem, roomId: () => World.activeRoomId() },
+        people: () => this.peopleToName(),
       });
       deviceFocus.beginFocus(this.player, device, ui);
       return;
