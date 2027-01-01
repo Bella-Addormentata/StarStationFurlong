@@ -26,7 +26,7 @@ import type { Cargo, CargoKind } from './cargo';
 import { isIn, type Company } from './companyBook';
 import { companyBook } from './companyBooks';
 import { allowanceOf, companysLabel, managesIt, noteInStores, noteTaken } from './companyStores';
-import { CRATE_LIMIT, MOST_POSTERS, boxOf, inCrate, isCan, isCrate, isDrawer, isLeftBy, isPiece, isPile, isPoster, isSack, isShare, isShared, isShelf, isSwap, limitOf, mayOpen, mayTake, moreCount, opened, shareIdOf } from './crates';
+import { CRATE_LIMIT, MOST_POSTERS, asNamed, boxOf, inCrate, isCan, isCrate, isDrawer, isLeftBy, isPiece, isPile, isPoster, isSack, isShare, isShared, isShelf, isSwap, limitOf, mayOpen, mayTake, moreCount, opened, shareIdOf } from './crates';
 import type { Crate, CrateCount, CrateLabel, Named, Place } from './crates';
 import { atOnce, countBy, crateCountOf, crateKind, crateOf, crates, cratesVisit, isFullOfCrates, isOnItsWay, noteCrateCount, standWith, trunkWith, writeCrate } from './cratesDoc';
 import { roomStateHere } from './croupier';
@@ -58,7 +58,11 @@ import { cansOf, meltedOf, noteMelted, noteTook, tookOf } from './waterDoc';
  *  be kept. */
 export type Moved = number | 'coming' | 'unsaved';
 
-export const me = (): Named => ({ key: getIdentityPub(), name: getPlayerName() });
+export function me(): Named {
+  const is = { key: getIdentityPub(), name: getPlayerName() };
+  // (As every game reads it: so the name that is signed is the one that is on the thing.)
+  return asNamed(is) ?? is;
+}
 
 /** What this player is at a crate for. */
 export interface AtCrate {

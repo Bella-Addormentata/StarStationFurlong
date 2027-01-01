@@ -8639,8 +8639,8 @@ ${err.toString()}`);
   // src/power.ts
   function laterPower(a, b) {
     if (!a || !b) return a ?? b;
-    const later2 = (b.at ?? 0) - (a.at ?? 0);
-    return later2 > 0 || later2 === 0 && a.vats === void 0 && b.vats !== void 0 ? b : a;
+    const later3 = (b.at ?? 0) - (a.at ?? 0);
+    return later3 > 0 || later3 === 0 && a.vats === void 0 && b.vats !== void 0 ? b : a;
   }
   var MAX_W = 1e7;
   var MAX_PORTS = 64;
@@ -9490,7 +9490,7 @@ ${err.toString()}`);
       }
       const docGates = docDecidesGates(prior, value.updatedAt);
       const listed2 = docGates && value.gates !== void 0 && isPlainGates(value.gates) ? cleanGates(value.gates) : void 0;
-      const later2 = (theirs, ours) => docIsLater(prior, value.updatedAt) ? theirs ?? ours : ours ?? theirs;
+      const later3 = (theirs, ours) => docIsLater(prior, value.updatedAt) ? theirs ?? ours : ours ?? theirs;
       const gatesUnknown = !listed2 && (docGates && value.gatesUnknown === true || prior?.gatesUnknown === true);
       atlas[rid] = {
         roomId: rid,
@@ -9500,9 +9500,9 @@ ${err.toString()}`);
         // 🔭 Silence (an older client) keeps what we knew, like dims.
         ...cupolaSpread(value.cupola !== void 0 ? cleanCupola(value.cupola) : prior?.cupola),
         ...value.dismantledAt === void 0 ? {
-          ...outsideSpread({ tanks: later2(value.tanks, prior?.tanks), panels: later2(value.panels, prior?.panels) }),
-          ...buildsSpread(later2(value.builds, prior?.builds)),
-          ...hosesSpread(later2(value.hoses, prior?.hoses)),
+          ...outsideSpread({ tanks: later3(value.tanks, prior?.tanks), panels: later3(value.panels, prior?.panels) }),
+          ...buildsSpread(later3(value.builds, prior?.builds)),
+          ...hosesSpread(later3(value.hoses, prior?.hoses)),
           ...laterWords(prior, value)
         } : {},
         doors,
@@ -11573,6 +11573,9 @@ ${err.toString()}`);
   function callSheet(kind, one, title, color) {
     const named = title ? ` \u201C${plainWords(title)}\u201D` : "";
     infos2.set(kind, { kind, name: `${one}${named}`, many: `${one}s${named}`, color, css: cssFor(color) });
+  }
+  function callSlip(kind, name, many, color) {
+    infos2.set(kind, { kind, name: plainWords(name), many: plainWords(many), color, css: cssFor(color) });
   }
   function cssFor(color) {
     const parts = [16, 8, 0].map((shift) => color >> shift & 255);
@@ -14869,14 +14872,14 @@ ${err.toString()}`);
     const doc3 = h?.doc ?? null;
     if (snap && snap.version === docVersion && snap.doc === doc3) return snap;
     let stored = null;
-    let later2 = [];
+    let later3 = [];
     const checkpoints = /* @__PURE__ */ new Map();
     if (h) {
       stored = shipRouteFromWire(h.map.get("route"));
       if (isRouteRunning(stored)) {
         const scan = scanCheckpoints(h.map, stored.startedAt, MAX_CHECKPOINT_KEYS_SCANNED, MAX_SHIP_KEYS_VISITED);
         checkpoints.set(stored.startedAt, scan.entries);
-        later2 = laterRuns(stored, scan.laterStarts, h.map);
+        later3 = laterRuns(stored, scan.laterStarts, h.map);
       }
     }
     snap = {
@@ -14884,7 +14887,7 @@ ${err.toString()}`);
       doc: doc3,
       map: h?.map ?? null,
       stored,
-      later: later2,
+      later: later3,
       checkpoints,
       unran: isRouteRunning(stored) ? routeWithoutRun(stored) : stored
     };
@@ -15847,8 +15850,8 @@ ${err.toString()}`);
       } else junk.push(key);
     });
     settledKeys.sort(keyOrder);
-    const inOrder = pending.sorted();
-    const taken = inOrder.slice(0, MAX_SETTLED_BURNS - settledKeys.length);
+    const inOrder2 = pending.sorted();
+    const taken = inOrder2.slice(0, MAX_SETTLED_BURNS - settledKeys.length);
     const run = runBurns(
       taken.map((p) => cleanBurn(p.burn)),
       start2.map(cleanTrim),
@@ -15868,7 +15871,7 @@ ${err.toString()}`);
       settledKeys,
       pending: waiting,
       place: Math.max(
-        inOrder.length ? placeOf(inOrder[inOrder.length - 1].burn) : Number.NEGATIVE_INFINITY,
+        inOrder2.length ? placeOf(inOrder2[inOrder2.length - 1].burn) : Number.NEGATIVE_INFINITY,
         ...run.trims.map(trimPlace)
       ),
       settle: (now, fold) => {
@@ -18301,6 +18304,7 @@ ${err.toString()}`);
   var MOST_LINES = { market: 6, jobs: 4 };
   var MAX_NEWS_LINE = 40;
   var DAYS = [18e3, 9e4];
+  var isPrintDay = (value) => Number.isInteger(value) && value >= DAYS[0] && value <= DAYS[1];
   var linesIn = (value, most) => Array.isArray(value) && value.length <= most ? value.map((line) => peerName(line, MAX_NEWS_LINE, "")).filter((line) => line !== "") : null;
   function asNews(value) {
     const { what, title, head, story, picture, day, market, jobs, by } = value ?? {};
@@ -18308,8 +18312,17 @@ ${err.toString()}`);
     const [who, name, over, tells] = [asNamed(by), peerName(title, MAX_PAPER, ""), peerName(head, MAX_HEAD, ""), peerName(story, MAX_STORY, "")];
     const [sells, brings] = [linesIn(market, MOST_LINES.market), linesIn(jobs, MOST_LINES.jobs)];
     if (!who || !name || !over || !sells || !brings || picture !== void 0 && !isPicture(picture)) return null;
-    if (!Number.isInteger(day) || day < DAYS[0] || day > DAYS[1]) return null;
+    if (!isPrintDay(day)) return null;
     return { what, title: name, head: over, ...tells && { story: tells }, ...picture !== void 0 && { picture }, day, market: sells, jobs: brings, by: who };
+  }
+
+  // src/letters.ts
+  var SEALED = /^[\w-]{80,4200}$/;
+  function asLetter(value) {
+    const { what, to, sealed, by } = value ?? {};
+    if (what !== "letter") return null;
+    const [whom, who] = [asNamed(to), asNamed(by)];
+    return whom && who && typeof sealed === "string" && SEALED.test(sealed) ? { what, to: whom, sealed, by: who } : null;
   }
 
   // src/recipeBook.ts
@@ -18380,6 +18393,7 @@ ${err.toString()}`);
   var MAX_TITLE = 32;
   var plainTitle = (book) => book.what === "skill" ? `${nameOfSkill(book.skill)} ${book.vol}` : "RECIPE BOOK";
   var nameOfSkill = (skill) => SKILLS.find((one) => one.skill === skill).name;
+  var WAX = 11022890;
   var CARD = { metalwork: 11027231, assembly: 3104655, tailoring: 8010616, electronics: 3109712 };
   var RECIPE_CARD = 9071135;
   var coverColors = (book) => book.cover && book.cover !== "card" ? colorsOf(rollOf(book.cover)) : [book.what === "skill" ? CARD[book.skill] : RECIPE_CARD];
@@ -18398,32 +18412,59 @@ ${err.toString()}`);
     return { what, skill: on, vol: volume.vol, to, title: asTitle(title, { what, skill: on, vol: volume.vol }), by: who, ...bound && { cover: bound } };
   }
   var isSheet = (print2) => print2.what === "poster" || print2.what === "news";
-  var asPrint = (value) => asPoster(value) ?? asNews(value) ?? asBook(value);
+  var isSlip = (print2) => print2.what === "letter";
+  var asPrint = (value) => asPoster(value) ?? asNews(value) ?? asLetter(value) ?? asBook(value);
   var known3 = /* @__PURE__ */ new Map();
   var LETTERS3 = "abcdefghijklmnopqrstuvwxyz";
+  function wordFor(text3) {
+    let [left, word2] = [Number.parseInt(hash53(text3), 16), ""];
+    for (let i = 0; i < 12; i++) [left, word2] = [Math.floor(left / 26), LETTERS3[left % 26] + word2];
+    return word2;
+  }
+  var nameOfAny = (record) => `page${wordFor(JSON.stringify(inOrder(record)))}`;
+  function inOrder(value, deep = 0) {
+    if (deep > 12) throw new RangeError("no record goes that deep");
+    return Array.isArray(value) ? value.map((is) => inOrder(is, deep + 1)) : typeof value === "object" && value !== null ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : 1).map(([name, is]) => [name, inOrder(is, deep + 1)])) : value;
+  }
   function nameFor2(print2) {
+    if (isSlip(print2)) return nameOfAny(print2);
     const { what, title, by } = print2;
     const cover = isSheet(print2) ? void 0 : print2.cover;
     const about = print2.what === "skill" ? [print2.skill, print2.vol, print2.to] : print2.what === "recipes" ? [print2.things] : print2.what === "news" ? [print2.head, print2.story, print2.picture, print2.day, print2.market, print2.jobs] : [print2.line, print2.ink, print2.look, print2.picture, ...print2.month === void 0 ? [] : [print2.month]];
-    let [left, word2] = [Number.parseInt(hash53(JSON.stringify([what, ...about, title, by.key, by.name, ...cover ? [cover === "card" ? cover : rollOf(cover)] : []])), 16), ""];
-    for (let i = 0; i < 12; i++) [left, word2] = [Math.floor(left / 26), LETTERS3[left % 26] + word2];
+    const word2 = wordFor(JSON.stringify([what, ...about, title, by.key, by.name, ...cover ? [cover === "card" ? cover : rollOf(cover)] : []]));
     return cover ? `book${word2}` : `page${word2}`;
   }
   function learn2(kind, print2) {
     known3.set(kind, print2);
     if (print2.what === "poster") callSheet(kind, print2.month === void 0 ? "poster" : "calendar", print2.title || print2.line || "", dyeOf(print2.ink).colors.normal);
     else if (print2.what === "news") callSheet(kind, "newspaper", print2.title, dyeOf("black").colors.pale);
+    else if (print2.what === "letter") callSlip(kind, `letter for ${print2.to.name}`, `letters for ${print2.to.name}`, WAX);
     else callPrint(kind, print2.title, coverColors(print2)[0]);
   }
   function learnPrint(kind, value) {
     if (!isBook(kind) && !isPages(kind)) return false;
-    if (known3.has(kind)) return true;
+    if (toldOf(kind)) return true;
     const print2 = asPrint(value);
-    if (!print2 || nameFor2(print2) !== kind) return false;
+    if (!print2) return learnLater(kind, value);
+    if (nameFor2(print2) !== kind) return false;
     learn2(kind, print2);
     return true;
   }
-  var printIn = (kind) => known3.get(kind) ?? null;
+  var later = /* @__PURE__ */ new Map();
+  var WHATS = ["skill", "recipes", "poster", "news", "letter"];
+  var MOST_LATER = 2e4;
+  function learnLater(kind, value) {
+    const what = value?.what;
+    if (typeof what !== "string" || WHATS.includes(what)) return false;
+    try {
+      if (JSON.stringify(value).length > MOST_LATER || nameOfAny(value) !== kind) return false;
+    } catch {
+      return false;
+    }
+    later.set(kind, value);
+    return true;
+  }
+  var toldOf = (kind) => known3.get(kind) ?? later.get(kind) ?? null;
 
   // src/toldGoods.ts
   var FEW = 20;
@@ -18493,7 +18534,7 @@ ${err.toString()}`);
   }
 
   // src/booksTold.ts
-  var them = { isOne: (kind) => isBook(kind) || isPages(kind), known: printIn, learn: learnPrint };
+  var them = { isOne: (kind) => isBook(kind) || isPages(kind), known: toldOf, learn: learnPrint };
   var BOOKS_KEPT = 300;
   var { hear: hearBooksOf, tell: tellBooksTo, forget: forgetBooks } = toldInRoom({ under: "books", most: BOOKS_KEPT, ...them });
   var booksIn = (...cargo) => printsIn(...cargo).filter((kind) => kind !== PAPER);
@@ -18873,10 +18914,10 @@ ${err.toString()}`);
       robots: Object.fromEntries(robots)
     };
   }
-  function mergeBooks([first, ...later2], world) {
+  function mergeBooks([first, ...later3], world) {
     if (!first) return null;
     const further = (a, b) => (oreTotal(a.got) - oreTotal(b.got) || a.part - b.part) > 0;
-    const all2 = later2.reduce((before, next) => {
+    const all2 = later3.reduce((before, next) => {
       const { book } = digOn(before, Math.min(next.at, next.left ?? next.at), world);
       const robots = new Map(Object.entries(next.robots));
       for (const [dock, robot] of Object.entries(movedTo(book, next.at).robots)) {
@@ -19798,7 +19839,7 @@ ${err.toString()}`);
   }
   var none = (why) => ({ kind: "none", why });
   function gateMove(o) {
-    const { step, look, now, later: later2 = NO_LATER } = o;
+    const { step, look, now, later: later3 = NO_LATER } = o;
     const f = look.view.flight;
     switch (step.kind) {
       case "idle":
@@ -19813,7 +19854,7 @@ ${err.toString()}`);
       case "cast-off": {
         const gate = o.gates.find((g2) => holdsDock(look.port, o.near(g2.doorId)));
         if (!gate) return none("not-ours");
-        if (step.why === "departure" && f.departsAt !== null && now < f.departsAt + GATE_CAST_OFF_DEFER_MS + later2.castOff) return none("defer");
+        if (step.why === "departure" && f.departsAt !== null && now < f.departsAt + GATE_CAST_OFF_DEFER_MS + later3.castOff) return none("defer");
         return { kind: "cast-off", gate };
       }
       case "dock": {
@@ -19823,7 +19864,7 @@ ${err.toString()}`);
         if ([...o.gates, ...o.settling ?? []].some((g2) => holdsFerry(g2.record, o.shipRoomId, look.view.route.shipPort))) {
           return none("claimed");
         }
-        if (f.stayStart !== null && now < f.stayStart + GATE_DOCK_DEFER_MS + later2.dock) return none("defer");
+        if (f.stayStart !== null && now < f.stayStart + GATE_DOCK_DEFER_MS + later3.dock) return none("defer");
         let clash = null;
         for (const gate of dockableGates(o.gates, stop, o.shipRoomId)) {
           const module = o.overlap?.(gate) ?? null;
@@ -20453,8 +20494,8 @@ ${err.toString()}`);
       const overlap = (g2) => berthing ? overlapAt(w, g2.doorId, berthing) : null;
       const stop = route.stops[look.view.flight.stopIndex];
       const moved = !!stop && step.kind === "dock" && (stop.site ? !!deps.site && safe(() => deps.site(now), null) !== stop.stationId : safe(() => stopStationMoved(stop, (deps.station ?? directoryStationFor)(stop)), false));
-      const later2 = safe(deps.later, NO_LATER);
-      const move = gateMove({ step, look, gates, settling: retired, roomId, shipRoomId: w.ship, near, overlap, moved, later: later2, now });
+      const later3 = safe(deps.later, NO_LATER);
+      const move = gateMove({ step, look, gates, settling: retired, roomId, shipRoomId: w.ship, near, overlap, moved, later: later3, now });
       const dockLocked = () => safe(() => deps.dockLocked?.([roomId, w.ship], now) === true, false);
       switch (move.kind) {
         case "none":
@@ -20470,7 +20511,7 @@ ${err.toString()}`);
         case "write": {
           const what = JSON.stringify([move.why, route.startedAt, move.entry.legSeq]);
           if (w.due?.what !== what) w.due = { what, since: now };
-          if (now - w.due.since < later2.write) return;
+          if (now - w.due.since < later3.write) return;
           mem.wroteAt[move.why] = now;
           const since = encodeStateVector(session.doc);
           const wrote = writeRouteCheckpointIn(session.doc, session.doc.getMap(SHIP_MAP), route.startedAt, move.entry, now);
@@ -20994,7 +21035,7 @@ ${err.toString()}`);
   var roomLink = "";
   var copy2 = null;
   var keeper = null;
-  var later = { dock: 0, castOff: 0, write: 0 };
+  var later2 = { dock: 0, castOff: 0, write: 0 };
   var notes = [];
   function installStations() {
     setStationRoomSource(() => room);
@@ -21082,7 +21123,7 @@ ${err.toString()}`);
     note: (_doorId, text3) => {
       notes.push(text3);
     },
-    later: () => later,
+    later: () => later2,
     tendMiners
   });
   function start(id2, key) {
@@ -21093,7 +21134,7 @@ ${err.toString()}`);
   }
   function feed(text3) {
     const { now, rooms, settled, later: wait } = JSON.parse(text3);
-    later = wait;
+    later2 = wait;
     setTime(now);
     for (const { gen, all: all2, absent, cells = [] } of rooms) {
       if (gen === GATE) {

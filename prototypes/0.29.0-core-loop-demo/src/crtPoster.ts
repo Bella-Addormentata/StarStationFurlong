@@ -9,14 +9,14 @@
  */
 
 import { monthName, monthsFrom } from './almanac';
-import type { Sheet } from './books';
+import { isSheet, type Sheet, type Single } from './books';
 import { button, el, nameInput, pane } from './crtCad';
 import { AMBER, type CrtScreenSurface } from './crtDeskScreen';
 import { mountPhotos, press } from './crtPhotos';
 import { listed, oreInfo, oreName } from './ore';
 import { PIXEL_ADVANCE, drawPixelText } from './pixelFont';
 import { NEW, drafted, keepPoster, posterDraft, type PosterDraft } from './posterDraft';
-import { paintSheet, sheetCanvas } from './posterPaint';
+import { paintSheet, sheetCanvas, sizeOf } from './posterPaint';
 import { INKS, LOOKS, MAX_HEADLINE, MAX_LINE, nameOfSheet } from './posters';
 import { SHEET, type Colours } from './sheetKit';
 import { dyeOf, type DyeId } from './yarn';
@@ -33,16 +33,17 @@ export const EMPTY_SHEET = 'WRITE SOMETHING IN BIG LETTERS, OR PICK A PICTURE OR
 
 let tube: { of: string; canvas: HTMLCanvasElement | null } | null = null;
 /** A page like that on the desk's tube in the room, in the middle of its window. */
-export function paintSheetOnTube(ctx: CrtScreenSurface, rect: { x: number; y: number; w: number; h: number }, sheet: Sheet | null): void {
+export function paintSheetOnTube(ctx: CrtScreenSurface, rect: { x: number; y: number; w: number; h: number }, sheet: Single | null): void {
   const of = JSON.stringify(sheet);
   if (tube?.of !== of) tube = { of, canvas: sheet && sheetCanvas(sheet, ON_SCREEN) };
   if (tube.canvas && ctx.drawImage) {
-    const high = rect.h - 8;
-    const wide = Math.round((high * SHEET.w) / SHEET.h);
-    ctx.drawImage(tube.canvas, rect.x + Math.round((rect.w - wide) / 2), rect.y + 4, wide, high);
+    const { w, h } = sizeOf(sheet!);
+    const by = Math.min((rect.w - 8) / w, (rect.h - 8) / h);
+    const [wide, high] = [Math.round(w * by), Math.round(h * by)];
+    ctx.drawImage(tube.canvas, rect.x + Math.round((rect.w - wide) / 2), rect.y + Math.round((rect.h - high) / 2), wide, high);
     return;
   }
-  drawPixelText(ctx, [...(sheet ? nameOfSheet(sheet) : 'A POSTER').toUpperCase()].slice(0, Math.floor((rect.w - 8) / PIXEL_ADVANCE)).join(''), rect.x + 4, rect.y + 3, AMBER.white);
+  drawPixelText(ctx, [...(!sheet ? 'A SHEET OF PAPER' : isSheet(sheet) ? nameOfSheet(sheet) : `FOR ${sheet.to.name}`).toUpperCase()].slice(0, Math.floor((rect.w - 8) / PIXEL_ADVANCE)).join(''), rect.x + 4, rect.y + 3, AMBER.white);
 }
 
 /** The sheet in the middle of the window, as it comes out of the printer. `empty`: what it says for as long as there is nothing on it. */

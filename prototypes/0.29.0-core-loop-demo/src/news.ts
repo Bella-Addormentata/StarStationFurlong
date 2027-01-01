@@ -36,6 +36,7 @@ export const MAX_NEWS_LINE = 40;
 
 /** Long before the game, and long after it: no day that anybody prints on. */
 const DAYS = [18_000, 90_000] as const;
+export const isPrintDay = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= DAYS[0] && (value as number) <= DAYS[1];
 
 const linesIn = (value: unknown, most: number): string[] | null =>
   (Array.isArray(value) && value.length <= most ? value.map((line) => peerName(line, MAX_NEWS_LINE, '')).filter((line) => line !== '') : null);
@@ -47,8 +48,8 @@ export function asNews(value: unknown): News | null {
   const [who, name, over, tells] = [asNamed(by), peerName(title, MAX_PAPER, ''), peerName(head, MAX_HEAD, ''), peerName(story, MAX_STORY, '')];
   const [sells, brings] = [linesIn(market, MOST_LINES.market), linesIn(jobs, MOST_LINES.jobs)];
   if (!who || !name || !over || !sells || !brings || (picture !== undefined && !isPicture(picture))) return null;
-  if (!Number.isInteger(day) || (day as number) < DAYS[0] || (day as number) > DAYS[1]) return null;
-  return { what, title: name, head: over, ...(tells && { story: tells }), ...(picture !== undefined && { picture }), day: day as number, market: sells, jobs: brings, by: who };
+  if (!isPrintDay(day)) return null;
+  return { what, title: name, head: over, ...(tells && { story: tells }), ...(picture !== undefined && { picture }), day, market: sells, jobs: brings, by: who };
 }
 
 /** "DECEMBER 31, 2026". */
