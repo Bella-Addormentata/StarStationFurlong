@@ -2,6 +2,8 @@
 
 # StarStation Furlong: On-Chain Authority Records — Architecture Recommendation
 
+> **2027-01-01:** the [NFT implementation plan](room-modules-as-chia-nfts.md) proposes to do without §3's authority head. Since [#513](https://github.com/Bella-Addormentata/StarStationFurlong/pull/513) a room has a deed signed by its owners' keys, and since [#595](https://github.com/Bella-Addormentata/StarStationFurlong/pull/595) who may build there is in signed changes. An NFT would be one more line in that deed (the plan's §5). One NFT for each module as its deed, and everything live kept off the chain, stand as they are here. The fees in §3 and §6 are out of date: since December 2026 nothing lands without one.
+
 ## 1. TL;DR
 
 **Mint one NFT1 singleton per module/room as its transferable deed. Everything else stays off-chain, chained to that deed by signatures.**

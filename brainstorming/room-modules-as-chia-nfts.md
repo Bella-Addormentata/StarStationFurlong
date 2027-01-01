@@ -1,175 +1,246 @@
-<!-- Produced 2026-09-05 in answer to issue #138 ("Room Modules as Chia NFTs?"). Every claim below is pinned to a design-doc line or a source line on main @ dc46460 (line numbers drift; the function/section names beside them do not). Sections marked PROPOSED are new thinking, not settled design. Companions: chia-authority-architecture.md (the load-bearing decision), transfer-offers-deeds-shares.md, chia-ventures-shared-ownership.md, module-wallets-chia-funding-plan.md. PLAYER-FACING language rule (#68) applies throughout: "deed", "hand over", "offer" are the game words; NFT / launcher id / CAT are implementation vocabulary and never reach the UI. Revised 2026-09-06 after the maintainer's review of PR #140: the TL;DR Q5 cell, both "already anchored" sentences and §1's "already the NFT1 launcher id" quote, the staleness row and slice S3 were narrowed to what this base holds; §4 gained conditions 6-7 (root anchoring, seq watermark); §5.2 items 1-2 gained their tombstone and fork rules. Revised 2026-09-12 after the automated review pass on PR #140, which found five gaps where this note asserted a mechanism that does not work as written — each correction states what was wrong rather than quietly replacing it: §2 now says head verification is not executable as specified (a p2 hash is one-way, so the head must carry the signer key) and is *unsatisfiable* for two of the three puzzle types this repo proposes, with §6 item 6 asking for one fix covering all three; §4 condition 7 gained an equal-`seq` rule (pointing at the existing `pickCanonicalVote` rather than inventing one) and an epoch-scoped watermark closing an outgoing-owner griefing window; §5.2 item 1 now says a per-item `seq` rule CANNOT be implemented over the one-value-per-id furniture map and names the two ways out; §5.2 item 2 adds item genesis, since `prev` stops equivocation but not fabrication; §8 now specifies the map payload as a `SharedAtlasEntry`-shaped projection, because a local atlas snapshot carries dial-in seeds and would have falsified §8's own "a map is not a door pass". Where this note cites the PR #119 follow-up commit `bf97e7a` (branch feat/treasury-readonly-ui, NOT on main at the time of writing) it says so beside the citation. -->
+<!-- Rewritten 2027-01-01 (Dorkmo: "Can you study and consider the newest changes, like work benches and yarn and fabric and books etc. can you update the plan with these in mind"), against main @ a3218835. The version before it answered issue #138 in September 2026 and is at https://github.com/Bella-Addormentata/StarStationFurlong/blob/168bf0ed/brainstorming/room-modules-as-chia-nfts.md. §10 says what became of each part of it. -->
 
-# Room Modules as Chia NFTs — grounded answers to #138
+# NFTs in Star Station Furlong: the implementation plan
 
-## 0. TL;DR
+**Status:** a plan. Nothing in the game makes or reads an NFT yet. What §1 says is there is in the code; everything from §3 on is proposed unless it says otherwise. The choices that are the owner's are in §9.
 
-| # | Question (#138) | Short answer | Where the repo stands |
-|---|---|---|---|
-| 1 | Make each room module its own NFT? | **Yes — and it is already the design's central decision:** one NFT1 singleton per module *is* its transferable deed ([chia-authority-architecture.md](chia-authority-architecture.md) §1, line 7). | Designed, not implemented. No chain code exists in the browser by design; the node's chia lane is where it lands. |
-| 2 | A better way to handle ownership? | **For the ownership FACT and its transfer, sale and dispute: yes. For live permissions (doors, grants, co-hosts, edit rights): no** — those stay off-chain on purpose (§4 of the same doc). | Today `roomInfo.owner` is a plain Yjs string, UI-gated on write, shape-checked on read. |
-| 3 | Pros and cons vs the existing system? | §3 below. Decisive pro: consensus between parties who don't trust each other, plus atomic sale. Decisive cons: wrong latency tier for anything live, key loss = stranded deed, external-wallet foot-gun. | — |
-| 4 | Swap it in without changing gameplay? | **Yes, additively.** The four-phase path (§5 of the architecture doc) keeps unanchored rooms behaving exactly as today and needs no grant-schema change. Conditions in §4 below. | Sequenced by ROADMAP.md:162 after the core economy; TODO.md:62 already carries the custody item. |
-| 5 | Ownership of items *within* the room? | **Not designed anywhere yet.** §5 proposes: furniture is an appurtenance of the deed (no per-item chain object); portable, fungible and rare items each sit at a different tier. | Fixtures and chips are room-doc records with no owner field; trunk contents and removed furniture are per-install local storage. No record anywhere carries a per-item owner. |
+**Words.** On a screen the game never says NFT, token or mint ([#68](https://github.com/Bella-Addormentata/StarStationFurlong/issues/68)). It says **deed** for a module, and this plan proposes **original** for a design. "Chia" and "your wallet" are fine.
 
-> **2026-12-22, [#513](https://github.com/Bella-Addormentata/StarStationFurlong/pull/513):** a room now has a deed signed by its owners' keys (`roomDeed.ts`), and the id of a new room is worked out from its maker's key. That is where an NFT comes in: the owner signs a line of a new kind that names the launcher id, so nobody can put an NFT of their own in its place. §1 below is the game from before that.
+## 0. In short
 
-## 1. What ships today (code truth, main @ dc46460)
+1. **The September plan had one use for NFTs: the deed of a module.** Since then players can draw fabric, clothes and posters, and write books. **Those designs are the better first use.** A design is somebody's work, it is the same wherever it goes, and nobody loses their home if something goes wrong.
+2. **What is made at a bench stays an ordinary thing.** Yarn, rolls, machines, engines, suits, hoses and books are never NFTs themselves (§2).
+3. **Two things have to come first, and neither needs Chia.** The names of rolls and books can be forged, and the name of whoever drew something is not signed (§3.2). Both are worth fixing even if there is never an NFT.
+4. **Much of what September called missing is built:** the wallet, offers, selling in and outside of the game, marks that nobody can backdate, and the sentence that ties a player to a wallet. It runs on Chia's test network only.
+5. **A module's NFT is one more line in its signed deed** (§5). The "authority head" of the older design is no longer needed.
+6. **On the test network first.** Real coins are a step of their own, at the end (§8).
 
-**Module ownership is one Yjs string.**
-- Claiming: only the own-room default-bootstrap path claims, and only when no owner exists — `main.ts:1372-1378` (`claimRoomDefaults && !roomMap.has("owner")` → `roomMap.set("owner", getPlayerId())`). The comment above it (`:1360-1371`) records the seed-link race this gate closed and the residual own-room race that remains.
-- Owner authority: `isLocalPlayerRoomOwner` (`main.ts:2483-2489`) — owner is my player id, the legacy `'Local-Clone'` sentinel, or I hold any share of the owning venture (the #68 V1 "joint owners are owner-equivalent everywhere" rule).
-- Personal deed: `currentRoomDeedIsMine` (`main.ts:2813-2823`) — the RAW owner (venture co-owners get access, not the right to hand the module away); resolves the owner's key through `players[owner].keyB64`.
-- Hand-over: `executeDeedHandover` (`main.ts:2862-2873`) — one `rm.set("owner", toPlayerId)` inside a transaction, gated client-side by `currentRoomDeedIsMine()` and `!isOfficeHere()`, recipient must hold a keyed `players` entry in this doc. "All the room's standing records — passes, policies, co-hosts, a venture property link — ride along" (`:2859-2861`). Gift only; no signature; no chain.
-
-**There is no global ownership registry.** `deeds.ts:4-12`: `roomInfo.owner` lives inside each room's own doc, the client holds ONE doc at a time, so the REAL ESTATE list is harvested by visitation into `localStorage['ssf-deeds-ledger']` (`:31`); "The V3 Registry anchor (#68) replaces walk-to-learn with shared truth." The transfer-offers design says the same from the other side: `roomInfo.owner` "in the room doc is the authoritative record" ([transfer-offers-deeds-shares.md:38-43](transfer-offers-deeds-shares.md)) and "there is no cross-doc write path" (`:130-133`).
-
-**Authority records are shape-checked, not verified.** `doorPolicy.ts:22-24` and `roomRoles.ts:20-21` state the dev-phase posture verbatim: WRITE-side UI-gated (owner-only controls), READ-side shape-validated but not cryptographically verified — "signed records are #67 D3". PR #129 (open) is that D3 signing for door policy / grants / requests. Grants are keyed by identity pubkey, not player id (`doorPolicy.ts:14-16`, `:50`, `:57`) — the fact that lets the architecture doc promise no schema change when the root moves (line 93).
-
-**Envelope signing exists, and proves authorship only.** `keypair.ts` holds an exportable Ed25519 seed (`:11-14`); `network/signBytes.ts:19-31` binds `v ‖ roomId ‖ kind ‖ seq ‖ payload` under the `ssf-env:v1` tag; `YjsSync.#verifyEnvelope` (`network/YjsSync.ts:216-240`) drops a signed-but-invalid frame and lets an unsigned/legacy frame through as *never trusted as host*. This signs the **frame**, not the **authorization**: a validly signed frame may still carry any LWW write, including `roomInfo.owner`.
-
-**The money layer already models the target posture.** `treasuryDoc.ts:6-11` (merged as PR #114): "everything in this map is a REPLACEABLE CACHE. Money is authoritative on chain… every read re-validates at this boundary: treasuryTypes guards first, then id recomputation, then signature verification." A deed cache would adopt exactly this ladder with the chain-anchored head as its root.
-
-**Items are not owned by anyone, anywhere.**
-- Furniture layout: one `furniture` Y.Map keyed by item id; owner-gated writes, shape-checked reads (`furnitureDoc.ts:10-12`); `FurnitureRecord` (`:28-38`) is `{kind, x, z, rot, movable, mountParent?}` — no placer, no owner, no signature.
-- Trunk contents: `localStorage['ssf-trunk:<roomId>:<itemId>']`, "LOCAL ONLY… labelled 'LOCAL STOWAGE — not yet synced'; the Yjs `trunks` map arrives with TR-sync"; cross-trunk transfer, world drops, stacking and per-slot CRDTs are explicitly deferred (`items.ts:12-18`; plan: [device-focus-and-storage-trunk-plan.md:97](device-focus-and-storage-trunk-plan.md)).
-- Removed-furniture inventory: per-room localStorage, "LOCAL ONLY" (`roomInventory.ts:14-15`).
-- Chips: room-doc records (`casinoDoc.ts:5-9`), with the G4 upgrade already described as anchoring "the same ledger on the Registry (issuer-mintable chip asset under the house's authority) without changing this module's read/write shape".
-
-**The browser has no chain code, by design.** Division of labour: "Rust node: BLS keys, minting, transfers, offer make/take, coinset resolution, head signing/verification… Browser: never touches BLS or the chain" (chia-authority-architecture.md:73-75). The maintainer's PR #121 review reads module identity the same way: "already the NFT1 launcher id, read from elsewhere and never written by this code" — a statement of where that fact lives in the target design, not of what this base holds; no launcher id exists anywhere yet (§6 item 4).
-
-## 2. Q1 + Q2 — one NFT per module, and is that "better"?
-
-**Q1 is settled: yes.** chia-authority-architecture.md:7 — "Mint one NFT1 singleton per module/room as its transferable deed. Everything else stays off-chain, chained to that deed by signatures." Line 9 fixes the identities: launcher id = permanent module id; current p2 puzzle hash = owner key. §2 (lines 16-33) compares NFT1 against DID1, CHIP-0035 DataStore, a custom singleton and Offers, and rejects each alternative for stated reasons (DID: single-key, recovery effectively dead, doubles mint cost; DataStore: every grant a chain spend, public social graph — kept as the named fallback). [module-wallets-chia-funding-plan.md](module-wallets-chia-funding-plan.md) §3.3 option (2) "Module-as-singleton" (:149-154) reaches the same coin from the wallet side — its representation verdict is "don't design a separate module coin later; make them the same coin" as the Anchored-Seal singleton of [STUDY-Architecture v006](AI%20BRAINSTORMING/STUDY-Architecture%20v006.md) §6.1 — so the deed coin is the one lineage that module identity, module wallet and Station Seal all hang from.
-
-**Q2 splits, and the split is the design.** The authority question "decomposes into two very different halves" (line 29):
-
-- *Ownership and transferability need consensus* — "two players who don't trust each other must agree who owns a module, and a sale must be atomic. NFT1 + Offers solves exactly this." Today's LWW string cannot: any peer in the room with a modified client can rewrite `roomInfo.owner`, and D3-signed records (PR #129) verify a writer against the live `roomOwnerPub`, which resolves through `players[roomInfo.owner].keyB64` — the same LWW string underneath — so a signature proves *who wrote*, while *who was entitled to* still bottoms out in an unanchored root: "entitled" reduces to "claimed first" (`main.ts:1372`).
-- *Co-host sets and grants* — and, by the same argument, door policies and passes — *need low latency, cheap revocation and privacy* — "three things a public chain with ~52 s blocks structurally can't give." §4 (lines 79-86) gives the four reasons — latency, one-spend-per-confirmation sequencing, social-graph privacy, revocation honesty — and closes with "Cost is *not* the argument… The chain is simply the wrong latency/privacy tier for live permissions."
-
-The maintainer's own tier rule (PR #121 review table) says the same: door pose / pane UI = **T0, never chain**; pairing eligibility = **T1, keep off-chain**; module identity = **T3, "already anchored"** — a classification of the fact's tier in the target design, not a statement that a deed exists on this base (the node's chia lane mints no NFT1 today; Phase 1 in §4 adds it). An NFT deed upgrades exactly the T3 fact and nothing below it. It also does **not** replace the Registry (#68): the deed answers *who owns this module*; the Registry answers *which modules exist and who owns them* without walking into each one (`deeds.ts:11-12`).
-
-**The bridge is mandatory, not optional.** CLVM has no Ed25519 (line 35, CHIP-0011), so the on-chain owner is a BLS key in the node and the Ed25519 game identity is bound to it by a signed **authority head** `{launcher_id, seq, owner_ed25519_pubkey, cohost_ed25519_pubkeys[], transferable, issued_at}` + BLS signature by the NFT's current p2 key (lines 52-57). Peers verify the head against the coin's current p2 hash (lines 59-62); highest `seq` wins, so co-host and even game-key rotation costs zero chain writes (line 64) — for a peer that already holds the newer head; condition 7 says what a fresh joiner can and cannot be protected from. Two preconditions the architecture doc does not yet state are what make that verification mean anything — where the launcher id comes from, and which `seq` a peer will accept — see §4 conditions 6 and 7. Non-transferable modules are a head flag, not a custom transfer program (line 70).
-
-**⚠️ As written, that verification step is not executable, and for two of three proposed deed puzzles it is unsatisfiable.** A p2 puzzle hash is one-way, so "the signature corresponds to the p2 hash" cannot be checked directly: CHIP-0002 verification needs the signer's BLS *public key*, and the hash serves only to confirm that key derives the expected puzzle. The head record at `:52-57` carries no such key. Worse, three docs in this repo propose three different puzzles at the deed's p2, and the rule at `:59-62` has no puzzle-type dispatch:
-
-| Doc | Puzzle at the deed's p2 | BLS signing key? |
+| What a player has | An NFT? | Why |
 |---|---|---|
-| [chia-authority-architecture.md](chia-authority-architecture.md) §3 | standard key-controlled p2 (`:44`, transferred by `Nft::transfer`, which rotates the p2, `:68`) | yes |
-| [chia-ventures-shared-ownership.md](chia-ventures-shared-ownership.md) `:11`, `:27` | `P2Singleton(company_launcher_id)` | **no** — authorized by coin announcement |
-| [module-wallets-chia-funding-plan.md](module-wallets-chia-funding-plan.md) §3.3(2), §4 | self-recreating covenant singleton (`ASSERT_MY_PUZZLEHASH` against a curried self-hash) | **no** — curried self-hash |
+| A drawing of KNIT-CAD or SEW-CAD, a poster | **Yes, first** | Somebody's own work. Strangers may want to know whose it is and who has the original. |
+| A module | **Yes, later, if its owner wants** | Settles quarrels, and lets a stranger buy it with the seller away. |
+| A newspaper, a recipe book | Later, if missed | Somebody's work too, but a day's news or a bundle of other drawings. |
+| A roll of fabric, a printed poster, a bound book | No | A copy. Two that are alike are counted as two of the same. |
+| A sewn garment, a space suit, a machine, an engine, a hose | No: a **signed maker's plate** (§4) | It lies in a crate, and an NFT of it could go one way while the thing goes the other. |
+| Ore, cotton, yarn, paper, beams, motors, boards, gas | No | Counted goods. A player's pack is their own game's word, so nobody can prove how much there is. |
+| A yarn that somebody found | No | The same mix is the same yarn for everybody. That is a fact, not a work. |
+| Skills, skill books | No | A skill is the player's own word (`skills.ts`). An NFT would make a claim look proven. |
+| Shares of a company | Already on Chia, as 100 equal shares | Built in [#602](https://github.com/Bella-Addormentata/StarStationFurlong/pull/602) to [#617](https://github.com/Bella-Addormentata/StarStationFurlong/pull/617), for the test network. |
+| A sealed letter ([#639](https://github.com/Bella-Addormentata/StarStationFurlong/pull/639), open) | Never | Private. |
 
-The third is not merely a different key shape but a direct conflict: a covenant whose purpose is re-creating the coin **at the same puzzle hash** cannot coexist with an NFT transfer that **rotates** it. §2 of this note quotes the funding plan's "don't design a separate module coin later; make them the same coin" (`:156`) as though it settled the unification; it is in fact the constraint that creates the conflict. See §6 item 6 — this is reported here, not resolved, and **no company or module-wallet deed should be minted until it is**.
+## 1. What is there now
 
-## 3. Q3 — pros and cons against the existing system
+**Modules have signed deeds** ([#513](https://github.com/Bella-Addormentata/StarStationFurlong/pull/513), [#515](https://github.com/Bella-Addormentata/StarStationFurlong/pull/515), `roomDeed.ts`). The id of a new module is worked out from its maker's key, and each change of hands is a signed line that names the one before. A game that meets a kind of line it doesn't know says that it can't tell whose the module is, rather than going by an owner from before. That is the place left for an NFT. Since [#595](https://github.com/Bella-Addormentata/StarStationFurlong/pull/595) the games in a room also put back what somebody changed there who may not build (`roomChanges.ts`), though the node itself still stops no write.
 
-| | Existing (LWW string + UI gate) | NFT1 deed + signed head |
+**Companies can own modules** ([#594](https://github.com/Bella-Addormentata/StarStationFurlong/pull/594)). Such a module goes by the company's signed book, and only its shareholders can sell it.
+
+**Players make things** ([#604](https://github.com/Bella-Addormentata/StarStationFurlong/pull/604) to [#638](https://github.com/Bella-Addormentata/StarStationFurlong/pull/638)). For this plan they are of four kinds, and the code already treats them so:
+
+| Kind | Examples | How the game keeps it |
 |---|---|---|
-| Who decides the owner | First claimant's write; last writer wins on conflict (`main.ts:1360-1371` documents a real race) | The chain — one unspent coin, one p2 hash (arch. doc :60-61) |
-| Hand-over | `rm.set("owner", …)` gift, in-room only, recipient must have visited (`main.ts:2862-2873`) | `Nft::transfer` gift (~1 min finality) or an Offer — atomic trade/sale, no coordinator, maker can be offline (:9, :68-69) |
-| Dispute between strangers | Unresolvable — both replicas are "right" | Resolvable by resolution walk; a malicious relay "can only *censor* authority data, never *forge* it" (:64) — provided the launcher id is anchored outside the room doc and readers keep a `seq` watermark (§4 conditions 6-7); with `authority_root` read from the peer-writable doc, forgery costs one mint |
-| Cost per module | none | ~53M CLVM, 1 mojo locked, normally zero fee; busy-mempool worst case ~0.000265 XCH (:44, :101). Linear in module count — fine at hobby scale |
-| Live permissions | milliseconds, room-doc sync | **unchanged** — deliberately still room-doc (§4) |
-| Recovery | player id in localStorage; identity seed exportable (`keypair.ts:11-14`) | key loss = stranded deed; mitigated by seed backup (one backup covers all deeds) and later MIPs vault re-parenting (:102) |
-| Foot-guns | none new | a deed is a real NFT — sellable/meltable by accident from Sage; needs honest CHIP-0007 naming + an unexpected-owner-change warning (:103) |
-| Staleness | unbounded until replicas sync — diverged owner values coexist until merge (the race `main.ts:1360-1371` documents), and REAL ESTATE stays stale until the room is revisited (`deeds.ts:4-12`) | cached head can mislead for its TTL after a transfer — bound TTL, re-resolve on authority-sensitive actions (:106) |
-| Ecosystem | none | deeds render in Sage / MintGarden; NFT-for-NFT trades are simulator-tested in the pinned SDK (:29, :105) |
-| Prerequisites | none | owner's device runs the node profile with a funded wallet (:41-47, :73); browser stays chain-free |
+| **Goods** | ore, cotton, yarn, paper, panels, tubes, valves, motors, boards | A count of a kind (`ore.ts`, `cargo.ts`) |
+| **Copies** | rolls of fabric, printed pages, posters, newspapers, bound books | A count too. Its name is made out of what is on it (`rolls.ts`, `books.ts`), and the record of what that is travels beside it (`toldGoods.ts`) |
+| **Pieces** | garments, suit parts, machines, tools, engines, hoses | A crate of its own, whose label says what is in it (`crates.ts` `holds`) |
+| **Designs** | knits, garment patterns, posters, what is in a book | A small record with a name and who it is `by`. It can be handed on in a recipe book ([#633](https://github.com/Bella-Addormentata/StarStationFurlong/pull/633)) |
 
-Two cons the code adds to the doc's list:
-- **The one-doc-at-a-time model is unchanged.** A chain deed does not give a player a global list of their modules; the Registry (#68) does. Until then REAL ESTATE stays visitation-harvested even with anchored deeds.
-- **"Anchored" is invisible to the browser.** Everything the browser shows is served by its local node (:75). A peer without a node sees room-doc authority "just unverified (mirrors today's trust level)" (:97) — the same words apply after the swap.
+Since [#618](https://github.com/Bella-Addormentata/StarStationFurlong/pull/618) a knit is drawn without colors, and whoever loads the KNITTING MACHINE picks the yarns. So the **pattern** is the work, and each roll is a print of it in some yarn. A garment pattern is the same for clothes.
 
-## 4. Q4 — can it be swapped in without changing gameplay?
+**The Chia side** (`ssf-p2p-node/src`), all of it refused on real coins (`MAINNET_NO_OFFERS`, `MAINNET_NO_SHARES`, `MAINNET_NO_PAY`):
 
-**Yes, and the design was written to make that true.** §5 of the architecture doc (lines 88-97):
-- Phase 1 — additive anchor: mint + `authority_root: <launcher_id>` in the room doc + head publication. "No existing structure changes; rooms without `authority_root` behave exactly as today." Condition 6 below amends this line: the room doc may *cache* `authority_root`, but a verifier's launcher id must come from outside it.
-- Phase 2 — verified precedence: when the anchor is present, peers derive owner/co-hosts from the verified head; the raw owner map "becomes a cache of the head. Grant records need **no schema change** — they already chain from Ed25519 keys; only the root of the chain moves." (Confirmed at code level: `doorPolicy.ts:50`/`:57`, `roomRoles.ts:26-35` key by pubkey.)
-- Phase 3 — transfers: direct, then offers + market-board docs, simulator-tested before testnet11.
-- Phase 4 — optional DIDs / DataStore fallback.
-- "Each phase ships independently and degrades gracefully to the previous one."
+- **Offers** (`chia_offer.rs`): a signed text that anybody can take while the seller is away. Both sides change hands at once, or nothing happens.
+- **Marks** (`chia_shares/marks.rs`): tiny coins at an address that nobody has the key to, filed under what they are about. Nobody can get in front of one that is there. A mark carries a player's signature without saying whose it is, so only those who know the thing can tell.
+- **Whose a wallet is** (`chia_shares/proof.rs`): a wallet signs a sentence that a player speaks for it.
+- **A test chain** (`chia_offer/ledger.rs`) that checks what it is sent by Chia's own rules.
+- **The library for NFTs** is in the build already (`chia-sdk-driver` 0.39): making one, handing it on and putting it into an offer.
 
-**Gameplay-visible delta for existing tenants: zero.** New, additive affordances only: an opt-in "claim deed" moment ("Deed minting is opt-in and lazy — casual module creation stays chain-free exactly as today", :41), and the unexpected-owner-change warning (:103). The player vocabulary does not change — deed, hand over, offer — per the #68 language rule; the transfer-offers design already models the offer artifact as a game object ([transfer-offers-deeds-shares.md](transfer-offers-deeds-shares.md) §1).
+## 2. What should be an NFT, and what should not
 
-**Conditions (not optional) — items 1-4 are attached by the design docs; items 5-7 are THIS NOTE'S inferences and are not yet written into any design doc.** The split matters because this list will be cited later: items 5-7 each say so inline, but a heading reading "conditions the docs attach" would let the whole block be quoted as settled architecture. §6 items 5-6 are the asks that would make them real.
-1. The Rust node holds the BLS keys and does mint / transfer / resolve / head verification (:73-74); the browser consumes verified state (:75). A browser-only player can play but not claim or transfer a deed.
-2. Head verification lives in the node, never the browser (:59-64).
-3. Verified-head cache TTL bounded to minutes; re-resolve on authority-sensitive actions (:106).
-4. `transferable` is enforced as game policy through the head, not on-chain (:70).
-5. Network binding — *this note's inference, not yet written into any design doc*: the treasury layer already refuses records from another network's genesis (`treasuryDoc.ts` NETWORK PINNING block), and ROADMAP.md:147 says "testnet assets and ids do not migrate"; by the same pattern a deed head should carry a genesis binding so a testnet deed never reads as valid on mainnet. Proposed here as a condition the architecture doc should adopt.
-6. `authority_root` anchored outside the peer-writable room doc — *inference from the adversarial pass on the treasury binding rule (PR #119 follow-up `bf97e7a`, not on main: the `readRoomOwnerKey` comment in `src/games/gamesDoc.ts` and [company-treasury-governance-plan.md](company-treasury-governance-plan.md) §10.1 there)*: a verifier that resolves whatever launcher id the room doc names will find a fully consistent chain — the attacker's own NFT, p2 key and head — and hand back their key as the verified owner, so :64's "censor, never forge" holds only when the root comes from the bootstrap link, the room seed, or a room id derived from the launcher id. Two consequences this note adds: Phase 1's "`authority_root` in the room doc" (:91) is then a *cache* of the root, not its source; and because minting is lazy (:41) an existing room's id predates its coin, so for such a room the link is the only carrier — a joiner holding a pre-mint link keeps room-doc trust, the same fallback :97 describes for a peer with no chain access. An NFT whose metadata names the room is no substitute: two coins can name the same room, and choosing the earlier one needs the global index the Registry (#68) is. Until the root is anchored, no surface may claim a deed check; the treasury funding badge already reserves "confirmed against the room's deed" for a head the player's own node verified (`treasuryView.ts` at `bf97e7a`).
-7. Per-peer highest-seen `seq` watermark — same source: "highest `seq` wins" (:64) is undefined for a fresh joiner or a peer that never saw the newer head, so a rolled-back head verifies fine and resurrects a rotated-away game key together with every record ever signed under it. Readers keep the highest verified `seq` they have seen per launcher id and bound `issued_at`, and a lower head is refused, not merely outranked.
+An NFT does one thing that signatures can't: **everybody reads the same answer to "who has it now", also people who have never met, and it can be sold to a stranger in one go.** It takes a fee, it takes minutes, and it is public for good. So something should be one only if all three of these hold:
 
-    **Equal `seq` needs a rule too, and this note contradicted itself by omitting one.** §5.2 item 2 rejects a bare counter for portables — "the holder signs two transfers with the same `seq` to two recipients, and mesh convergence has no rule for which wins" — while this condition kept a bare counter for authority heads, where the current BLS owner can likewise sign two heads at the same `seq` and replicas accept different owner/co-host key sets with both heads verifying. Same argument, same fix. **The primitive already exists in-repo:** `pickCanonicalVote` (`treasuryDoc.ts:295-298`) is exactly "greatest sequence wins; equal sequences resolve to the lexicographically smallest id (lowercase fixed-width hex, so string order is byte order)", with the displacement behaviour tested at `treasuryDoc.test.ts:190-195` — the smaller id wins the tie and the larger cannot displace it afterwards. Point this condition at that shape rather than inventing a second rule.
+1. **Strangers care who has it.** Nobody outside the room needs to agree on who has a couch.
+2. **It stays what it is.** A design does. A roll is cut up, a garment is unraveled, a machine breaks and is repaired.
+3. **The game can hold to what the chain says.** It can show whose an original is. It can't make a crate in somebody's room follow a coin: a changed game could still open the crate, and two who take the last unit at once both have it until the crate is made good (`crates.ts` `owes`).
 
-    **Scope the watermark to the ownership epoch, not the launcher id alone.** Keyed only by `launcher_id`, an *outgoing* owner can grief every later owner: publish a very large verified `seq` to one peer just before transferring, and that peer then refuses every lower head the new p2 key signs. Key the watermark by `(launcher_id, resolved current p2 hash)` and reset it on a verified coin transition. Old heads already fail against the new p2 hash once it changes (`:68`), so the reset costs nothing and closes the window.
+Designs pass all three. Modules pass the first two, and the third once the gaps in §5.4 are closed. Goods, copies and pieces don't pass.
 
-    Residual this note adds: a watermark protects only peers that saw the newer head. A rotation that must also hold against a fresh joiner is one chain spend — a self-transfer rotates the p2 key, and "the old head fails verification automatically because the p2 hash changed" (:68) — so ordinary rotations stay free and a *revocation* costs the same finality window §3 already lists for a hand-over.
+**What an NFT in this game can't prove**, and no screen may suggest otherwise:
 
-**Sequencing is already decided upstream of this issue.** ROADMAP.md:162 — "Integrate experimental Chia or decentralized persistence only after the core economy feels good without it"; TODO.md:62 — "Chia custody path for modules/deeds (Issue #1 lineage; chia-wallet-sdk vaults)". Nothing in this answer moves that gate; it only confirms the swap is additive when the gate opens.
+- that there are few copies. Whoever has a roll has its whole pattern, and a recipe book is there to hand patterns on;
+- that rare ore is in it. The rare day is worked out from the date, and what somebody dug is their own game's word;
+- how good its maker is;
+- that nobody drew the same thing before. It proves who **registered** it first.
 
-## 5. Q5 — ownership of items *within* the room (PROPOSED — no doc has decided this)
+## 3. Designs: originals
 
-No design doc mentions per-item ownership: chia-authority-architecture.md never says "item" or "furniture"; transfer-offers-deeds-shares.md scopes itself to deeds and shares; chia-ventures-shared-ownership.md models venture-held *deeds* via `P2Singleton(company_launcher_id)`. The code baseline (§1) is "nothing is owned; furniture is a room-doc layout the owner may edit; the trunk is a per-install list."
+### 3.1 What a player sees
 
-### 5.1 "Items in a room" are four different things, at four tiers
+- **REGISTER THIS DESIGN** in KNIT-CAD, SEW-CAD and POSTER, for a design of your own. A question says what it costs, that it is public and for good, and that it shows which wallet made it.
+- **On every copy's panel:** "Drawn by Ann ✓", "ORIGINAL, registered 3 January 2027", and who has it, if they want that shown. If somebody else had registered the same drawing earlier, it says that instead.
+- **ORIGINALS**, a page with those you have: look at one, hang it up in a frame, put it up for sale, or give it away.
+- **A frame** on the wall shows an original while its owner has it. After a sale the old owner's frame says that it was sold.
+- **Nothing in the game gets better by it.** No machine runs faster, no door opens, and everybody can go on knitting the pattern. So nobody has to buy one to play.
 
-| Kind | Examples | Who cares about consensus | Tier (PR #121 rule) |
-|---|---|---|---|
-| **Fixtures** | placed furniture, wall screens, tables, vats — the `furniture` map | nobody beyond the deed holder and co-hosts; peers only need a valid layout | T1 — live edits, must feel instant |
-| **Portables** | trunk tools and outfits (`items.ts`) | the holder, and whoever they hand one to | T1/T2 — hand-over is interactive |
-| **Fungibles** | chips (`casinoDoc.ts`), future ore/parts | everyone who accepts them as value | T3 — already planned as a Registry-anchored asset (casinoDoc G4) |
-| **Artifacts** | a named blade, a signed painting — none exist yet | strangers, across rooms and stations | T3 — the only item class that earns a chain object |
+### 3.2 What has to come first: true names and a signature
 
-### 5.2 Recommendation per kind
+**The names can be forged.** The name of a roll or a book comes from `hash53.ts`, 53 bits, which says itself that it is no security hash. `rolls.ts` and `toldGoods.ts` rely on it all the same: "nobody can write down another one for it, and it doesn't matter who says so". On 2027‑01‑01 a small program found two different knits with one name, `rollauygqsuoquiv`, in 28 seconds on a four-core computer. The game's own code took both for the same roll and showed whichever it had heard of first. (Both are called STARS, by key `A` × 43 and name ANN, with stitches `SK` over and over up to 1,531 letters and then `CKokL` or `TDY3N`, in the yarns `yarncwnxx`, `yarncrnxx`, `yarncbnxx` and `yarnckdxx`.) That is two knits of one's own. Matching somebody else's takes far more work, but this kind of hash is not made to prevent it.
 
-1. **Fixtures are an appurtenance of the deed — no per-item ownership object, on chain or off.** Whoever holds the deed (and owner-equivalents, `isLocalPlayerRoomOwner`) may write the layout; a hand-over moves the furniture with the room exactly as today (`main.ts:2859-2861` — standing records ride along). The only addition worth making is the one already promised for every other room record: when #67 D3 lands, `FurnitureRecord` writes carry `{authorPub, sig, seq}` under the room's authority root, verified on read like doorPolicy/treasury — so a peer's forged placement is *dropped*, not merely UI-discouraged. Signing live records alone does not protect the layout, though: a peer can still delete an entry or overwrite it with an older valid one, and `readAllFurniture` would omit or revert the item — the "deletion is not revocation" gap the treasury binding slot documents (`treasuryDoc.ts` `putRoomBinding` comment at `bf97e7a`, not on main). So the D3 shape also needs authenticated tombstones and a per-item highest-`seq` rule before a forged *removal* is dropped too. **But that rule cannot be implemented over the record shape D3 would inherit, and an earlier draft of this item obscured that.** `readAllFurniture` (`furnitureDoc.ts:118-126`) iterates `furnitureMap.entries()` and returns the current value per id — **one value per item, no history**. A "last valid state wins" rule needs a prior valid record to fall back to, and a fresh peer has none: after a forged delete, or a replay of an older signed value, there is nothing else in the map to prefer. Signing the live value cannot fix a shape that keeps only one value.
+**The maker is not signed.** `by` in a knit, a garment, a poster or a book is a key and a name that anybody can write. Nothing checks that the key signed it.
 
-    So the honest options are two, and this note recommends the first: **(a) change the record shape, reusing the log already designed rather than inventing a second one** — [keyed-identity-contacts-plan.md](keyed-identity-contacts-plan.md) Slice 5 puts signed ops on a `Y.Array('roomlog')` chained by `prevHash = blake3(prev)` with `grantSet = fold(roomlog)`; furniture under authenticated history is that same fold with another op kind, and tombstones come free because a delete becomes an op rather than a map deletion. Or **(b)** keep the map and state the guarantee's real limit: only peers that already cached the newer state are protected, and "a forged *removal* is dropped too" must then go — for a fresh joiner it is not dropped, it is invisible. What the rule buys under (a), stated exactly: only a tombstone signed under the authority root removes an item; a non-owner's delete is a no-op for a peer holding the item's last valid state and a *censorship* for a fresh joiner who never saw it — :64's guarantee at item scale — and a re-put of an older signed record fails the watermark. Still one schema addition and zero chain writes, consistent with §4's latency/privacy argument, and the same pattern as condition 7 and item 2 below: a signed, sequenced record checked against a reader-side rule (a `seq` watermark there, a hash chain in item 2, a tombstone here) — one pattern, three consumers. Per-fixture NFTs are rejected on ownership grounds, not placement grounds — placement could stay an off-chain room record under a fixture deed exactly as module state stays off-chain under a module deed — because nobody outside the room needs consensus on who owns a couch, every fixture would be a wallet-visible coin a player could sell or melt by accident (the :103 foot-gun, multiplied by the furniture count), and a room hand-over would have to move every fixture coin with it instead of one `owner` write.
-2. **Portables get an off-chain signed-transfer ledger first, behind one predicate.** Mirror chia-ventures-shared-ownership.md §6 (lines 125-139): the chain layer hides behind `holds_whole_share`, shipped v1 as ledger replay and swapped later "invisible to players". For items: `holdsItem(pub, itemId) → bool` computed by replaying signed records `{itemId, from_pub, to_pub, seq, prev}` — the current holder signs each transfer and `prev` is the hash of the record it extends, so each item's ledger is a hash chain, not a bare counter. A bare `seq` cannot work: the holder signs two transfers with the same `seq` to two recipients, and mesh convergence has no rule for which wins. With `prev`, a fork (two records extending the same `prev`) is visible to every replica, and the rule is: both branches are invalid, the item stays with the pre-fork holder as far as replay is concerned, and the two siblings are a signed, portable proof that one holder handed the same item to two people. No off-chain rule can pick a winner between the two recipients — a "resolution" record would be signed by the same holder, who can fork that too — which is §2's argument restated at item scale, and why an item whose double hand-over must be adjudicated between strangers is an artifact under item 4, not a portable. **`prev` fixes equivocation, and does nothing about fabrication — an independent hole, and the more basic of the two.** A hash chain proves nobody handed the same item to two people; it says nothing about where the chain *started*. Any peer can invent an `itemId`, name itself `from_pub` in a genesis-less first record, and produce a perfectly valid signed chain, so `holdsItem` cannot distinguish a real portable from a forged one — and this defeats the replay before any fork question arises. **The fix needs no new machinery:** item ids are namespaced under an issuing authority, and each item's chain begins with an issuance record signed by that authority — for game-issued items, the room/station authority root. That is the same root §4 condition 6 is about, so item genesis and deed anchoring are one problem, not two. Unlike the share ledger, which is frozen into a CAT distribution later, this ledger is permanent for ordinary items, so both rules have to live in the record; until they do, the replay is an optimistic possession claim, not ownership, and the UI should say so ("held", never "owned") — for two independent reasons, not just the fork one. The same bearer-artifact pattern the transfer-offers design reuses from contact cards. **Ordering constraint:** this cannot precede trunk sync — `items.ts:15-18` defers cross-trunk transfer and world drops until the Yjs `trunks` map (TR-sync) exists, and an ownership record over a local-only inventory would be theatre. Trunk sync first, ownership records second, chain never for ordinary tools and outfits.
-3. **Fungibles follow the plan that already exists.** Chips: casinoDoc G4 — an issuer-mintable chip asset under the house's authority on the Registry; the module's read/write shape does not change. A future ore/parts economy is the same shape (CAT2 under an issuing authority), not per-unit objects.
-4. **Artifacts, and only artifacts, may become NFT1 coins of their own** — transferable independently of any room, tradable by Offer, visible in external wallets. They inherit every con in §3 (key loss, foot-gun, staleness) and the CHIP-0011 constraint (BLS spend key, Ed25519 game key bound by a signed record). Gate: an item earns a coin only when strangers must agree who holds it across rooms and stations; otherwise it is a portable under (2).
+So step 1 is:
 
-### 5.3 Non-goals (say them so nobody builds them)
-- No on-chain furniture; no per-placement spends.
-- No on-chain trunk sync; the `trunks` map is a room-doc CRDT like everything else at T1.
-- No item ownership before trunk sync — records without a shared inventory prove nothing.
-- No new player vocabulary: "hand over", "give", "offer" cover every tier; "mint"/"NFT"/"CAT" never appear in UI.
+- **A work id:** SHA‑256 over what was drawn: a knit's stitches, a garment's shape and how its pieces lie, all that is on a poster. Who it is by is not in it, nor what a knit or a garment is called. `roomDeed.ts` does the same for modules already. The same drawing has the same id whoever claims it.
+- **A maker's line:** work id, title, maker's key and date, signed with the key they play under. It travels with the record. Signatures are checked a few at a time, as on the market's board (`signedOnce.ts`).
+- **Longer names for goods:** 26 letters (130 bits) out of that hash, where there are 12 now. Rolls and books that players have keep their old names and can still be read. They just can't be registered under those.
+- **Panels tell the two apart:** "Drawn by Ann ✓" if it is signed, "says it is by Ann" if not.
 
-## 6. Clarifications the docs should carry (small edits, no design change)
+### 3.3 What goes on Chia
 
-1. chia-authority-architecture.md §3 "Ownership transfer" describes the on-chain future; today's hand-over is one LWW write (`executeDeedHandover`). A one-line "today:" pointer under §3 would stop readers over-estimating a live deed's authority.
-2. transfer-offers-deeds-shares.md:43 calls `roomInfo.owner` "the authoritative record". It is authoritative *within the doc* (there is nothing else), not verified — worth saying, since the whole point of #138 is that nothing enforces it.
-3. module-wallets-chia-funding-plan.md's invariant "changes no trust boundary" (`:20`, `:156`, `:350`) is about **presence-record publishing** — a funded spend proves someone paid to publish, never that the published addresses are reachable. It should not be cited for deeds: anchoring deeds *raises* the ownership trust level, which is the intended change.
-4. "Already anchored" (PR #121) classified module identity's tier in the target design; on this base the node's chia lane publishes and resolves presence records and mints no NFT1 deed, so no launcher id exists anywhere yet. Phase 1 (§4) adds the node-side anchor, and even then the browser never sees a launcher id (§1) — a reader looking for one in `src/` will find nothing and should not read that as a gap.
-5. chia-authority-architecture.md should carry §4 conditions 6-7: its Phase 1 line (:91) reads as if the room doc is the *source* of `authority_root`, and :64's "censor, never forge" is written unconditionally. Both hold only with the root anchored outside the doc and a reader-side `seq` watermark; the PR #119 follow-up (`bf97e7a`, not on main) already records the same two preconditions beside the treasury binding rule.
-6. **chia-authority-architecture.md §3 must make head verification executable, and must dispatch on puzzle type.** One item rather than three, because the signer-key gap, the `P2Singleton` gap and the covenant-singleton gap are one root cause — a verification rule written for exactly one of the three puzzles this repo proposes (table in §2 above). Three separate tickets would be closed three different ways. Specifically: (a) the head record at `:52-57` gains the signer's BLS public key, and verification checks both that the signature validates against it *and* that it derives the coin's current p2 hash — for a standard p2, the synthetic-key currying; (b) the rule dispatches on the resolved puzzle type, with the venture case defining how a vault key-set proof is validated (chia-ventures-shared-ownership.md `:25` gestures at a head "signed by the vault's key set" but the two docs have never been reconciled); (c) §2's "one coin" conclusion is marked an **unresolved integration constraint** until a spend design preserves covenant self-recreation *and* standard NFT transfer *and* head verification simultaneously. Until (a)-(c) land, `owner_ed25519_pubkey` is not authoritative for any deed whose p2 is not a standard key-controlled puzzle.
+One transaction out of the player's own wallet makes two things:
 
-## 7. Issue-sized slices this answer implies (for the maintainer to pick, in dependency order)
+1. **The NFT**, in the standard form (NFT1), so that other wallets know it. It has the hash of its picture and the hash of a short text about it, and no link to any website.
+2. **A mark**, filed under the work id, with the maker's signature and not their name. It names the line that was signed. Whoever has a copy can find the mark, see that it was signed by the maker the copy names, and follow the NFT from there to who has it now.
 
-| Slice | Tier / phase | Depends on | Notes |
-|---|---|---|---|
-| S1 — #67 D3 signed room records (door policy, co-hosts, then `furniture`) | T1, off-chain | keypair.ts (shipped); PR #129 in review | Verify-on-read like treasuryDoc; unsigned → dropped once the room opts in |
-| S2 — Authority-head Phase 1 in `ssf-p2p-node` (mint deed, write `authority_root`, publish head) | T3, Phase 1 | node profile + funded testnet11 wallet (already used by presence) | Opt-in, lazy; rooms without it unchanged |
-| S3 — Browser consumes the verified head as the owner-equivalence source | Phase 2 | S1, S2 | Two consumers, one seam each: `isLocalPlayerRoomOwner` reads the head when present, the raw map when not; and `gamesDoc.readRoomOwnerKey` (`src/games/gamesDoc.ts` at the PR #119 follow-up `bf97e7a`, not on main; the treasury funding badge's owner check) returns the head's `owner_ed25519_pubkey` with `source: 'head-verified'` only when the local node verified it and `'head-unverified'` otherwise, so the badge can never claim a deed check it did not do |
-| S4 — Deed hand-over via node when anchored (gift now, offers later), LWW fallback when not | Phase 3 | S2 | The transfer-offers artifact becomes the offer text |
-| S5 — Registry (#68) for the global deed view | T3 | independent | Replaces visitation harvest; not a substitute for S2 |
-| S6 — Trunk sync (TR-sync `trunks` map), then signed item-transfer records | T1 | independent of chain | Precondition for any Q5 semantics; artifacts-as-NFT only after S2 exists |
+**The drawing should go along in the mark.** A room keeps 300 patterns and then forgets those that no roll in it has; a browser keeps 120. An original whose picture is lost is worth nothing, and a knit is only 2 KB. Inside the NFT itself it would be paid for again at each change of hands, as the chain repeats that part every time.
 
-None of these change gameplay for a room that does not opt in — which is the answer to Q4 restated as work.
+**What it costs**, measured on 2027‑01‑01 with Chia's own rules in a simulator (`chia-sdk-driver` 0.39), at 5 mojos per unit of cost, which is [what Chia advises](https://docs.chia.net/guides/nft-intro). Farmers leave out what pays under 4.
 
-## 8. Fog of war — station-wide atlases and maps (implementation PROPOSED)
+| | Cost | Fee in XCH |
+|---|---|---|
+| Register, hashes only | 75.8 million | 0.00038 |
+| **Register, with a 2 KB drawing in the mark** | **100.4 million** | **0.00050** |
+| Hand one on | 61.3 million | 0.00031 |
+| Register with picture and text inside the NFT | 134.8 million | 0.00067 |
+| Hand that one on | 95.8 million | 0.00048 |
+| Ten numbered copies at once | 720.9 million | 0.0036 |
 
-**Gameplay requirement ([maintainer, 2026-09-09](https://github.com/Bella-Addormentata/StarStationFurlong/pull/140#issuecomment-5594286852)): discovery is station-wide, not room-by-room.** Keep the shared atlas's whole-station reveal; fog of war must not require visiting every module inside a discovered station.
+The September plan counted on no fee at all. Since December 2026 a write without one doesn't land. The player's wallet pays. The lobby dish never does: it is for listings and knocks.
 
-- **In or near a station:** reveal that station's entire atlas — module names, geometry and connections — including modules the player has not entered. Proximity must support this before docking, not require admission to a room first. The gameplay range for "near" and validation of that discovery event remain to be designed; network reachability alone is not proof of in-game proximity.
-- **Maps are another discovery path:** a map carries a station-scoped atlas snapshot. Reading it adds the charted layout to the player's retained knowledge; merely possessing it also makes that layout available, without requiring a separate read action. Either path prepopulates the atlas **before arrival**. Previously read maps remain useful after the player no longer carries them. A snapshot describes the station when charted, not guaranteed live truth; refresh from the station's current atlas when available on approach or arrival.
-- **⚠️ The map payload is a `SharedAtlasEntry`-shaped projection, NOT an atlas snapshot.** A *local* `AtlasEntry` carries `seed?` (`stationAtlas.ts:65`) and every `AtlasDoor` carries `targetSeed` (`:41-44`) — dial-in credentials — and the neighbour stubs at `:161-170` are seeded precisely so an unvisited module stays dialable. A snapshot of the local atlas is therefore a **key ring**, and would falsify the bullet below it before anyone built the feature. The credential-free projection already exists and must be reused rather than reinvented: `SharedAtlasEntry` (`:354-379`), governed by the atlas's own credential rule — *"layout is public, admission is not"*, with `dims` marked "PUBLIC by owner ruling — anyone may see a module's outside" and `seed` marked "the credential that dials you in". Push already enforces it (`if (isOwn && entry.seed && ctx.isPassagePublic()) rec.seed = entry.seed;`, `:559`, plus the stub skip on `doorIds.length === 0`).
-- **The filter must run at import, not only at publish.** That rule is enforced on the **write** side alone today; `pullSharedAtlas` accepts whatever arrives (`seed: value.seed ?? prior?.seed`, `:499`). That is safe now because the only writer is the push path — but **a map import is a new inbound path**, so a hand-authored or edited map would bypass the restriction entirely. Whoever builds the map mechanic applies the same projection on the way in.
-- **Knowing the layout is not admission:** revealing the whole station does not grant entry, building rights, private room contents, or private join credentials. A map is not automatically a door pass. Admission remains a separate permission checked by serving nodes; nearby players need an atlas-only exchange, not access to protected room docs.
+**Not known yet:** what Sage and MintGarden show for an NFT that has no link. Step 2 finds out on the test network. If they show nothing useful, its owner can still add a link later, which the standard allows.
 
-**Existing behavior versus follow-up:** `stationAtlas.ts:15-28` (shared-atlas header) already describes whole-station sharing on room-doc join, with layout separate from credentials; `bindStationAtlasDoc` (`:423-443`) pulls the shared atlas into the local cache. That supports the intended reveal scale, but is not a proximity trigger or map-item reader. The current item catalogue contains tools and outfits, not maps (`items.ts:21-92`). Also, `pushAtlasToDoc` (`stationAtlas.ts:514-527`) iterates the whole local atlas, not a station-filtered subset. Before map import, scope automatic gossip to the station being revealed so carrying knowledge of station B does not silently publish B's layout into station A. Explicitly sharing B's map is a separate discovery path.
+### 3.4 Copycats
 
-**Public deeds must still not become a world directory.** The privacy boundary is around undiscovered stations, not individual modules in a revealed station. Keep station locations, topology, private seeds and discovery keys out of public NFT metadata and any public Registry view. The current minting proposal ([chia-authority-architecture.md](chia-authority-architecture.md) §3, lines 45-46) needs a privacy-aware revision: generic deed metadata, with private discovery information off-chain and authenticated-encrypted, released through station discovery or maps rather than derivable from a public launcher id. Preserve §4 condition 6's trusted room-to-deed binding. A public deed's existence and transactions remain observable, and players can share learned maps; this prevents chain enumeration from directly supplying a playable world map, not all spoilers.
+- **Somebody registers your drawing before you do.** The chain then has their mark first. Your copies still carry your signature, and the game says that the two differ. It can't decide who drew it first. So the page says: register before you give copies away.
+- **Somebody changes one stitch.** That is another drawing. No system prevents that, and the game should not pretend to.
+- **Somebody puts your name on theirs.** Step 1 ends that: it is not signed by you.
 
-These are design requirements and proposed follow-ups only. This note changes neither atlas runtime behavior nor the chain integration gate in §4.
+## 4. Things made by hand: a signed plate
+
+Much of the newest work goes into single pieces: a garment whose hem shows how steady the hand was, a suit of six parts by several makers, an engine out of parts turned on a lathe. They deserve their maker's name, and they don't need a coin for it.
+
+- **A plate** is a signed line on the piece: what it is, its crate's id, who made it, when, and what it was made of. The crafting plan has "signed plates on machines" among its later ideas already (TODO, the ELECTRONICS BENCH item, part 4).
+- **Garments** name up to three people today: who sewed it, who drew the pattern, and who drew the knit. Each gets a signature.
+- **A space suit** has six plates, one for each part.
+- **A repair** adds a line. It doesn't take the first one away.
+- **Unraveled or taken apart**, the plate is gone with the piece.
+
+A plate says who made something. It doesn't say whose it is now: that stays with the crate's label. If the node one day refuses to let a stranger write into a crate (Slice 6 of the [keyed-identity plan](keyed-identity-contacts-plan.md)), an NFT for a rare piece can be looked at again.
+
+## 5. Modules: the deed as an NFT
+
+### 5.1 When it helps
+
+The signed deed already stops anybody else from taking a module. An NFT adds four things: a sale for coins to somebody who is a stranger or not there; an end to the quarrel when an owner signed one module over to two players; the same for modules from before deeds, whose id says nothing of their maker; and a buyer who doesn't play. Without one of those a player needs none. So it is **always the owner's choice, and a module without one works as it does today.**
+
+### 5.2 How it works
+
+1. The owner signs a line of a new kind, `nft`, with the NFT's id, the network, and the line before it. Nobody else can put an NFT of their own in its place.
+2. Their node makes the NFT, with a mark that names that line. **The line counts only once the chain has the mark.** If the transaction never lands, nothing has changed.
+3. From then on the module is whose the NFT is. Whoever has it signs that with the key they play under and with their wallet, as shareholders do (`proof.rs`, with a sentence of its own).
+4. Six blocks deep is settled (`PAID_BLOCKS`). Until then, and while a player's node can't read the chain, the game goes by the last owner it knew and says so.
+5. **The way back:** the holder sends the NFT to the address that nobody has the key to, with a mark that names the next signed line. The module then goes on by signatures alone.
+
+Only an NFT at an ordinary wallet address counts. In anything else (a vault, a lock, a contract) nobody can sign for it, and the game says that it can't tell until it is moved back.
+
+**This replaces the "authority head"** of [chia-authority-architecture.md](chia-authority-architecture.md) §3: a signed record with the owner, the co-hosts and a number that only goes up. Who may build is in signed changes now, which start from the deed's owner. The order of owners is in the deed's chain of lines, and then on Chia. With no head there is nothing to replay and no number to keep.
+
+### 5.3 What goes along, and what doesn't
+
+| Goes with the module | Stays whose it is |
+|---|---|
+| The hull, its tanks, panels and engines, and what is in the tanks | Crates, piles of fabric, racks' contents that are somebody's, gas cans |
+| Furniture and machines that are unpacked, the airlock hatch | Books on a shelf, posters on the walls |
+| The bookshelf, the trunk and the desk computer themselves | Suit parts on a stand, garments on a bench, what is in a drawer |
+| Doors and the modules they lead to, as far as the next one's owner lets them | A hose: whoever may edit one of the two modules, or fitted it, can take it off |
+
+The buyer sees both lists before they pay, with what is in there at that moment.
+
+- **A company's module gets no NFT.** Its book says whose it is, and the company's shares are what is traded. To give a module that has an NFT to a company, take the way back first.
+- **Robots take a module apart** only after the way back. `disassembly.ts` refuses a deed that it can't read already.
+- **A module built by hand** ([#628](https://github.com/Bella-Addormentata/StarStationFurlong/pull/628)) can have a plate that names its builders (§4). That changes nothing about its deed.
+
+### 5.4 What is in the way of selling one for coins
+
+- **The seller keeps the key.** Whoever has a module's key can enter it, no code changes the key of a module, and a new module's id is worked out from that key (`roomSalt`). That is so for gifts today. Nobody should pay for a module that its seller can still walk into. It takes either a way to change the key, with a deed line that says so, or a node that turns people away by the deed.
+- **The node stops no write** (TODO, "Off-chain ownership root", part 1). Other games put things right, which is enough among friends and thin for a sale.
+- **A deed in a wallet can be sold by mistake**, also from another wallet. It may be somebody's home. The game warns before it makes one, and says so when a module's owner has changed without it.
+- **Whoever loses their 24 words loses the module.** Today it takes the player's backup. The game has to ask for the words to be saved first, as it does for the wallet.
+
+## 6. Selling
+
+- **With Chia offers, as for shares.** `chia_offer/form.rs` knows coins and units. It gets a third thing: exactly one NFT for test coins, read as strictly as the rest. An NFT isn't sold in parts.
+- **On the MARKET app** as a line of its own, with the picture. **SHOW OUTSIDE THE GAME** by Splash goes the same way, once the node reads such offers from there too: it keeps only those of units now.
+- **A maker's share of later sales** is part of the NFT standard. This plan leaves it at nothing to begin with (§9).
+- **The game itself never takes a cut**, and never asks players for coins. FBNeo's licence rules out commercial use and asking for donations. That also belongs in the check before real coins (§8).
+- **Copies are for goods.** Rolls, yarn, books, posters and paper can't be sold on the MARKET yet. An artist would sell copies for ore and one original for coins, so that gap is worth closing alongside step 4. It needs no Chia.
+
+## 7. Privacy, and no websites
+
+- **Registering ties a wallet to a design for good.** Everybody who has a copy then knows one of its maker's wallets, and by that what it did. The game says so before, as it does for shares. [ChiaLanePrivacy.md](../docs/TDD/ChiaLanePrivacy.md) gets its rows in the same pull request.
+- **A poster can have a photo on it**, with other players in it. What is on Chia can't be taken back. So a poster's picture goes there only if the player says yes to that question, and otherwise only its hash.
+- **A module's NFT says nothing about the module:** no name, no place, no doors, no keys. A list of all deeds must not become a map (appendix).
+- **Each module's NFT lies at an address of its own**, as each room's sales do (`chia_pay.rs`). That it was paid for from the same wallet can still be seen.
+- **No website anywhere.** No link in the NFT, no gateway, no picture host. Splash stays what it is: a program that the player may run themselves.
+
+## 8. The steps
+
+Each is a pull request or a few, and can be merged without the next. On the test network until step 7. Steps 5 and 6 need step 2, and don't wait for 3 and 4.
+
+| Step | What | Done when |
+|---|---|---|
+| **1. True names and signatures** (no Chia) | New `works.ts`: work id, the maker's line, checking it. Longer names in `rollKinds.ts` and `bookKinds.ts`. KNIT-CAD, SEW-CAD and TYPE sign what is saved or printed. Plates on pieces (§4). Panels say what is signed. | The two knits of §3.2 get two names. A drawing with somebody else's name on it shows as unsigned. Rolls and books from before are still there, in packs, piles, shelves and frames. |
+| **2. NFTs in the node** | New `chia_nfts.rs`: make one with its mark, look one up by work id or by deed line, follow it to who has it, hand it on. Refused on real coins (`MAINNET_NO_NFTS`). | It passes on the test chain with every way to cheat that comes to mind. One is made on testnet11, and looked at in Sage and MintGarden. |
+| **3. REGISTER, ORIGINALS and the frame** | The question, the page, the frame, the words on a copy's panel. Rows in the privacy document. | Two players on two computers: one registers a knit, the other sees on a roll of it whose it is, and sees that change after it is given away. |
+| **4. Selling originals** | One NFT for test coins in `form.rs`, a line on the MARKET, Splash. Beside it: rolls, yarn, books and paper on the MARKET for goods. | A sale with the seller's game closed. Two buyers at once: one has it, the other paid nothing. |
+| **5. The deed of a module** | The `nft` line and the way back in `roomDeed.ts`, what the game remembers in `roomDeedDoc.ts`, and the chain's answer, kept as `companyChain.ts` does. | Games that hear things in any order agree whose it is. A transaction that never lands changes nothing. An NFT somebody else made for your module counts for nothing. |
+| **6. Selling modules** | The key problem of §5.4 solved first. Then the two lists of §5.3, and the offer. | After a sale the seller can't get in without being let in, and the buyer has what the list said. |
+| **7. Real coins** | See below. | The owner's word. |
+
+**Before real coins**, in this order: offers and payments have been switched on there for themselves; a review of the code by somebody else; a look at what selling means for the licences of the emulator cores and for the law; the 24-words window tried on Windows and macOS, which is still owed; one NFT made and handed on with small change. What was made on the test network stays there.
+
+**Everybody needs the same version** for steps 1 and 5: an earlier game doesn't know the longer names, and says of a module with the new line that it can't tell whose it is.
+
+## 9. For the owner to decide
+
+Each has what this plan goes by until he says otherwise.
+
+1. **Designs first, or modules first?** Designs first. The September plan had modules first.
+2. **Which designs?** Knits, garment patterns and posters. Newspapers and recipe books if somebody misses them.
+3. **Is the drawing itself written on Chia, or only its hash?** The drawing, for about 0.00012 XCH more. For a poster with a picture the player is asked.
+4. **Does a maker get a share when somebody sells their original on?** Not at first. It can only be set as the original is made.
+5. **Numbered copies, such as 3 of 10?** Not at first. Each of ten costs about three quarters of what a single one does.
+6. **What is an original called on the screen?** ORIGINAL, and REGISTER for making one.
+
+## 10. What became of the September plan
+
+| September | Now |
+|---|---|
+| §1, no chain code, no signed owner, items owned by nobody | Out of date. See §1. |
+| §2, §3: one NFT for each module, for and against | Stands, as the owner's choice for each module. The fee is no longer nothing. |
+| §2's warning and §6 item 6: the check of a "head" can't be done, for two of three proposed contracts never | Settled by dropping the head (§5.2). Companies went another way than the contract that was proposed for them, and a module's wallet was never built. The TODO item on it can be closed once the owner agrees to this plan. |
+| §4, conditions 1 and 2: keys and checks are in the node, never in the browser | Stands. |
+| §4, condition 5: a deed of the test network means nothing on the real one | Stands. The line names its network, and the marks are filed by it. |
+| §4, condition 6: a room can't be the one to say which NFT is its deed | Settled by the signed deed: the owner signs which one it is. |
+| §4, condition 7: the highest number wins, and who remembers it | Gone with the head. |
+| §5: things in a room | Replaced by §2 to §4. Its "artifacts", of which there were none yet, are the designs. Its rule that only what strangers must agree on gets a coin is kept. |
+| §7, slices S1 to S6 | S1 (signed records) and S6 (a trunk that everybody shares, and things that change hands) are built, in other forms. S2 to S4 are steps 2, 5 and 6 here. S5, a list of all modules, is not part of this. |
+| §8: station maps and fog of war | Kept in the appendix. |
+
+## Appendix. Maps and fog of war
+
+The owner's rule of [2026‑09‑09](https://github.com/Bella-Addormentata/StarStationFurlong/pull/140#issuecomment-5594286852), which any NFT of a module has to respect:
+
+- **A station is discovered as a whole.** Whoever is in it or near it sees its entire atlas, also the modules that they have not been in. How near that is has still to be settled. That a computer can be reached is no proof of being near.
+- **A map is the other way to discover one.** It shows the station as it was when the map was made, and the atlas is filled in before arrival. What was read stays known after the map is gone. A sheet out of the PRINTER could carry one now, as posters and newspapers do. "Blueprints" are among the ideas for it.
+- **A map holds no keys.** The atlas on a player's own computer has the ways in (`seed`, `targetSeed` in `stationAtlas.ts`), so a copy of that would be a key ring. A map takes only what the shared atlas may show: layout is public, admission is not. The same filter has to run as a map is **read**, or a changed one could bring things in.
+- **Carrying a map of station B into station A** must not tell everybody in A about B.
+- **Nothing on Chia may give stations away.** No place, no layout and no key in an NFT or beside it. That deeds exist and change hands can be seen. Where the modules are can't.
