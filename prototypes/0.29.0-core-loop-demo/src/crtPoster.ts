@@ -9,7 +9,7 @@
  */
 
 import { monthName, monthsFrom } from './almanac';
-import { isSheet, type Single } from './books';
+import { nameOfSingle, type Single } from './books';
 import { button, el, nameInput, pane } from './crtCad';
 import { AMBER, type CrtScreenSurface } from './crtDeskScreen';
 import { mountPhotos, press } from './crtPhotos';
@@ -17,7 +17,7 @@ import { listed, oreInfo, oreName } from './ore';
 import { PIXEL_ADVANCE, drawPixelText } from './pixelFont';
 import { NEW, drafted, keepPoster, posterDraft, type PosterDraft } from './posterDraft';
 import { paintSheet, sheetCanvas, sizeOf } from './posterPaint';
-import { INKS, LOOKS, MAX_HEADLINE, MAX_LINE, nameOfSheet } from './posters';
+import { INKS, LOOKS, MAX_HEADLINE, MAX_LINE } from './posters';
 import type { Colours } from './sheetKit';
 import { dyeOf, type DyeId } from './yarn';
 
@@ -30,9 +30,6 @@ export function inkName(id: DyeId): string {
   return `${names.normal}${ores.length > 0 ? `: ${listed(ores.map((ore) => oreName(oreInfo(ore), 1)))}` : ''}`.toUpperCase();
 }
 export const EMPTY_SHEET = 'WRITE SOMETHING IN BIG LETTERS, OR PICK A PICTURE OR A MONTH.';
-
-/** What one of them is called. */
-export const nameOfSingle = (is: Single): string => (isSheet(is) ? nameOfSheet(is) : is.what === 'letter' ? `For ${is.to.name}` : is.title);
 
 let tube: { of: string; canvas: HTMLCanvasElement | null } | null = null;
 /** A page like that on the desk's tube in the room, in the middle of its window. */
@@ -49,8 +46,9 @@ export function paintSheetOnTube(ctx: CrtScreenSurface, rect: { x: number; y: nu
   drawPixelText(ctx, [...(sheet ? nameOfSingle(sheet) : 'A SHEET OF PAPER').toUpperCase()].slice(0, Math.floor((rect.w - 8) / PIXEL_ADVANCE)).join(''), rect.x + 4, rect.y + 3, AMBER.white);
 }
 
-/** The sheet in the middle of the window, as it comes out of the printer. `empty`: what it says for as long as there is nothing on it. */
-export function mountSheet(empty = ''): { sheet: HTMLElement; show(is: Single | null): void } {
+/** The sheet in the middle of the window, as it comes out of the printer. `empty`: what it says for as long as there is nothing on it; `show` can say
+ *  something else then. */
+export function mountSheet(empty = ''): { sheet: HTMLElement; show(is: Single | null, words?: string): void } {
   const sheet = el('div', 'crtt-sheet');
   const [canvas, none] = [el('canvas'), el('span', 'crtd-dim', empty)];
   canvas.setAttribute('role', 'img');
@@ -58,7 +56,8 @@ export function mountSheet(empty = ''): { sheet: HTMLElement; show(is: Single | 
   let painted = '';
   return {
     sheet,
-    show(is) {
+    show(is, says = empty) {
+      if (none.textContent !== says) none.textContent = says;
       const now = JSON.stringify(is);
       if (now === painted) return;
       painted = now;

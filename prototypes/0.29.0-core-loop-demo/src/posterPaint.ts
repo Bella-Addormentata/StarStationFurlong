@@ -9,6 +9,8 @@
 import { WEEKDAYS, monthName, rareIn, rareWords, weeksOf } from './almanac';
 import type { BookKind, PageKind } from './bookKinds';
 import { isSheet, isSingle, printIn, type Single } from './books';
+import { CARD, paintCard } from './cardPaint';
+import { paintDiploma } from './diplomaPaint';
 import { escapeHtml as esc } from './htmlEscape';
 import { ENVELOPE, paintEnvelope } from './letterPaint';
 import { paintNews } from './newsPaint';
@@ -105,15 +107,17 @@ function paintMonth(pen: Pen, month: number, letters: string, ground: string, al
 }
 
 /** How big one of any kind is, in pixels… */
-export const sizeOf = (sheet: Single): { w: number; h: number } => (isSheet(sheet) ? SHEET : sheet.what === 'ticket' ? TICKET : ENVELOPE);
+export const sizeOf = (sheet: Single): { w: number; h: number } => (isSheet(sheet) ? SHEET : sheet.what === 'ticket' ? TICKET : sheet.what === 'bizcard' ? CARD : ENVELOPE);
 /** …and all of it. `colours`: paper and ink of a screen. */
 export function paintSheet(c2d: PixelSurface, sheet: Single, colours?: Colours): void {
   if (sheet.what === 'news') paintNews(c2d, sheet, colours);
   else if (sheet.what === 'letter') paintEnvelope(c2d, sheet, colours && { ...colours, wax: colours.ink });
   else if (sheet.what === 'ticket') paintTicket(c2d, sheet, colours, colours && colours.ink);
+  else if (sheet.what === 'diploma') paintDiploma(c2d, sheet, colours);
+  else if (sheet.what === 'bizcard') paintCard(c2d, sheet, colours);
   else paintPoster(c2d, sheet, colours);
 }
-const ALT: Readonly<Record<Single['what'], string>> = { news: 'A newspaper', letter: 'A letter', ticket: 'A ticket', poster: 'A poster' };
+const ALT: Readonly<Record<Single['what'], string>> = { news: 'A newspaper', letter: 'A letter', ticket: 'A ticket', diploma: 'A diploma', bizcard: 'A business card', poster: 'A poster' };
 
 /** …on a canvas of its own; null where there is none. */
 export function sheetCanvas(sheet: Single, colours?: Colours): HTMLCanvasElement | null {

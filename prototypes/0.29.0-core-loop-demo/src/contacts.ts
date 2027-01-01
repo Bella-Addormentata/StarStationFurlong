@@ -265,18 +265,24 @@ export function addContactFromRoomEntry(
   if (!verifyNameCert(name, pub, keySig)) {
     return { ok: false, error: 'Name↔key certificate failed verification.' };
   }
+  noteContact(pub, name, !!opts?.friend);
+  return { ok: true, pub };
+}
+
+/** Add (or refresh) a contact by a name that they signed with their key, as whoever calls this has made sure: on the roster of a room, 📇 or on a
+ *  business card (cardsHere.ts). What else is known of them stays. */
+export function noteContact(pub: string, name: string, friend = false): void {
   const existing = contacts.find((c) => c.pub === pub);
   if (existing) {
     if (existing.cardSig !== undefined) existing.cardName ??= existing.name; // (from before that was kept apart)
     existing.name = name; // verified refresh
-    if (opts?.friend) existing.friend = true;
+    if (friend) existing.friend = true;
   } else {
-    contacts.push({ pub, name, friend: !!opts?.friend, addedAt: Date.now() });
+    contacts.push({ pub, name, friend, addedAt: Date.now() });
   }
   persist();
   notify();
   tell(pub, getContact(pub)!);
-  return { ok: true, pub };
 }
 
 /** Add/remove a contact from the FRIENDS tier (curated). v1 is one-sided (a

@@ -11,12 +11,14 @@ import { isPages, type PageKind } from './bookKinds';
 import { kindOfPrint, printIn } from './books';
 import type { Named } from './crates';
 import { me } from './cratesHere';
+import { keepDraft, keptDraft, keptWords } from './keptDraft';
 import { getIdentityPub, signIdentity, verifyIdentityStrict } from './keypair';
 import { printsIn } from './ore';
 import { readPack, turnInto, withPack } from './orePack';
 import { rockDay } from './oreRocks';
 import { storageOf } from './playersHere';
 import { INKS } from './posters';
+import { UNSIGNED, isSignedBy } from './signed';
 import { GOOD_FOR, MAX_TICKET, MAX_TICKET_LINE, asTicket, toSign, type Ticket } from './tickets';
 
 const KEY = 'ssf-ticket';
@@ -25,23 +27,10 @@ export type TicketDraft = Pick<Ticket, 'good' | 'title' | 'ink'> & { line: strin
 export const NEW_TICKET: TicketDraft = { good: 'party', title: '', line: '', ink: 'black' };
 
 export function ticketDraft(): TicketDraft {
-  try {
-    const { good, title, line, ink } = (JSON.parse(storageOf().getItem(KEY) ?? 'null') ?? {}) as Partial<Record<keyof TicketDraft, unknown>>;
-    const words = (value: unknown, most: number): string => (typeof value === 'string' ? value.slice(0, most) : '');
-    return { good: GOOD_FOR.find((one) => one.good === good)?.good ?? NEW_TICKET.good, title: words(title, MAX_TICKET), line: words(line, MAX_TICKET_LINE), ink: INKS.find((one) => one === ink) ?? NEW_TICKET.ink };
-  } catch {
-    return NEW_TICKET;
-  }
+  const { good, title, line, ink } = keptDraft<TicketDraft>(KEY);
+  return { good: GOOD_FOR.find((one) => one.good === good)?.good ?? NEW_TICKET.good, title: keptWords(title, MAX_TICKET), line: keptWords(line, MAX_TICKET_LINE), ink: INKS.find((one) => one === ink) ?? NEW_TICKET.ink };
 }
-/** False if it could not be kept. */
-export function keepTicket(draft: TicketDraft): boolean {
-  try {
-    storageOf().setItem(KEY, JSON.stringify(draft));
-    return true;
-  } catch {
-    return false;
-  }
-}
+export const keepTicket = (draft: TicketDraft): boolean => keepDraft(KEY, draft);
 
 let last: { of: string; is: Ticket | null } | null = null;
 /** It as it would be printed now; null for as long as it has no name. */
@@ -50,23 +39,14 @@ export function ticketNow(draft = ticketDraft(), now = Date.now()): Ticket | nul
   const of = JSON.stringify([draft, by, day]);
   if (last?.of !== of) {
     // (As everybody reads it: that is what is signed.)
-    const plain = asTicket({ ...draft, what: 'ticket', by, day, sig: 'x'.repeat(86) });
+    const plain = asTicket({ ...draft, what: 'ticket', by, day, sig: UNSIGNED });
     last = { of, is: plain && { ...plain, sig: signIdentity(toSign(plain)) } };
   }
   return last!.is;
 }
 
-const looked = new Map<string, boolean>();
 /** Did whoever it says made it sign it? (In the one way that a signature is written down: they are counted by that.) */
-export function isGenuine(ticket: Ticket): boolean {
-  const of = `${ticket.sig} ${new TextDecoder().decode(toSign(ticket))}`;
-  let is = looked.get(of);
-  if (is === undefined) {
-    if (looked.size > 500) looked.clear();
-    looked.set(of, is = verifyIdentityStrict(ticket.by.key, toSign(ticket), ticket.sig));
-  }
-  return is;
-}
+export const isGenuine = (ticket: Ticket): boolean => isSignedBy(ticket.by, toSign(ticket), ticket.sig);
 
 export function ticketIn(kind: PageKind): Ticket | null {
   const print = printIn(kind);
