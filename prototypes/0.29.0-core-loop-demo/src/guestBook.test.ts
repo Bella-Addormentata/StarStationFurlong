@@ -12,6 +12,7 @@ const signed = (key: string, bytes: Uint8Array): string => createHash('sha512').
 vi.mock('./keypair', () => ({
   getIdentityPub: () => player.me.key, hasStoredIdentity: () => true, signIdentity: (bytes: Uint8Array) => signed(player.me.key, bytes),
   verifyIdentityStrict: (key: string, bytes: Uint8Array, sig: string) => signed(key, bytes) === sig,
+  fastStrictCheck: async (key: string, bytes: Uint8Array, sig: string) => signed(key, bytes) === sig,
 }));
 
 import { setAuthorHidden } from './boardDoc';
@@ -23,8 +24,8 @@ import { setRoomStateArrivedCheck } from './croupier';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
 import { MAX_ENTRY, MOST_ENTRIES, PLAIN_GUESTS, asEntry, asGuestBook, entryBytes, entryKey, guestsWords, type GuestBook } from './guestBook';
 import { GUESTS, NAMES, paintGuestBook } from './guestPaint';
-import { bindGuestsDoc } from './guestsDoc';
-import { guestBookIn, guestsDraft, guestsNow, guestsOf, keepGuests, noteSeen, ownToday, tearOut, tendGuests, writeIn } from './guestsHere';
+import { bindGuestsDoc, isReading } from './guestsDoc';
+import { guestBookIn, guestsDraft, guestsNow, guestsOf, guestsSaid, keepGuests, noteSeen, ownToday, pagesOn, tearOut, tendGuests, writeIn } from './guestsHere';
 import { guestsHeadHtml, guestsListHtml, newGuestsWords, roomLeft } from './guestsPanel';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { noOre, type SomeOre } from './ore';
@@ -51,7 +52,7 @@ let rooms = 0;
 function enter(doc = new Y.Doc(), id = `room-${++rooms}`): Y.Doc {
   bindFurnitureDoc(doc);
   bindCratesDoc(doc);
-  bindGuestsDoc(doc);
+  bindGuestsDoc(doc, id);
   bindModuleBuildDoc(doc, id);
   if (readAllFurniture().size === 0) writeFurnitureItem({ id: 'chair', kind: 'sofa-back', pos: { x: 0, z: 0 }, rot: 0, movable: true });
   return doc;
@@ -71,6 +72,14 @@ const writes = (who: Named, text: string, now = NOW): ReturnType<typeof writeIn>
   return why;
 };
 const stands = (now = NOW): string[] => guestsOf(kind, now).map(({ by, text }) => `${by.name}: ${text}`);
+/** The same once the signatures of all that are looked at, a few at a time. */
+const checked = async (of = kind, now = NOW): Promise<number> => {
+  do {
+    guestsOf(of, now);
+    await new Promise((go) => setTimeout(go, 0));
+  } while (isReading());
+  return guestsOf(of, now).length;
+};
 
 describe('a record', () => {
   it('of a book is only what makes sense, and it goes on a wall', () => {
@@ -109,29 +118,34 @@ describe('in a room', () => {
     expect(writeIn(kind, 'Too soon', NOW)).toBe('coming');
   });
 
-  it('nobody writes in another player’s name, nor is anything taken over from another book or room', () => {
+  it('nobody writes in another player’s name, nor is anything taken over from another book or room', async () => {
     const doc = enter(new Y.Doc(), 'here');
     writes(bo, 'Nice bar!');
     const map = doc.getMap('guests');
     const [[key, real]] = [...map.entries()] as Array<[string, Record<string, unknown>]>;
-    // Somebody changes it, puts another name on it, or has it stand at another day.
-    for (const wrong of [{ ...real, text: 'Bad bar!' }, { ...real, by: { ...bo, name: 'Ann' } }, { ...real, at: NOW + 1 }, { ...real, sig: 'x'.repeat(86) }, 7, null]) {
+    // Somebody changes it, puts another name on it, or has it stand at another day: nobody sees that, and it is swept out.
+    for (const wrong of [{ ...real, text: 'Bad bar!' }, { ...real, by: { ...bo, name: 'Ann' } }, { ...real, at: NOW + 1 }, { ...real, sig: 'x'.repeat(86) }]) {
       map.set(key, wrong);
-      expect(stands()).toEqual([]);
+      expect([stands(), await checked(), map.has(key)]).toEqual([[], 0, false]);
     }
-    map.set(key, real);
-    map.set(`${kind}:1:x`, real);
-    expect(stands()).toEqual(['Bo <b>: Nice bar!']);
+    for (const nothing of [7, null]) {
+      map.set(key, nothing);
+      expect(await checked()).toBe(0);
+    }
+    map.set(key, { ...real });
+    map.set(`${kind}:1:x`, { ...real });
+    expect([stands(), await checked(), stands(), map.size]).toEqual([[], 1, ['Bo <b>: Nice bar!'], 1]);
     const other = kindOfPrint({ ...book, title: 'Another' }) as PageKind;
-    map.set(entryKey(other, { by: bo, at: NOW }), real);
-    expect(guestsOf(other, NOW)).toEqual([]);
+    map.set(entryKey(other, { by: bo, at: NOW }), { ...real });
+    expect([await checked(other), map.size]).toEqual([0, 1]);
     const away = enter(new Y.Doc(), 'there');
-    away.getMap('guests').set(key, real);
-    expect(stands()).toEqual([]);
-    // (What is wrong is swept out as soon as anybody writes in that one.)
+    away.getMap('guests').set(key, { ...real });
+    expect(await checked()).toBe(0);
+    // What is in no book goes as soon as anybody writes.
     enter(doc, 'here');
+    for (let i = 0; i < 6_000; i++) map.set(`x:${i}`, i);
     writes(cy, 'Hi');
-    expect([...map.keys()].filter((one) => one.startsWith(kind))).toHaveLength(2);
+    expect([stands(), map.size]).toEqual([['Cy: Hi', 'Bo <b>: Nice bar!'], 2]);
   });
 
   it('their own they can tear out, and who may edit the room any', () => {
@@ -145,22 +159,25 @@ describe('in a room', () => {
     expect([tearOut(kind, tea, true, NOW), stands()]).toEqual([null, []]);
   });
 
-  it('it holds so many, the last ones, whatever else somebody fills the room with', () => {
+  it('it holds so many, the last ones, whatever else somebody fills the room with', async () => {
     const doc = enter(new Y.Doc(), 'full');
     const guests = Array.from({ length: MOST_ENTRIES + 3 }, (_, i): Named => ({ key: `guest-${i}`, name: `Guest ${i}` }));
     guests.forEach((who, i) => writes(who, `No. ${i}`, NOW + i * 1_000));
     const now = NOW + guests.length * 1_000;
     expect([guestsOf(kind, now).length, guestsOf(kind, now)[0].text, guestsOf(kind, now).at(-1)!.text, doc.getMap('guests').size]).toEqual([MOST_ENTRIES, `No. ${MOST_ENTRIES + 2}`, 'No. 3', MOST_ENTRIES]);
-    // Nonsense that says it is newer, and something written ahead of every clock.
+    // Nonsense that says it is newer, more than the book holds, and something written ahead of every clock.
     doc.transact(() => {
-      for (let i = 0; i < 40; i++) {
+      for (let i = 0; i < 400; i++) {
         const by = { key: `bad-${i}`, name: 'Bad' };
         doc.getMap('guests').set(entryKey(kind, { by, at: now + 1_000 }), { text: 'Buy this', by, at: now + 1_000, sig: 'y'.repeat(86) });
       }
       const late = { text: 'From tomorrow', by: cy, at: now + DAY };
       doc.getMap('guests').set(entryKey(kind, late), { ...late, sig: signed(cy.key, entryBytes('full', kind, late)) });
     });
-    expect([guestsOf(kind, now).length, guestsOf(kind, now)[0].text, guestsOf(kind, now + DAY)[0].text]).toEqual([MOST_ENTRIES, `No. ${MOST_ENTRIES + 2}`, 'From tomorrow']);
+    // (Before all that is looked at, too: what was there already stays.)
+    expect([guestsOf(kind, now).length, guestsOf(kind, now)[0].text, await checked(kind, now), guestsOf(kind, now)[0].text, guestsOf(kind, now + DAY)[0].text, doc.getMap('guests').size]).toEqual([
+      MOST_ENTRIES, `No. ${MOST_ENTRIES + 2}`, MOST_ENTRIES, `No. ${MOST_ENTRIES + 2}`, 'From tomorrow', MOST_ENTRIES + 1,
+    ]);
   });
 
   it('it hangs on its ledge, and what is written in it is there again once it hangs there again', async () => {
@@ -186,10 +203,17 @@ describe('in a room', () => {
     expect(tendGuests(NOW + 3_000)).toEqual([]);
     play(ann);
     expect([tendGuests(NOW + 3_000), tendGuests(NOW + 4_000)]).toEqual([[{ title: book.title, who: [bo, cy] }], []]);
-    // What they read in it themselves is no news.
-    writes(bo, 'Bye', NOW + 5_000);
-    noteSeen(kind, NOW + 6_000);
-    expect(tendGuests(NOW + 6_000)).toEqual([]);
+    // Somebody whose clock is ahead keeps nobody else’s from her, and one that was long on its way is news, too: after a while, so that she hears of many at once.
+    const [dee, eve, flo] = ['Dee', 'Eve', 'Flo'].map((name): Named => ({ key: `${name}-key`, name }));
+    writes(dee, 'Fast clock', NOW + 9 * 60_000);
+    expect([tendGuests(NOW + 10_000), tendGuests(NOW + 23_000)]).toEqual([[], [{ title: book.title, who: [dee] }]]);
+    writes(eve, 'Slow line', NOW - 3_600_000);
+    writes(bo, 'I change that', NOW + 30_000);
+    expect(tendGuests(NOW + 60_000)).toEqual([{ title: book.title, who: [eve] }]);
+    // What she reads in it herself is no news.
+    writes(flo, 'Bye', NOW + 61_000);
+    noteSeen(kind, NOW + 62_000);
+    expect(tendGuests(NOW + 90_000)).toEqual([]);
     writes(bo, 'Back again', NOW + DAY);
     setRoomStateArrivedCheck(() => false);
     expect(tendGuests(NOW + DAY)).toEqual([]);
@@ -205,8 +229,11 @@ describe('in a room', () => {
   it('whom a player hid on the boards they don’t see here either', () => {
     enter();
     writes(bo, 'Nice bar!');
+    const said = guestsSaid(NOW);
+    expect(pagesOn({ ...noOre(), [kind]: 1 }, NOW)).toEqual({ book, names: [bo.name] });
     setAuthorHidden(bo.key, true);
-    expect(stands()).toEqual([]);
+    // (So the page in the room is painted again, too.)
+    expect([stands(), pagesOn({ ...noOre(), [kind]: 1 }, NOW).names, guestsSaid(NOW) === said]).toEqual([[], [], false]);
     setAuthorHidden(bo.key, false);
     expect(stands()).toHaveLength(1);
   });

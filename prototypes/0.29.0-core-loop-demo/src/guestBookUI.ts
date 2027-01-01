@@ -5,12 +5,13 @@
  * Pinned by guestBook.test.ts.
  */
 
+import type { PageKind } from './bookKinds';
 import { mountWriting } from './crtWriting';
 import { me } from './cratesHere';
 import type { DeviceUI } from './devices';
 import { MAX_ENTRY } from './guestBook';
 import { guestsHeadHtml, guestsListHtml, roomLeft, tearRefusal, writeRefusal } from './guestsPanel';
-import { guestBookIn, guestsOf, noteSeen, ownToday, tearOut, writeIn } from './guestsHere';
+import { guestBookIn, guestsOf, guestsSaid, noteSeen, ownToday, tearOut, writeIn } from './guestsHere';
 import { PANEL_CSS, panelButton, showLive } from './machinePanel';
 import type { PosterUIDeps } from './posterUI';
 import { downRefusal, posterAwayWords } from './posterPanel';
@@ -34,9 +35,10 @@ export function createGuestBookUI({ itemId, editsRoom, done }: PosterUIDeps): De
       const [head, form, list] = [0, 1, 2].map(() => document.createElement('div'));
       for (const part of [head, form, list]) part.style.cssText = 'display:flex; flex-direction:column; gap:12px;';
       // ✏️ The field stays the same one, whatever else there is to say.
-      const book = at()?.kind ?? null;
+      const book = (): PageKind | null => at()?.kind ?? null;
       const field = mountWriting('What you write in it', MAX_ENTRY, (text) => {
-        if (book) begun.set(book, text);
+        const kind = book();
+        if (kind) begun.set(kind, text);
         shows.forEach((show) => show());
       }, () => (document.activeElement as HTMLElement | null)?.blur());
       field.text.rows = 3;
@@ -49,35 +51,55 @@ export function createGuestBookUI({ itemId, editsRoom, done }: PosterUIDeps): De
       panel.addEventListener('click', (e) => e.stopPropagation());
       panel.append(head, form, list);
       host.appendChild(panel);
-      if (book) field.show(begun.get(book) ?? ownToday(book)?.text ?? '', true);
+      /** What they began to write, or else what they wrote in it today. */
+      const fill = (anyway = false): void => {
+        const kind = book();
+        if (kind) field.show(begun.get(kind) ?? ownToday(kind)?.text ?? '', anyway);
+      };
+      let said = '';
+      // (What book that is, and what stands in it, may be on its way here for a while yet.)
       shows = [
-        showLive(head, { html: () => guestsHeadHtml({ crate: at()?.crate ?? null, book: book && guestBookIn(book), entries: book ? guestsOf(book).length : 0, now: Date.now() }), press() {} }),
+        () => {
+          fill();
+          const kind = book();
+          if (!kind || said === (said = guestsSaid())) return;
+          noteSeen(kind);
+        },
+        showLive(head, {
+          html() {
+            const kind = book();
+            return guestsHeadHtml({ crate: at()?.crate ?? null, book: kind && guestBookIn(kind), entries: kind ? guestsOf(kind).length : 0, now: Date.now() });
+          },
+          press() {},
+        }),
         showLive(under, {
-          html: () => {
-            form.style.display = book && guestBookIn(book) ? 'flex' : 'none';
-            return `<span style="font-size:11px; color:#b8a57a;">${roomLeft(field.text.value)}</span>${panelButton(book && ownToday(book) ? 'CHANGE IT' : 'WRITE IT IN', 'write')}`;
+          html() {
+            const kind = book();
+            form.style.display = kind && guestBookIn(kind) ? 'flex' : 'none';
+            return `<span style="font-size:11px; color:#b8a57a;">${roomLeft(field.text.value)}</span>${panelButton(kind && ownToday(kind) ? 'CHANGE IT' : 'WRITE IT IN', 'write')}`;
           },
           press() {
-            if (!book) return;
-            const why = writeIn(book, field.text.value);
+            const kind = book();
+            if (!kind) return;
+            const why = writeIn(kind, field.text.value);
             refused = why ? writeRefusal(why) : '';
             if (why) return;
-            begun.delete(book);
-            noteSeen(book);
-            field.show(ownToday(book)?.text ?? '', true);
+            begun.delete(kind);
+            fill(true);
           },
         }),
         showLive(list, {
-          html: () => {
+          html() {
             if (Date.now() > until) sure = '';
-            return guestsListHtml({ crate: at()?.crate ?? null, entries: book ? guestsOf(book) : [], me: me().key, edits: editsRoom(), sure, refused, now: Date.now() });
+            const kind = book();
+            return guestsListHtml({ crate: at()?.crate ?? null, entries: kind ? guestsOf(kind) : [], me: me().key, edits: editsRoom(), sure, refused, now: Date.now() });
           },
           async press(what) {
-            const [does, key] = [what.slice(0, 5), what.slice(5)];
-            if (does === 'tear:' && book) {
+            const [does, key, kind] = [what.slice(0, 5), what.slice(5), book()];
+            if (does === 'tear:' && kind) {
               if (sure !== key) [sure, until] = [key, Date.now() + SURE_MS];
               else {
-                const why = tearOut(book, key, editsRoom());
+                const why = tearOut(kind, key, editsRoom());
                 [refused, sure] = [why ? tearRefusal(why) : '', ''];
               }
             } else if (what === 'down') {
@@ -89,7 +111,8 @@ export function createGuestBookUI({ itemId, editsRoom, done }: PosterUIDeps): De
           },
         }),
       ];
-      if (book) noteSeen(book);
+      fill(true);
+      shows.forEach((show) => show());
     },
     unmount() {
       panel?.remove();

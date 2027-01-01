@@ -341,8 +341,7 @@ import { showPoster } from "./posterBuild";
 import { createPosterUI } from "./posterUI";
 import { showGuestBook } from "./guestBookBuild";
 import { createGuestBookUI } from "./guestBookUI";
-import { guestsChanged } from "./guestsDoc";
-import { pagesOn } from "./guestsHere";
+import { guestsSaid, pagesOn } from "./guestsHere";
 import { shelfAt } from "./shelfHere";
 import { createShelfUI } from "./shelfUI";
 import { PART_NAMES, isSuitPart, missingOf } from "./suit";
@@ -5236,7 +5235,7 @@ export class World {
   private swapsShown = -1;
   private racksShown = -1;
   /** 📒 …and who wrote in a guest book. */
-  private guestsShown = -1;
+  private guestsShown = "";
   /** 📦 What each loader robot is at, and at which door each ferry docked last. */
   private loaderWalks: ReadonlyMap<string, Walk> = new Map();
   private readonly shipDoors = new Map<string, string>();
@@ -5245,8 +5244,9 @@ export class World {
   /** 👩‍🚀 How each SUIT STAND looks that is drawn: somebody getting into a suit changes no crate. */
   private readonly standsDrawn = new Map<string, string>();
   private updateCrates(): void {
-    const [now, said, sells, racks, guests] = [crates(), swapsChanged(), stallChanged(), racksChanged(), guestsChanged()];
-    const same = now === this.cratesShown && said === this.swapsShown && sells === this.stallShown && racks === this.racksShown && guests === this.guestsShown;
+    const [now, said, sells, racks, guests] = [crates(), swapsChanged(), stallChanged(), racksChanged(), guestsSaid()];
+    const same = now === this.cratesShown && said === this.swapsShown && sells === this.stallShown && racks === this.racksShown;
+    const sameGuests = guests === this.guestsShown;
     [this.cratesShown, this.swapsShown, this.stallShown, this.racksShown, this.guestsShown] = [now, said, sells, racks, guests];
     // (What a suit is made of may come in after somebody who is in it.)
     if (!same && [...this.remotePlayers.keys()].some((id) => this.peerLook(id)?.suit)) this.refreshPeerLooks();
@@ -5261,7 +5261,7 @@ export class World {
         }
         continue;
       }
-      if (!group || (same && this.cratesDrawn.has(group))) continue;
+      if (!group || (same && (kind !== "guest-book" || sameGuests) && this.cratesDrawn.has(group))) continue;
       this.cratesDrawn.add(group);
       show(group, id);
     }

@@ -7,7 +7,7 @@
  * Pinned by guestBook.test.ts.
  */
 
-import { isHiddenAuthor } from './boardDoc';
+import { hiddenAuthors, isHiddenAuthor } from './boardDoc';
 import { isPages, type PageKind } from './bookKinds';
 import { printIn } from './books';
 import { isGuestBook, type Named } from './crates';
@@ -15,13 +15,13 @@ import { crates } from './cratesDoc';
 import { isMine, me } from './cratesHere';
 import { roomStateHere } from './croupier';
 import { MAX_GUESTS, MOST_ENTRIES, asEntry, asGuestBook, entryBytes, entryKey, type Entry, type GuestBook } from './guestBook';
-import { entriesNoted, guestsChanged, noteEntries } from './guestsDoc';
+import { entriesIn, guestsChanged, guestsRoom, noteEntries } from './guestsDoc';
+import { hash53 } from './hash53';
 import { keepDraft, keptDraft, keptWords } from './keptDraft';
 import { getIdentityPub, signIdentity } from './keypair';
-import { buildRoomId } from './moduleBuildDoc';
 import { printsIn, type OreCount } from './ore';
 import { rockDay } from './oreRocks';
-import { UNSIGNED, isSignedBy } from './signed';
+import { UNSIGNED } from './signed';
 import { INKS } from './yarn';
 
 // ── With TYPE ────────────────────────────────────────────────────────────────
@@ -49,38 +49,27 @@ export const bookOn = (ore: OreCount | undefined): PageKind | null => (ore ? pri
 
 /** A clock may be wrong by so much, ms. */
 const SKEW = 10 * 60_000;
-/** (A game that fills the room with nonsense makes nobody's computer look at all of it.) */
-const [MOST_LOOKED, MOST_CHECKED] = [5_000, 1.5 * MOST_ENTRIES];
+/** (What was written ahead of this clock is there to see a little later.) */
+const LATER_MS = 30_000;
 
 export interface Written extends Entry { key: string }
-let read: { of: string; at: number; books: Map<string, { all: Written[]; spare: string[] }> } | null = null;
-/** What stands in that one, the last first, `spare`: and what nobody ever sees of it. */
-function look(book: PageKind, now: number): { all: Written[]; spare: string[] } {
-  const [room, mine] = [buildRoomId(), getIdentityPub()];
-  const of = `${guestsChanged()} ${room} ${mine}`;
-  // (What was written ahead of this clock is there to see a little later.)
-  if (read?.of !== of || now - read.at > 30_000 || now < read.at) read = { of, at: now, books: new Map() };
-  const known = read.books.get(book);
-  if (known) return known;
-  const [found, spare]: [Written[], string[]] = [[], []];
-  let looked = 0;
-  for (const [key, value] of room === '' ? [] : entriesNoted()) {
-    if (++looked > MOST_LOOKED) break;
-    if (!key.startsWith(`${book}:`)) continue;
-    const entry = asEntry(value);
-    if (!entry || entryKey(book, entry) !== key) spare.push(key);
-    else if (entry.at <= now + SKEW) found.push({ ...entry, key });
+interface Read { all: Written[]; spare: string[] }
+let read: { of: string; books: Map<string, Read> } | null = null;
+/** What stands in that one, the last first; `spare`: and what nobody sees of it, as there is so much that is newer. */
+function look(book: PageKind, now: number): Read {
+  const of = `${guestsChanged()} ${guestsRoom()} ${Math.floor(now / LATER_MS)}`;
+  if (read?.of !== of) read = { of, books: new Map() };
+  let is = read.books.get(book);
+  if (!is) {
+    const found = entriesIn(book).filter(([, { at }]) => at <= now + SKEW).map(([key, entry]): Written => ({ ...entry, key })).sort((a, b) => b.at - a.at || (a.key < b.key ? -1 : 1));
+    // (Of what was not there before, the signatures are looked at from now on: then it is read anew.)
+    is = { all: found.slice(0, MOST_ENTRIES), spare: found.slice(MOST_ENTRIES).map(({ key }) => key) };
+    read.books.set(book, is);
   }
-  found.sort((a, b) => b.at - a.at || (a.key < b.key ? -1 : 1));
-  const all: Written[] = [];
-  for (const one of found.slice(0, MOST_CHECKED)) {
-    if (all.length < MOST_ENTRIES && isSignedBy(one.by, entryBytes(room, book, one), one.sig)) all.push(one);
-    else spare.push(one.key);
-  }
-  const is = { all, spare };
-  read.books.set(book, is);
   return is;
 }
+/** Another one whenever the player may see something else in any of them (World). */
+export const guestsSaid = (now = Date.now()): string => `${guestsChanged()} ${hiddenAuthors().length} ${Math.floor(now / LATER_MS)}`;
 /** What the player sees of it: nothing by whom they hid on the boards (boardUI.ts). */
 export const guestsOf = (book: PageKind, now = Date.now()): Written[] => look(book, now).all.filter(({ by }) => !isHiddenAuthor(by.key));
 /** …on the pages of the one on that ledge (guestBookBuild.ts). */
@@ -94,7 +83,7 @@ export const ownToday = (book: PageKind, now = Date.now()): Written | null =>
 
 /** Write that in it, in place of what they wrote there today. */
 export function writeIn(book: PageKind, text: string, now = Date.now()): 'coming' | 'nothing' | null {
-  const room = buildRoomId();
+  const room = guestsRoom();
   if (!roomStateHere() || room === '') return 'coming';
   const plain = asEntry({ text, by: me(), at: now, sig: UNSIGNED });
   if (!plain) return 'nothing';
@@ -119,35 +108,45 @@ export function tearOut(book: PageKind, key: string, editsRoom: boolean, now = D
 // ── 📣 For whoever hung it up ─────────────────────────────────────────────────
 
 const SEEN = 'ssf-guests-seen';
-const MOST_SEEN = 60;
-type Seen = { all: Array<[book: string, at: number]> };
+/** Of so many books, and of so many entries of each. */
+const [MOST_SEEN, MOST_SEEN_IN] = [20, 1.5 * MOST_ENTRIES];
+type Seen = { all: Array<[book: string, entries: string[]]> };
 const seen = (): Seen['all'] => {
   const { all } = keptDraft<Seen>(SEEN);
-  return Array.isArray(all) ? all.filter((one): one is [string, number] => Array.isArray(one) && typeof one[0] === 'string' && Number.isFinite(one[1])) : [];
+  return Array.isArray(all) ? all.filter((one): one is [string, string[]] => Array.isArray(one) && typeof one[0] === 'string' && Array.isArray(one[1])) : [];
 };
 /** (Where the browser can keep nothing, for as long as the page is open.) */
-const told = new Map<string, number>();
-const nameIn = (book: PageKind): string => `${buildRoomId()} ${book}`;
-const lastSeen = (book: PageKind): number => Math.max(told.get(nameIn(book)) ?? 0, seen().find(([one]) => one === nameIn(book))?.[1] ?? 0);
+const known = new Map<string, readonly string[]>();
+const nameIn = (book: PageKind): string => hash53(`${guestsRoom()} ${book}`);
+const seenIn = (book: PageKind): ReadonlySet<string> => new Set([...known.get(nameIn(book)) ?? [], ...seen().find(([one]) => one === nameIn(book))?.[1] ?? []]);
+/** What an entry is called there. (Not by its date: that is as the clock of whoever wrote it has it, and it can be long on its way here. One that is changed is no new one.) */
+const called = ({ key }: Written): string => hash53(key);
 /** They have seen all that stands in it now. */
 export function noteSeen(book: PageKind, now = Date.now()): void {
-  const last = Math.max(0, ...look(book, now).all.map(({ at }) => at));
-  if (last <= lastSeen(book)) return;
-  told.set(nameIn(book), last);
-  keepDraft(SEEN, { all: [[nameIn(book), last], ...seen().filter(([one]) => one !== nameIn(book))].slice(0, MOST_SEEN) });
+  const [all, before] = [look(book, now).all.map(called), seenIn(book)];
+  if (all.every((one) => before.has(one))) return;
+  const is = [...new Set([...all, ...before])].slice(0, MOST_SEEN_IN);
+  known.set(nameIn(book), is);
+  keepDraft(SEEN, { all: [[nameIn(book), is], ...seen().filter(([one]) => one !== nameIn(book))].slice(0, MOST_SEEN) });
 }
 
+/** So long there is nothing more to hear of the same book, ms: where many write at the same time, that is said at once. */
+const PAUSE_MS = 20_000;
+const toldAt = new Map<string, number>();
 export interface NewGuests { title: string; who: Named[] }
-/** Once a second (main.ts): who wrote something in a book that the player hung up here since they looked at it last. They hear of each once. */
+/** Once a second (main.ts): who wrote something in a book that the player hung up here, and they haven't seen it yet. They hear of each once. */
 export function tendGuests(now = Date.now()): NewGuests[] {
-  if (!roomStateHere() || buildRoomId() === '') return [];
+  if (!roomStateHere() || guestsRoom() === '') return [];
   return crates().filter((crate) => isGuestBook(crate.id) && crate.stands && isMine(crate)).flatMap(({ ore }) => {
     const book = bookOn(ore);
     if (!book) return [];
-    const from = lastSeen(book);
-    const who = new Map(guestsOf(book, now).filter(({ by, at }) => at > from && by.key !== getIdentityPub()).map(({ by }) => [by.key, by]));
+    const since = now - (toldAt.get(nameIn(book)) ?? -Infinity);
+    if (since >= 0 && since < PAUSE_MS) return [];
+    const before = seenIn(book);
+    const who = new Map(guestsOf(book, now).filter((one) => !before.has(called(one)) && one.by.key !== getIdentityPub()).map(({ by }) => [by.key, by]));
     if (who.size === 0) return [];
     noteSeen(book, now);
+    toldAt.set(nameIn(book), now);
     return [{ title: guestBookIn(book)!.title, who: [...who.values()].reverse() }];
   });
 }

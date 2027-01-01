@@ -4280,7 +4280,7 @@ async function joinRoomAtEpoch(
   bindSpinningDoc(sync.doc); // 🧵 …and what its spinning machines spin
   bindLoadsDoc(sync.doc); // 🧺 …and what players put into both
   bindWarehouseDoc(sync.doc); // 🏬 …and what holds for its racks
-  bindGuestsDoc(sync.doc); // 📒 …and what guests wrote in it
+  bindGuestsDoc(sync.doc, boot.roomId); // 📒 …and what guests wrote in it
   bindLoaderHere(sync.doc, boot.roomId); // 🤖📦 …and what the robots do that load ferries
   bindSwapsDoc(sync.doc); // 🤝 …and what players say who swap something
 
