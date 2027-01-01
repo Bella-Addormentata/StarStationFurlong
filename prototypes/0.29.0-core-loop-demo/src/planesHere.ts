@@ -8,18 +8,17 @@
  */
 
 import { isPages, PAPER, type PageKind } from './bookKinds';
-import { isSingleIn } from './books';
-import { isPlane, type CrateLabel } from './crates';
-import { crates, writeCrate } from './cratesDoc';
+import { isLooseIn } from './books';
+import type { CrateLabel } from './crates';
+import { writeCrate } from './cratesDoc';
 import { freeCrate, inTurn, me, whereToStand, writeMove, type FindSpot, type NotOut } from './cratesHere';
 import { noOre, printsIn, type OreCount } from './ore';
 import { readPack } from './orePack';
-import { MOST_PLANES } from './planes';
 
-/** What can be folded to one, of all that is in this pack: a loose page, whatever is on it, and a blank one last. */
+/** What can be folded to one, of all that is in this pack: a loose page, whatever is on it, a story on one page too, and a blank one last. */
 export function foldable(pack: OreCount = readPack()): PageKind[] {
   const blank: PageKind[] = (pack[PAPER] ?? 0) > 0 ? [PAPER] : [];
-  return [...printsIn(pack).filter(isPages).filter((kind) => kind !== PAPER && isSingleIn(kind)), ...blank];
+  return [...printsIn(pack).filter(isPages).filter((kind) => kind !== PAPER && isLooseIn(kind)), ...blank];
 }
 
 /** Why it isn't thrown: why nothing is put out, it is not there any more, the ship can carry no more, or the pack can't be kept. */
@@ -29,7 +28,6 @@ export type NotThrown = NotOut | 'gone' | 'heavy' | 'unsaved';
 export const throwPlane = (kind: PageKind, from: { x: number; z: number }, find: FindSpot, left: () => number, now = Date.now()): Promise<NotThrown | null> => inTurn((): NotThrown | null => {
   if (!foldable().includes(kind)) return 'gone';
   if (left() < 1) return 'heavy';
-  if (crates().filter(({ id, stands }) => stands && isPlane(id)).length >= MOST_PLANES) return 'many';
   const id = freeCrate('sack-plane_');
   const item = whereToStand(id, find);
   if (typeof item === 'string') return item;

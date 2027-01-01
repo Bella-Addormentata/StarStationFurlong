@@ -16,6 +16,7 @@ import type { Box, FurnitureItem, Rot } from './furniture';
 import { RUG_SIZE } from './knitting';
 import { OBSTACLES } from './obstacles';
 import { GRID_SIZE, computeReachable, worldToCol, worldToRow } from './pathfinding';
+import { fliesClear, solidAhead } from './planeBuild';
 import { FARTHEST, NEAREST } from './planes';
 import { PLAYER_R } from './player';
 import type { Player } from './player';
@@ -208,13 +209,14 @@ export function spotAtHand(world: World, item: FurnitureItem, to?: { x: number; 
   return findSpawnSpot(world, item, CLOSE_BY, { near, pad: SLIM, ok: (at) => standBy(around(at, SLIM), from) !== null });
 }
 
-/** ✈️ And for a paper plane: on free floor as far ahead of the player as one flies, where a fox gets to it. Ahead is where their fox looks, or where they
+/** ✈️ And for a paper plane: on free floor as far ahead of the player as one flies, where a fox gets to it, and with nothing in its way. Ahead is where their fox looks, or where they
  *  `look` themselves, through its eyes. */
 export function spotAhead(world: World, item: FurnitureItem, look?: { x: number; z: number }): SpawnSpot | null {
   const player = world.getPlayer();
   const from = player.getPosition();
   const way = look ? Math.atan2(look.x, look.z) : player.getFacing();
-  const ok = (at: SpawnSpot): boolean => standBy(around(at, SLIM), from) !== null;
+  const inTheWay = solidAhead(world.furnitureGroups.values(), from, way);
+  const ok = (at: SpawnSpot): boolean => Math.hypot(at.x - from.x, at.z - from.z) <= FARTHEST && standBy(around(at, SLIM), from) !== null && fliesClear({ from, to: at }, inTheWay);
   for (let far = FARTHEST; far >= NEAREST; far -= 0.5) {
     const spot = findSpawnSpot(world, item, [{ margin: 0, within: 0.6 }], { near: { x: from.x + Math.sin(way) * far, z: from.z + Math.cos(way) * far }, pad: SLIM, ok });
     if (spot) return spot;

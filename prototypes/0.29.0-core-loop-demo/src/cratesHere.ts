@@ -44,6 +44,7 @@ import type { Materials } from './moduleBuild';
 import { boxesInWork, buildDoc, buildRoomId, cratedLeft, cratedParts, noteCratedParts, noteFittedParts, noteMade, readRoomBuilds } from './moduleBuildDoc';
 import { eachOre, leastOre, lessOre, moreOre, noOre, oreTotal, madeIn } from './ore';
 import type { OreCount } from './ore';
+import { MOST_PLANES } from './planes';
 import { cratedAll, fittedFor, madeFor, moveCrated, noteOver, packRoom, readPack, withPack } from './orePack';
 import type { Along } from './orePack';
 import { bayWith } from './racksHere';
@@ -345,6 +346,7 @@ export function whereToStand(id: string, find: FindSpot): FurnitureItem | NotOut
   const spot = find(item);
   if ((isCrate(id) || isCan(id)) && spot?.bay === undefined && isFullOfCrates()) return 'many';
   if (isPoster(id) && crates().filter((one) => one.stands && isPoster(one.id)).length >= MOST_POSTERS) return 'many';
+  if (isPlane(id) && crates().filter((one) => one.stands && isPlane(one.id) && one.id !== id).length >= MOST_PLANES) return 'many';
   return spot ? { ...item, pos: { x: spot.x, z: spot.z }, rot: spot.rot ?? 0, ...(spot.bay !== undefined && { bay: spot.bay }) } : 'no floor';
 }
 

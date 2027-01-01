@@ -555,6 +555,27 @@ describe('the page as it is on the phone', () => {
     expect(clothes()).toHaveLength(1);
   });
 
+  it('🧵 gives back the clothes that they left here as they beamed out, all at once, and they have on again what they had', async () => {
+    const { show } = phone();
+    const [knit, cuts] = [KNITS[1], readyCuts()];
+    const inBox = (name: string) => ({ kind: 'cargo-crate', id: `crate-${name}`, room: 'home', crate: { label: { by: ann, at: 1, opens: [], holds: { kind: GARMENT, parts: noMaterials(), goods: goodsOf(knit), garment: { cut: { ...cuts[0], name }, knit, by: ann } } }, ore: goodsOf(knit) } });
+    const waits = (names: readonly string[]) => names.map((name, i) => ({ n: i + 1, room: 'home', what: inBox(name), worn: name === 'VEST' }));
+    vi.stubGlobal('document', { ...document, createElement: () => ({ getContext: () => null, toDataURL: () => '' }) });
+    store.set('ssf-ore-pack', JSON.stringify({ id: 'p', waits: waits(['HAT', 'VEST', 'SOCK']) }));
+    show();
+    expect(reads()).toMatch(/YOU LEFT YOUR CLOTHES HERE 🧵 VEST, HAT and SOCK\. You had VEST on\. TAKE THEM BACK/);
+    expect(reads()).not.toMatch(/YOU LEFT THIS HERE|YOUR CLOTHES ·/);
+    await press('dress');
+    expect([worn()?.cut.name, clothes().map(({ id }) => id), waiting()]).toEqual(['VEST', ['crate-VEST', 'crate-HAT', 'crate-SOCK'], []]);
+    expect(reads()).not.toContain('YOU LEFT');
+    expect(reads()).toContain('YOUR CLOTHES · 3 / 12');
+    // They can have only so many with them.
+    store.set('ssf-ore-pack', JSON.stringify({ id: 'p', waits: waits(['SOCK']), closet: Array.from({ length: 12 }, (_, i) => inBox(`NEW${i}`)), wears: null }));
+    show();
+    expect(reads()).toContain('🧵 SOCK. You have 12 clothes with you already. Take one into your arms and set it down first.');
+    expect(host.innerHTML).not.toContain('data-press="dress"');
+  });
+
   it('🧬 gives back what they left here as they beamed out, and says where else something is', async () => {
     phone().show();
     const by = { by: ann, at: 1, opens: [] };

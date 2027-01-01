@@ -20,8 +20,8 @@
  * with the pieces that they picked up and set down, for as long as it isn't sure that their
  * rooms have heard of it (armsHere.ts). That is for one tab at a time (armsTab.ts). 📮 And it
  * knows which of the crates that were sent somewhere got there (freightHere.ts), 🧬 and what its
- * player had in their arms as they beamed out of a room where it can't stand (leftBehind.ts). 🧵 And
- * it has their clothes, each with its box as it was in their arms, and which of them they wear
+ * player had in their arms as they beamed out of a room where it can't stand, and their clothes (leftBehind.ts). 🧵 And
+ * it has those that are with them, each with its box as it was in their arms, and which of them they wear
  * (closetHere.ts). 🧑‍🚀 And it knows which parts they fitted by hand to modules that are built, as those come out of crates
  * in one room and go to another (handFitHere.ts). 🪢 And of each hose that they fitted between two modules, or had a hand in, it knows what
  * became of that, as those may be other rooms, too (hosesHere.ts). 🧶 What is on the rolls of fabric in it is kept beside it (rollsKept.ts).
@@ -88,11 +88,13 @@ export interface HoseBook {
 }
 
 /** 🧬 What was in the player's arms, or on their pallet jack, as they beamed out of this room, where
- *  it can't stand: it waits for them there. `n`: which of these it is. */
+ *  it can't stand: it waits for them there. `n`: which of these it is. 🧵 `worn`: it is one of their
+ *  clothes, and whether they had that on. */
 export interface Waiting {
   n: number;
   room: string;
   what: Carried;
+  worn?: boolean;
 }
 
 interface Pack {
@@ -195,9 +197,9 @@ function asHoseBook(value: unknown): HoseBook | null {
 }
 
 function asWaiting(value: unknown): Waiting | null {
-  const { n, room, what } = (value ?? {}) as Partial<Record<keyof Waiting, unknown>>;
+  const { n, room, what, worn } = (value ?? {}) as Partial<Record<keyof Waiting, unknown>>;
   const carried = asCarried(what);
-  return isCount(n) && typeof room === 'string' && carried ? { n, room, what: carried } : null;
+  return isCount(n) && typeof room === 'string' && carried ? { n, room, what: carried, ...(typeof worn === 'boolean' && { worn }) } : null;
 }
 
 /** A list with one entry written anew: it is the last on it now, and the ones that were
@@ -681,8 +683,30 @@ export function leaveArms(room: string): Carried | null {
   const pack = read();
   const { arms: what } = pack;
   if (!what) return null;
-  const n = Math.max(0, ...pack.waits.map((one) => one.n)) + 1;
-  return write({ ...pack, arms: null, waits: [...pack.waits, { n, room, what }] }) ? what : null;
+  return write({ ...pack, arms: null, waits: [...pack.waits, { n: nextOf(pack), room, what }] }) ? what : null;
+}
+const nextOf = ({ waits }: Pack): number => Math.max(0, ...waits.map(({ n }) => n)) + 1;
+
+/** 🧵 And all their clothes wait there, inside withPack. Which of them those are; none if they have none, or
+ *  it cannot be kept. */
+export function leaveCloset(room: string): number[] {
+  const pack = read();
+  const first = nextOf(pack);
+  const all = pack.closet.map((what, i): Waiting => ({ n: first + i, room, what, worn: what.id === pack.wears }));
+  return all.length > 0 && write({ ...pack, closet: [], wears: null, waits: [...pack.waits, ...all] }) ? all.map(({ n }) => n) : [];
+}
+
+/** 🧵 They have those of them with them again, inside withPack, as many as they can, the one that they had on
+ *  first: and that is on again, unless they wear something else by now. How many those are, or null where the
+ *  change cannot be kept. */
+export function fetchCloset(these: readonly number[]): number | null {
+  const pack = read();
+  const all = pack.waits.filter(({ n, worn }) => worn !== undefined && these.includes(n));
+  const out = all.sort((a, b) => Number(b.worn) - Number(a.worn)).slice(0, Math.max(0, MAX_CLOTHES - pack.closet.length));
+  if (out.length === 0) return 0;
+  const wears = pack.wears ?? out.find(({ worn }) => worn)?.what.id ?? null;
+  const closet = [...pack.closet, ...out.map(({ what }) => what)];
+  return write({ ...pack, closet, wears, waits: pack.waits.filter((one) => !out.includes(one)) }) ? out.length : null;
 }
 
 /** They have it in their arms again, inside withPack. Null if those are full, or it waits there no

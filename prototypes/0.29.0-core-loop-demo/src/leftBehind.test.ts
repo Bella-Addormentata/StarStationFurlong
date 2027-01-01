@@ -16,13 +16,18 @@ import { MAX_CRATES, type Place } from './crates';
 import { bindCratesDoc, crateOf, crates, noteCrateCount, writeCrate } from './cratesDoc';
 import { letOpen, moveCargo, newCrate, sendTo, settleCrates, takeBack, type FindSpot } from './cratesHere';
 import { setRoomStateArrivedCheck } from './croupier';
+import { readyCuts } from './cuts';
 import type { FurnitureItem } from './furniture';
 import { bindFurnitureDoc, readAllFurniture, writeFurnitureItem } from './furnitureDoc';
-import { carriedNow, fetchWaiting, isNothing, leaveIn, leaveThings, leftElsewhere, takeAgain, tendLeft, waitingHere, type Leaving } from './leftBehind';
+import { GARMENT } from './garment';
+import { KNITS } from './knitTestKit';
+import { goodsOf } from './knitting';
+import { carriedNow, fetchClothes, fetchWaiting, isNothing, leaveIn, leaveThings, leftElsewhere, takeAgain, tendLeft, waitingHere, type Leaving } from './leftBehind';
+import { noMaterials } from './moduleBuild';
 import { bindModuleBuildDoc } from './moduleBuildDoc';
 import { bindMovesDoc } from './movesDoc';
 import { noOre, oreOf } from './ore';
-import { cratedAll, inArms, readPack, waiting } from './orePack';
+import { MAX_CLOTHES, closet, cratedAll, inArms, readPack, waiting } from './orePack';
 import { bindWarehouseDoc } from './warehouseDoc';
 
 const ann = { key: 'ann-key', name: 'Ann' };
@@ -251,6 +256,84 @@ describe('a trip that came to nothing', () => {
         stores.get('ann')!.set('ssf-ore-pack', JSON.stringify({ ...JSON.parse(stores.get('ann')!.get('ssf-ore-pack')!), arms: null }));
       }
     }
+  });
+});
+
+describe('their clothes', () => {
+  /** They have so many with them, by name, and wear the first of these, or none. */
+  function dress(names: readonly string[], wears: string | null = names[0]): void {
+    const [cut, knit] = [readyCuts()[0], KNITS[1]];
+    const inBox = (name: string) => ({
+      kind: 'cargo-crate', id: `crate-${name}`, room: 'shed',
+      crate: { label: { by: ann, at: 1, opens: [], holds: { kind: GARMENT, parts: noMaterials(), goods: goodsOf(knit), garment: { cut: { ...cut, name: name.toUpperCase() }, knit, by: ann } } }, ore: goodsOf(knit) },
+    });
+    const store = stores.get(at)!;
+    store.set('ssf-ore-pack', JSON.stringify({ ...JSON.parse(store.get('ssf-ore-pack')!), closet: names.map(inBox), wears: wears && `crate-${wears}` }));
+  }
+  const has = () => { const { all, wears } = closet(); return [all.map(({ id }) => id.slice(6)), wears?.slice(6) ?? null]; };
+
+  it('stay there, all of them, until they take them back, and what they had on is on again', async () => {
+    dress(['hat', 'vest', 'sock'], 'vest');
+    expect(carriedNow()).toEqual({ ore: oreOf({ iron: 3, ice: 12 }), held: [], clothes: 3 });
+    expect(await leaveThings(leaving())).toMatchObject({ room: 'home', ore: oreOf({ iron: 3, ice: 12 }), held: [], clothes: 3, dress: [1, 2, 3] });
+    expect([has(), carriedNow(), tendLeft()]).toEqual([[[], null], nothing, null]);
+    enter(next);
+    expect([await fetchClothes(), has(), tendLeft(), leftElsewhere().get('home')]).toEqual(['gone', [[], null], null, { ore: oreOf({ iron: 3, ice: 12 }), held: [], clothes: 3 }]);
+    enter(home);
+    expect(tendLeft()).toEqual({ ore: oreOf({ iron: 3, ice: 12 }), held: [], clothes: 3 });
+    expect([await fetchClothes(), has(), waiting()]).toEqual([null, [['vest', 'hat', 'sock'], 'vest'], []]);
+    expect(closet().all[0]).toMatchObject({ kind: 'cargo-crate', room: 'shed', crate: { ore: goodsOf(KNITS[1]), label: { holds: { garment: { cut: { name: 'VEST' } } } } } });
+    expect(await fetchClothes()).toBe('gone');
+  });
+
+  it('wait beside what was in their arms, and neither comes back as the other', async () => {
+    dress(['hat']);
+    await pickUp('chair', room());
+    expect(await leaveThings(leaving({ around: guest }))).toMatchObject({ held: [{ kind: 'armchair-left' }], waits: 1, clothes: 1, dress: [2] });
+    expect(waitingHere().map(({ n, worn }) => [n, worn])).toEqual([[1, undefined], [2, true]]);
+    enter(home);
+    expect(tendLeft()).toMatchObject({ held: [{ kind: 'armchair-left' }], clothes: 1 });
+    expect([await fetchClothes(), has(), inArms(), waiting().length]).toEqual([null, [['hat'], 'hat'], null, 1]);
+    expect([await fetchWaiting(1), inArms()?.kind, waiting()]).toEqual([null, 'armchair-left', []]);
+  });
+
+  it('are with them again if the trip fails, but not what waited there before', async () => {
+    dress(['hat'], null);
+    await leaveThings(leaving());
+    dress(['vest', 'sock']);
+    const stayed = await leaveThings(leaving());
+    expect([has(), waiting().length]).toEqual([[[], null], 3]);
+    await takeAgain(stayed, room());
+    expect([has(), waiting().map(({ what, worn }) => [what.id, worn])]).toEqual([[['vest', 'sock'], 'vest'], [['crate-hat', false]]]);
+  });
+
+  it('come back as far as they can have them, what they had on first, and what they wear by then stays on', async () => {
+    dress(['hat', 'vest', 'sock'], 'vest');
+    await leaveThings(leaving());
+    const others = Array.from({ length: MAX_CLOTHES - 1 }, (_, i) => `new${i}`);
+    dress(others);
+    expect([await fetchClothes(), has()]).toEqual([null, [[...others, 'vest'], 'new0']]);
+    expect([await fetchClothes(), waiting().map(({ what }) => what.id)]).toEqual(['clothes', ['crate-hat', 'crate-sock']]);
+    dress([]);
+    expect([await fetchClothes(), has(), waiting()]).toEqual([null, [['hat', 'sock'], null], []]);
+  });
+
+  it('stay as well where the game starts in another room than they were in, and with them if that cannot be written, or in no room that lasts', async () => {
+    dress(['hat']);
+    enter(new Y.Doc(), '');
+    expect([await leaveThings(leaving()), has()]).toEqual([{ room: '', ...nothing }, [['hat'], 'hat']]);
+    enter(home);
+    full = true;
+    expect([await leaveThings(leaving()), has()]).toEqual([{ room: 'home', ...nothing }, [['hat'], 'hat']]);
+    full = false;
+    enter(next);
+    expect(await leaveIn('home')).toMatchObject({ room: 'home', clothes: 1, dress: [1] });
+    expect([has(), waiting().map(({ room: where }) => where)]).toEqual([[[], null], ['home']]);
+    enter(home);
+    full = true;
+    expect([await fetchClothes(), has()]).toEqual(['unsaved', [[], null]]);
+    full = false;
+    expect([await fetchClothes(), has()]).toEqual([null, [['hat'], 'hat']]);
   });
 });
 

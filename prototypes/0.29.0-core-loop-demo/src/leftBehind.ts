@@ -8,7 +8,8 @@
  * What is in their pack goes into a crate beside them that only they can open (cratesHere.ts
  * leavePack), and what they have in their arms, or on their pallet jack, is set down there. What
  * can't stand there waits all the same: the crate is one that was put away, and the other thing
- * is on a list in their pack (orePack.ts `waits`). The PACK page gives all of it back when they
+ * is on a list in their pack (orePack.ts `waits`). 🧵 So are all their clothes, those that they
+ * have on, too (closetHere.ts). The PACK page gives all of it back when they
  * are in that room again, and needs no floor for that (packApp.ts). On the official station
  * nothing of it stands on the floor, which would soon be full. But a crate that is sent somewhere
  * does, for others to take it on (freight.ts).
@@ -35,7 +36,7 @@ import { goesTo } from './freight';
 import { buildRoomId } from './moduleBuildDoc';
 import { moreOre, noOre, oreTotal } from './ore';
 import type { OreCount } from './ore';
-import { cratedAll, forgetLeft, holdJack, inArms, leaveArms, moveCrated, readPack, fetchLeft, waiting, withPack } from './orePack';
+import { MAX_CLOTHES, closet, cratedAll, fetchCloset, forgetLeft, holdJack, inArms, leaveArms, leaveCloset, moveCrated, readPack, fetchLeft, waiting, withPack } from './orePack';
 import type { CrateBook, Waiting } from './orePack';
 
 /** What stays in a room, or stayed there. */
@@ -45,15 +46,18 @@ export interface Things {
   /** …and out of their arms, or off their pallet jack. (The jack itself is no loss: there is
    *  always another one.) */
   held: readonly Carried[];
+  /** 🧵 …and how many of their clothes, if any. */
+  clothes?: number;
 }
 const nothing = (): Things => ({ ore: noOre(), held: [] });
-export const isNothing = ({ ore, held }: Things): boolean => oreTotal(ore) === 0 && held.length === 0;
-const together = (a: Things, b: Things): Things => ({ ore: moreOre(a.ore, b.ore), held: [...a.held, ...b.held] });
+export const isNothing = ({ ore, held, clothes = 0 }: Things): boolean => oreTotal(ore) === 0 && held.length === 0 && clothes === 0;
+const clothed = (clothes: number): Pick<Things, 'clothes'> => (clothes > 0 ? { clothes } : {});
+const together = (a: Things, b: Things): Things => ({ ore: moreOre(a.ore, b.ore), held: [...a.held, ...b.held], ...clothed((a.clothes ?? 0) + (b.clothes ?? 0)) });
 
 /** What the player has with them now. `arms`: those are with this tab of theirs (armsTab.ts). */
 export function carriedNow(arms = hasArms()): Things {
   const what = arms ? cargo(inArms()) : null;
-  return { ore: readPack(), held: what ? [what] : [] };
+  return { ore: readPack(), held: what ? [what] : [], ...clothed(closet().all.length) };
 }
 
 /** What stayed in this room, and how it comes back out of it. */
@@ -67,6 +71,8 @@ export interface Stayed extends Things {
   waits?: number;
   /** The pallet jack that they had, if it isn't on the list with that. */
   jack?: Carried;
+  /** 🧵 Which their clothes are on the list. */
+  dress?: readonly number[];
 }
 
 /** What the game knows of the room that they leave. */
@@ -87,8 +93,8 @@ export async function leaveThings(leaving: Leaving): Promise<Stayed> {
   const held = await leaveHeld(room, leaving);
   const put = await inTurn(() => leavePack(leaving.official ? null : leaving.find));
   told = cratesVisit();
-  if (put === 'coming') return { ...held, ...(await withPack(() => leaveOre(room))) };
-  return { ...held, ...(put !== null && put !== 'unsaved' && { ore: put.ore, crate: put.id }) };
+  const ore = put === 'coming' ? await withPack(() => leaveOre(room)) : put !== null && put !== 'unsaved' && { ore: put.ore, crate: put.id };
+  return { ...held, ...ore, ...(await withPack(() => leaveClothes(room))) };
 }
 
 async function leaveHeld(room: string, { find, around, official }: Leaving): Promise<Stayed> {
@@ -116,20 +122,27 @@ function leaveOre(room: string, now = Date.now()): Pick<Stayed, 'ore' | 'crate'>
   return moved ? { ore, crate: id } : { ore: noOre() };
 }
 
+/** 🧵 And all of their clothes go on the list, inside withPack. */
+function leaveClothes(room: string): Pick<Stayed, 'clothes' | 'dress'> {
+  const dress = leaveCloset(room);
+  return dress.length > 0 ? { clothes: dress.length, dress } : {};
+}
+
 /** The game starts in another room than the one that the player was in when they left off, because
  *  they want it to: all that they had with them stays in that. */
 export function leaveIn(room: string): Promise<Stayed> {
   return withPack(() => {
     const held = hasArms() ? inArms() : null;
     if (held && !cargo(held)) holdJack(null);
-    return { ...(cargo(held) ? putBy(room) : { room, ...nothing() }), ...leaveOre(room) };
+    return { ...(cargo(held) ? putBy(room) : { room, ...nothing() }), ...leaveOre(room), ...leaveClothes(room) };
   });
 }
 
 /** The trip came to nothing: the player is still in the room, or in it again, and has all of it
  *  back. */
-export async function takeAgain({ ore, crate, down, waits, jack }: Stayed, around: Around): Promise<void> {
+export async function takeAgain({ ore, crate, down, waits, jack, dress }: Stayed, around: Around): Promise<void> {
   told = cratesVisit();
+  if (dress) await withPack(() => fetchCloset(dress));
   if (crate !== undefined) await takeBack(crate, ore);
   if (waits !== undefined) await withPack(() => fetchLeft(waits));
   if (jack) {
@@ -153,10 +166,20 @@ export function fetchWaiting(n: number): Promise<NotFetched | null> {
   });
 }
 
-/** What was in their arms, and waits for them in this room. */
+/** 🧵 And all of their clothes that wait here are with them again, as many as they can have. Null once any are, or why not. */
+export function fetchClothes(): Promise<'clothes' | 'gone' | 'unsaved' | null> {
+  return withPack(() => {
+    const these = waitingHere().flatMap(({ n, worn }) => (worn === undefined ? [] : [n]));
+    if (these.length === 0) return 'gone';
+    if (closet().all.length >= MAX_CLOTHES) return 'clothes';
+    return fetchCloset(these) ? null : 'unsaved';
+  });
+}
+
+/** What was in their arms, and waits for them in this room, 🧵 and their clothes. */
 export const waitingHere = (): Waiting[] => waiting().filter(({ room }) => room === buildRoomId());
 
-const inArmsOf = ({ what }: Waiting): Things => ({ ore: noOre(), held: [cargo(what) ?? what] });
+const waits = ({ what, worn }: Waiting): Things => (worn === undefined ? { ore: noOre(), held: [cargo(what) ?? what] } : { ...nothing(), clothes: 1 });
 const inCrates = (of: readonly Crate[]): Things => of.filter(mayTakeBack).reduce((sum, { ore }) => together(sum, { ore, held: [] }), nothing());
 /** A crate that the player left something in, as their pack has it. */
 const asLeft = (id: string, { label, in: into, out }: CrateBook): Crate => ({ id, label, ...inCrate([{ in: into, out }]), stands: false });
@@ -168,7 +191,7 @@ export function leftElsewhere(): Map<string, Things> {
     if (room !== buildRoomId() && !isNothing(things)) all.set(room, together(all.get(room) ?? nothing(), things));
   };
   for (const [id, book] of cratedAll().crates) if (book.label.left) add(book.room, inCrates([asLeft(id, book)]));
-  for (const one of waiting()) add(one.room, inArmsOf(one));
+  for (const one of waiting()) add(one.room, waits(one));
   return all;
 }
 
@@ -184,6 +207,6 @@ export function tendLeft(): Things | null {
   }
   if (told === cratesVisit()) return null;
   told = cratesVisit();
-  const things = waitingHere().map(inArmsOf).reduce(together, inCrates(crates()));
+  const things = waitingHere().map(waits).reduce(together, inCrates(crates()));
   return isNothing(things) ? null : things;
 }

@@ -70,19 +70,20 @@ export interface HandedIn {
 const handed = ({ sig }: Ticket, guest: Named, at: number): Uint8Array => new TextEncoder().encode(JSON.stringify(['ssf-ticket-in:v1', sig, guest.key, guest.name, at]));
 
 const SAID_KEY = 'ssf-tickets-said';
-/** (Where the browser can keep nothing, for as long as the page is open.) */
+/** (Where the browser can keep nothing, for as long as the page is open. Another tab may be able to, so what is kept counts as well.) */
 let unkept: HandedIn[] = [];
 function saidSince(from: number): HandedIn[] {
-  let all: unknown = unkept;
-  if (unkept.length === 0) {
-    try {
-      all = JSON.parse(storageOf().getItem(SAID_KEY) ?? '[]');
-    } catch { /* as if there was none */ }
+  let kept: unknown = [];
+  try {
+    kept = JSON.parse(storageOf().getItem(SAID_KEY) ?? '[]');
+  } catch { /* as if there was none */ }
+  const all = new Map<string, HandedIn>();
+  for (const { is, times } of [...handedInAll(kept), ...handedInAll(unkept)]) {
+    const before = all.get(JSON.stringify(is))?.times ?? [];
+    const late = times.filter(([at, sig]) => at > from && !before.some(([then, other]) => then === at && other === sig));
+    if (before.length + late.length > 0) all.set(JSON.stringify(is), { is, times: [...before, ...late].sort(([a], [b]) => a - b) });
   }
-  return handedInAll(all).flatMap(({ is, times }) => {
-    const late = times.filter(([at]) => at > from);
-    return late.length > 0 ? [{ is, times: late }] : [];
-  });
+  return [...all.values()];
 }
 /** As long as one is, as it is written down. (Anybody in the room can say anything here, and what was heard is remembered for a while.) */
 const SIGNATURE = /^[\w-]{86}$/;

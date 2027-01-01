@@ -63,6 +63,11 @@ it('tells what stays behind, before and after, and where it is', () => {
   expect([waitsThere(ice, 'Spa'), waitsThere(both, '')]).toEqual(['12 ice waits for you in Spa.', '3 iron ore, 12 ice and an armchair wait for you in a module without a name.']);
   expect([waitsHere(ice), waitsHere(both)]).toEqual([
     'You left 12 ice here. Take it back on the PACK page of your phone.', 'You left 3 iron ore, 12 ice and an armchair here. Take them back on the PACK page of your phone.']);
+  // 🧵 Their clothes are always more than one, in words.
+  const [clothes, all] = [{ ...none, clothes: 1 }, { ...both, clothes: 3 }];
+  expect([staysHere(clothes), staysHere(all), staysThere(clothes, 'Spa'), stayedThere(clothes, 'Spa'), waitsThere(clothes, 'Spa'), waitsHere(clothes)]).toEqual([
+    'Your clothes stay here until you come back.', '3 iron ore, 12 ice, an armchair and your clothes stay here until you come back.', 'Your clothes stay in Spa until you are there again.',
+    'Your clothes stayed in Spa until you are there again.', 'Your clothes wait for you in Spa.', 'You left your clothes here. Take them back on the PACK page of your phone.']);
 });
 
 describe('what the owner of a vat asks for a clone', () => {

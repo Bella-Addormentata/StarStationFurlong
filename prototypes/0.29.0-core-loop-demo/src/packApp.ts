@@ -24,7 +24,7 @@ import { JACK } from './arms';
 import type { Held } from './arms';
 import { staysWords, wasWithThem, withThem } from './armsBar';
 import { waitsThere } from './cloneTrip';
-import { CRATE_LIMIT, isCan, isCrate, isLeftBy, isPlane, isSack, isShared, isShelf, mayOpen, nameOf } from './crates';
+import { CRATE_LIMIT, boxOf, isCan, isCrate, isLeftBy, isPlane, isSack, isShared, isShelf, mayOpen, nameOf } from './crates';
 import type { Crate, Named } from './crates';
 import { allowanceOf } from './companyStores';
 import { cardsPart, type OwnCard } from './cardPanel';
@@ -49,11 +49,11 @@ import { CAN_HOLDS, contentsOf, fluidsIn, fullness, goodsList } from './gasCan';
 import { anyMaterials } from './moduleBuild';
 import { escapeHtml as esc } from './htmlEscape';
 import { getIdentityPub } from './keypair';
-import { fetchWaiting, leftElsewhere, waitingHere } from './leftBehind';
+import { fetchClothes, fetchWaiting, leftElsewhere, waitingHere } from './leftBehind';
 import { PANEL_BAD, panelBar, panelButton, panelChip, panelChips, panelLine, panelTitle, showLive } from './machinePanel';
 import { isMade, listed, noOre, oreList, oreName, oreTotal, printsIn, rollsIn, spoolsIn, upper, kindsIn, type MadeKind } from './ore';
 import type { OreCount, OreKind } from './ore';
-import { PACK_LIMIT, inArms, packRoom, readPack } from './orePack';
+import { MAX_CLOTHES, PACK_LIMIT, inArms, packRoom, readPack } from './orePack';
 import type { Waiting } from './orePack';
 import { faxesHere } from './faxHere';
 import { faxesPart } from './faxPanel';
@@ -75,7 +75,7 @@ import { HUNG, hangRefusal, postersPart, type OwnPosters } from './posterPanel';
 import { sheetImage } from './posterPaint';
 import { hangAgain, hangUp, ownPosters, takenDown } from './postersHere';
 import { PAPER, isBook, isPages, type BookKind, type PageKind } from './bookKinds';
-import { aboutWords, beenWords, farWords, isSingle, nameOfSingle, printIn, sheetIn, unsignedWords, type Book, type Sheet } from './books';
+import { aboutWords, beenWords, farWords, isSingle, nameOfSingle, plainTitle, printIn, sheetIn, unsignedWords, type Book, type Sheet } from './books';
 import { hasRead, twiceAt } from './booksRead';
 import { coverImage } from './coverPaint';
 import { isSignedBook } from './storiesHere';
@@ -135,8 +135,8 @@ export interface PackPage {
   earned: Crate;
   /** 🏷️ What others paid them here for goods out of their crates, and have not taken yet. */
   paid: Cargo;
-  /** 🧬 What they had in their arms as they beamed out of here, and what waits for them in other
-   *  rooms, in words. */
+  /** 🧬 What they had in their arms as they beamed out of here, 🧵 and their clothes, and what waits
+   *  for them in other rooms, in words. */
   waits: readonly Waiting[];
   elsewhere: readonly string[];
   /** 🧵 Their clothes, and the one that is in their arms in its box. */
@@ -251,6 +251,16 @@ const waitCard = ({ n, what }: Waiting, { arms }: PackPage): string => box('<b>Y
   panelLine(wasWithThem(what), 'color:#e0e2ee;'),
   arms ? panelLine(staysWords(arms.kind !== JACK ? 'full' : arms.load ? 'loaded' : 'second'), PANEL_BAD) : panelButton('TAKE IT BACK', `wait:${n}`),
 ]);
+/** 🧵 …and their clothes, all of them together. */
+function clothesCard({ waits, clothes: all }: PackPage): string {
+  const names = (had: boolean): string[] => waits.filter(({ worn }) => worn === had).map(({ what }) => esc((what.crate && boxOf(what.crate)?.garment?.cut.name) ?? 'something'));
+  const on = names(true);
+  const here = [...on, ...names(false)];
+  return here.length === 0 ? '' : box('<b>YOU LEFT YOUR CLOTHES HERE</b>', [
+    panelLine(`🧵 ${upper(listed(here))}.${on.length > 0 ? ` You had ${listed(on)} on.` : ''}`, 'color:#e0e2ee; overflow-wrap:anywhere;'),
+    all.length < MAX_CLOTHES ? panelButton(here.length > 1 ? 'TAKE THEM BACK' : 'TAKE IT BACK', 'dress') : panelLine(notOnWords('clothes'), PANEL_BAD),
+  ]);
+}
 
 /** 🧵 Which of their yarn is in their fox's paws. (It has room for that with nothing in its arms.) */
 function yarnPart({ pack, paws, arms }: PackPage): string {
@@ -360,7 +370,8 @@ export function packPageHtml(page: PackPage): string {
     faxesPart(page.faxes, me),
     held > 0 ? '' : panelLine(`It is empty. Ore is dug ${whereToDig()}.`),
     ...left.map((crate) => leftCard(crate, page)),
-    ...page.waits.map((one) => waitCard(one, page)),
+    ...page.waits.filter(({ worn }) => worn === undefined).map((one) => waitCard(one, page)),
+    clothesCard(page),
     ...page.elsewhere.map((words) => panelLine(`🧬 ${esc(words)}`)),
     givePart(page),
     page.noMat ? panelLine(page.noMat, PANEL_BAD) : '',
@@ -492,7 +503,7 @@ function letters(people: readonly Named[]): OwnLetter[] {
 function planes(): OwnPages {
   const called = (kind: PageKind): string => {
     const print = printIn(kind);
-    return print && isSingle(print) ? nameOfSingle(print) : '';
+    return !print ? '' : isSingle(print) ? nameOfSingle(print) : print.title || plainTitle(print);
   };
   return { all: foldable().map((kind) => ({ kind, title: called(kind) })), picks: folds, refused: notThrown };
 }
@@ -614,6 +625,10 @@ async function press(what: string): Promise<void> {
   }
   else if (what === 'bare' || verb === 'wear') {
     const why = what === 'wear:hand' ? await putOnFromHand() : await change(what === 'bare' ? null : of) ? null : 'unsaved';
+    if (why) refused = notOnWords(why);
+  }
+  else if (what === 'dress') {
+    const why = await fetchClothes();
     if (why) refused = notOnWords(why);
   }
   else if (verb === 'box') {

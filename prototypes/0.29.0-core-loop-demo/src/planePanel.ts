@@ -8,7 +8,7 @@ import { PAPER, type PageKind } from './bookKinds';
 import { outRefusal } from './cratePanel';
 import { escapeHtml as esc } from './htmlEscape';
 import { PANEL_BAD, panelChip, panelChips, panelLine } from './machinePanel';
-import { MOST_PLANES } from './planes';
+import { MANY_PLANES } from './planes';
 import type { NotThrown } from './planesHere';
 
 export interface OwnPages {
@@ -20,7 +20,7 @@ export interface OwnPages {
   refused: string;
 }
 export const throwRefusal = (why: NotThrown): string => (why === 'gone' ? 'It is not in your pack any more.' : why === 'unsaved' ? 'This browser can keep nothing, so it stays in your pack.'
-  : why === 'heavy' ? 'The ship can carry nothing more, not even a sheet of paper.' : why === 'many' ? `${MOST_PLANES} paper planes lie on the floor here. Pick some of them up first.`
+  : why === 'heavy' ? 'The ship can carry nothing more, not even a sheet of paper.' : why === 'many' ? MANY_PLANES
     : why === 'no floor' ? 'There is no room for it to fly where your fox looks. Turn around.' : outRefusal(why, 'paper plane'));
 
 export function planePart({ all, picks, refused }: OwnPages): string {
