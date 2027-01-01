@@ -113,8 +113,8 @@ export interface CrateLabel {
   pile?: true;
   /** 🏷️ What a printed label says that its owner stuck on it (signsHere.ts). */
   tag?: TagWords;
-  /** ✈️ It is a paper plane, and was thrown from there. */
-  flew?: { x: number; z: number };
+  /** ✈️ It is a paper plane, and was thrown from there `to` where it came down. (It may lie somewhere else since.) */
+  flew?: { x: number; z: number; to: { x: number; z: number } };
 }
 
 /** 🧶 As many rolls lie in a pile. */
@@ -151,7 +151,7 @@ export interface Crate {
 export const isCrate = (id: string): boolean => id.startsWith('crate-');
 export const isCan = (id: string): boolean => id.startsWith('can-');
 export const isSack = (id: string): boolean => id.startsWith('sack-');
-/** …✈️ and is that one a paper plane, for whoever picks it up (planesHere.ts)? (An older version of the game takes it for any other sack, one that was put away.) */
+/** …✈️ and is that one a paper plane, for whoever picks it up (planesHere.ts)? (An older version of the game takes it for any other sack.) */
 export const isPlane = (id: string): boolean => id.startsWith('sack-plane_');
 export const isDrawer = (id: string): boolean => id.startsWith('drawer-');
 export const isTrunk = (id: string): boolean => id.startsWith('trunk-');
@@ -325,7 +325,11 @@ function asFare(value: unknown): CrateLabel['fare'] | null {
   return driver && isId(lift) && isId(at) ? { who: driver, lift, at, ...(rode === true && { rode }), ...(there === true && { there }) } : null;
 }
 
-/** ✈️ …and from where it was thrown, in any module that there can be. */
+/** ✈️ …and from where it was thrown to where, in any module that there can be. */
+function asFlew(value: unknown): CrateLabel['flew'] | null {
+  const to = (value as { to?: unknown } | null)?.to;
+  return isPlaceOnFloor(value) && isPlaceOnFloor(to) ? { x: value.x, z: value.z, to: { x: to.x, z: to.z } } : null;
+}
 const isPlaceOnFloor = (value: unknown): value is { x: number; z: number } => [(value as { x?: unknown } | null)?.x, (value as { z?: unknown } | null)?.z].every((one) => Number.isFinite(one) && Math.abs(one as number) < 200);
 
 /** A crate's label out of a room's record, or null for anything else. */
@@ -333,11 +337,11 @@ export function asCrateLabel(value: unknown): CrateLabel | null {
   const { by, at, opens, berth, turn, to, pays, came, paid, left, co, holds, pile, fare, tag, flew } = (value ?? {}) as Partial<Record<keyof CrateLabel, unknown>>;
   const [owner, sent] = [calledUpTo(co === true ? MAX_COMPANY : MAX_NAME, by), asSent(to)];
   if (!owner || !isTime(at)) return null;
-  const [pay, brought, got, boxed, rides, says] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid), asHolds(holds), asFare(fare), asTagWords(tag)];
+  const [pay, brought, got, boxed, rides, says, thrown] = [sent && asOreCount(pays, CRATE_LIMIT), sent && asNamed(came), sent && asPaid(paid), asHolds(holds), asFare(fare), asTagWords(tag), asFlew(flew)];
   return {
     by: owner, at, opens: co === true ? [] : asOpens(opens), ...(isBerth(berth) && { berth }), ...(isTurn(turn) && { turn }),
     ...(sent && { to: sent }), ...(brought ? { came: brought } : pay && oreTotal(pay) > 0 && { pays: pay }), ...(got && { paid: got }), ...(left === true && { left }), ...(co === true && { co }),
-    ...(boxed && { holds: boxed }), ...(pile === true && { pile }), ...(rides && { fare: rides }), ...(says && { tag: says }), ...(isPlaceOnFloor(flew) && { flew: { x: flew.x, z: flew.z } }),
+    ...(boxed && { holds: boxed }), ...(pile === true && { pile }), ...(rides && { fare: rides }), ...(says && { tag: says }), ...(thrown && { flew: thrown }),
   };
 }
 

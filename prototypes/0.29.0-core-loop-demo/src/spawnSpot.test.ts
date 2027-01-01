@@ -18,6 +18,7 @@ import { bindFloorPlan } from './floorPlanDoc';
 import { FURNITURE, buildDeviceList } from './furniture';
 import type { FurnitureItem, FurnitureKind } from './furniture';
 import { OBSTACLES, rebuildObstacles } from './obstacles';
+import { fliesClear, solidAhead } from './planeBuild';
 import { rebakeWalkableGrid } from './pathfinding';
 import { rebuildSeats } from './seats';
 import { findSpawnSpot, spotAhead, spotAtHand, spotFacingPlayer, spotForRug, spotOnWall, type SpotWanted } from './spawnSpot';
@@ -277,13 +278,36 @@ it('✈️ and it flies through nothing, nor further than it can', () => {
   furnish(piece('box', 'lamp-table', 0, -1.5));
   drawn.set('box', cabinet(1.9));
   expect(at()!.z).toBeLessThan(-2);
+  // …also where its mesh isn't shown, as World does with all of them for who looks at the room from outside…
+  drawn.get('box')!.children[0].visible = false;
+  expect(at()!.z).toBeLessThan(-2);
+  // …or if it is as thin as the pole of a parasol, whichever part of the plane that would hit, also where one mesh has many of them…
+  for (const x of [0, 0.08, -0.2]) {
+    const pole = new THREE.CylinderGeometry(0.02, 0.02, 1.9, 6);
+    const many = new THREE.InstancedMesh(pole, new THREE.MeshBasicMaterial(), 2);
+    many.setMatrixAt(0, new THREE.Matrix4().makeScale(0, 0, 0));
+    many.setMatrixAt(1, new THREE.Matrix4().makeTranslation(x, 0.95, -1.5));
+    const one = new THREE.Mesh(pole, new THREE.MeshBasicMaterial());
+    one.position.set(x, 0.95, -1.5);
+    for (const thin of [one, many]) {
+      drawn.set('box', new THREE.Group().add(thin));
+      const to = at()!;
+      expect(to.z < -2 || Math.abs(to.x) > 0.2).toBe(true);
+      expect(fliesClear({ from: me, to: { x: 0, z: 2.8 } }, solidAhead(drawn.values(), me, 0))).toBe(false);
+    }
+  }
   // …but not if it is so low that it flies over it, or only there to be clicked, or hidden.
   const turned = cabinet(1.9);
-  turned.children[0].visible = false;
+  turned.visible = false;
   for (const other of [cabinet(0.5), cabinet(1.9, { colorWrite: false }), turned]) {
     drawn.set('box', other);
     expect(at()!.z).toBeGreaterThan(2);
   }
+  // (All of the floor around a pool is a deck that is a little higher.)
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(12, 0.16, 12), new THREE.MeshBasicMaterial());
+  deck.position.y = 0.08;
+  drawn.set('box', new THREE.Group().add(deck));
+  expect(at()!.z).toBeGreaterThan(2);
   drawn.clear();
   Object.assign(me, { x: 0, z: 0 });
 });

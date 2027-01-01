@@ -55,6 +55,7 @@ function follow(): void {
 }
 const planes = (): Crate[] => crates().filter(({ id, stands }) => stands && isPlane(id));
 const [HERE, THERE] = [{ x: -4, z: -4 }, { x: 1, z: 0 }];
+const FLEW = { ...HERE, to: THERE };
 const throws = (kind = SIGN, left = Infinity, now?: number) => throwPlane(kind, HERE, () => THERE, () => left, now);
 
 let doc: Y.Doc;
@@ -115,7 +116,7 @@ describe('in the air', () => {
   };
   it('each game shows it fly once: as it was thrown, and not again when the room is drawn anew', () => {
     const { piece, plane } = drawn();
-    const crate = (id: string, over: Partial<CrateLabel> = {}, ore: SomeOre = { [SIGN]: 1 }) => ({ id, label: { by: ann, at: Date.now(), opens: 'all', flew: HERE, ...over }, ore: { ...noOre(), ...ore }, owes: noOre(), stands: true }) as Crate;
+    const crate = (id: string, over: Partial<CrateLabel> = {}, ore: SomeOre = { [SIGN]: 1 }) => ({ id, label: { by: ann, at: Date.now(), opens: 'all', flew: FLEW, ...over }, ore: { ...noOre(), ...ore }, owes: noOre(), stands: true }) as Crate;
     const at = (of = plane) => [of.position.x, of.position.z].map((one) => Math.round(one * 100) / 100 + 0);
     const one = crate('sack-plane_a');
     showPlane(piece, one, 1_000);
@@ -148,6 +149,11 @@ describe('in the air', () => {
         expect([at(moved.plane), moved.plane.position.y]).toEqual([[0, 0], 0.03]);
       }
     }
+    // …and so it does for who hears of that and of the throw in one.
+    const late = drawn();
+    late.piece.position.x += 1;
+    showPlane(late.piece, crate('sack-plane_late'), 30_000);
+    expect([at(late.plane), late.plane.position.y, late.plane.rotation.y]).toEqual([[0, 0], 0.03, headingOf({ from: HERE, to: THERE })]);
     // One that has lain there for long, or that nobody says was thrown, lies there.
     for (const other of [crate('sack-plane_b', { at: Date.now() - 600_000 }), crate('sack-plane_c', { flew: undefined })]) {
       const { piece: here, plane: lies } = drawn();
@@ -190,8 +196,11 @@ describe('in a room', () => {
     expect([await throws(BOOK), await throws(), readPack()[SIGN]]).toEqual(['gone', null, 1]);
     const [{ id, label, ore }] = planes();
     expect([isSack(id), nameOf(id), /^sack-\w{1,16}$/.test(id), readAllFurniture().get(id), whoseWords({ id, label }), ore[SIGN]]).toEqual([true, 'paper plane', true, expect.objectContaining({ kind: 'paper-plane', ...THERE }), 'Ann\'s paper plane', 1]);
-    expect(label).toEqual({ by: ann, at: expect.any(Number), opens: 'all', flew: HERE });
-    for (const flew of [7, null, {}, { x: 1 }, { x: '1', z: 2 }, { x: Infinity, z: 0 }, { x: 1e6, z: 0 }]) expect(asCrateLabel({ ...label, flew })).toEqual({ by: ann, at: label.at, opens: 'all' });
+    expect(label).toEqual({ by: ann, at: expect.any(Number), opens: 'all', flew: FLEW });
+    // (Written down as a sack: an older version would take anything else out of a room again.)
+    expect(doc.getMap('furniture').get(id)).toMatchObject({ kind: 'gift-sack', ...THERE });
+    expect(asCrateLabel(label)).toEqual(label);
+    for (const flew of [7, null, {}, HERE, { ...FLEW, x: '1' }, { ...FLEW, x: Infinity }, { ...FLEW, to: { x: 1e6, z: 0 } }, { ...FLEW, to: null }, { to: THERE }]) expect(asCrateLabel({ ...label, flew })).toEqual({ by: ann, at: label.at, opens: 'all' });
   });
 
   it('a story on one page is one as well, and a longer one isn’t', () => {
@@ -254,7 +263,7 @@ describe('in a room', () => {
     deleteFurnitureItem(id);
     writeFurnitureItem({ id, kind: 'gift-sack', pos: THERE, rot: 0, movable: true });
     follow();
-    expect(planes().length).toBe(1);
+    expect([planes().length, readAllFurniture().get(id)!.kind]).toEqual([1, 'paper-plane']);
     const { player, arrives } = fox();
     play(bo, {});
     goToSack(id, player);
