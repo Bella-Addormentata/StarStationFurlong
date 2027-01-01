@@ -2,7 +2,7 @@
  * 📠 Faxes (faxHere.ts): which rooms have a number, that one comes out over there and is paid for once, whatever becomes of the line, who takes it, and what is said of all that
  * (faxPanel.ts).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 
 const me = vi.hoisted(() => ({ key: 'ann-key', name: 'Ann' }));
@@ -76,6 +76,8 @@ const visit = async ({ roomId, address }: GateRoom, change: (doc: Y.Doc) => bool
 const soon = (): Promise<void> => new Promise((go) => setTimeout(go, 0));
 
 beforeEach(() => {
+  // (A printer goes by the clock of the game that has it print, so that has to say the same as `NOW`, whatever day it is.)
+  vi.setSystemTime(NOW);
   full = false;
   stores.clear();
   rooms.clear();
@@ -99,6 +101,7 @@ beforeEach(() => {
   tendFaxes(NOW);
   furnish('home');
 });
+afterEach(() => { vi.useRealTimers(); });
 async function call(room = 'bar'): Promise<void> {
   callUp(room);
   await soon();

@@ -364,7 +364,7 @@ function buildGroup(): THREE.Group {
 
     // 🔗 #80: every known connection, not just the current room's: world.ts
     // draws those at level 3 already.
-    g.add(...atlasTubes(currentRoomId, poses, false).map(({ tube }) => tube));
+    for (const { tube } of atlasTubes(currentRoomId, poses, false)) g.add(tube);
     // 🪢 …the hoses along them all, and those that players in space suits fitted.
     doorHosesLook = new DoorHosesLook(doorHoses(currentRoomId, poses));
     g.add(doorHosesLook.group);
