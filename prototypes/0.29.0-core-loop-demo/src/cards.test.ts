@@ -68,6 +68,8 @@ describe('on the PACK page', () => {
     expect(says(own({ known: 'Ann <b>' }))).toContain('✓ One of your contacts. THROW IT AWAY');
     expect(says(own({ known: 'A<n>' }))).toContain('✓ One of your contacts, as A&lt;n&gt;.');
     expect(says(own({ namesake: true }))).toContain('Take care: the Ann &lt;b&gt; among your contacts has another key than this one. ADD');
+    // (One that only says it is theirs isn't.)
+    expect(says(own({ mine: true, genuine: false }))).toBe(' 📇 BUSINESS CARDS Ann &lt;b&gt; Baker &lt;i&gt; Deck 2 It isn’t signed with the key of Ann &lt;b&gt;, so it isn’t theirs. THROW IT AWAY ');
     expect([says(own({ genuine: false })).includes('ADD'), says(own({ genuine: false })).includes('THROW IT AWAY'), says(own({ mine: true })).includes('Your own, to give away.')]).toEqual([false, true, true]);
   });
   it('those first that are new to them', () => {

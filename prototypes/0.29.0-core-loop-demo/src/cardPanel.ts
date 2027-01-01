@@ -28,7 +28,8 @@ function row({ kind, card: { by, title, line }, copies, genuine, mine, known, na
   const name = esc(by.name);
   const words = [`<b>${name}</b>${copies > 1 ? ` · ${copies} CARDS` : ''}`, ...(title ? [esc(title)] : []), ...(line ? [esc(line)] : [])].map((text) => panelLine(text));
   const chips: string[] = [];
-  if (mine) words.push(panelLine('Your own, to give away.'));
+  // (One that only says it is theirs is a forged one, as any other.)
+  if (mine && genuine) words.push(panelLine('Your own, to give away.'));
   else {
     if (!genuine) words.push(panelLine(`It isn’t signed with the key of ${name}, so it isn’t theirs.`, PANEL_BAD));
     else if (known !== null) words.push(panelLine(`✓ One of your contacts${known === by.name ? '' : `, as ${esc(known)}`}.`, 'color:#2fe6a0;'));
@@ -44,6 +45,6 @@ function row({ kind, card: { by, title, line }, copies, genuine, mine, known, na
 export function cardsPart(all: readonly OwnCard[]): string {
   if (all.length === 0) return '';
   // (Those first that they can still do something with.)
-  const rank = ({ mine, known }: OwnCard): number => (mine ? 2 : known !== null ? 1 : 0);
+  const rank = ({ mine, genuine, known }: OwnCard): number => (mine && genuine ? 2 : known !== null ? 1 : 0);
   return panelTitle('📇 BUSINESS CARDS') + [...all].sort((a, b) => rank(a) - rank(b)).map(row).join('');
 }
