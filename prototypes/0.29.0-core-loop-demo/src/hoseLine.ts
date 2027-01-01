@@ -213,8 +213,8 @@ export function asHoseRecord(v: unknown): HoseRecord | null {
 
 /** What the rest of the station hears of those in a module's records: without whose they are, and those that were taken off last. `beside`: the names
  *  of the hoses along its tubes as they are now. That one of those isn't there comes before all that is over, so that it is never left out. */
-export function hoseNews(all: readonly HoseRecord[], beside?: ReadonlySet<string>): HoseWord[] {
-  const last = (one: HoseRecord): number => Number(isOff(one) && !(isBare(one) && (beside?.has(one.id) ?? true)));
+export function hoseNews(all: ReadonlyArray<HoseRecord | HoseWord>, beside?: ReadonlySet<string>): HoseWord[] {
+  const last = (one: HoseRecord | HoseWord): number => Number(isOff(one) && !(isBare(one) && (beside?.has(one.id) ?? true)));
   return [...all].sort((a, b) => last(a) - last(b) || b.at - a.at).slice(0, MOST).map((one): HoseWord => (isOff(one) ? one : { id: one.id, at: one.at, ends: one.ends, carries: one.carries, to: one.to }));
 }
 /** …as it is read. */
@@ -222,6 +222,17 @@ export const cleanHoses = (v: unknown): HoseWord[] => (Array.isArray(v) ? v.slic
 
 /** Is the one a later word than the other? (Of two at the same time every game takes the same.) */
 export const isLater = (a: HoseWord, b: HoseWord | undefined): boolean => !b || a.at > b.at || (a.at === b.at && JSON.stringify(a) > JSON.stringify(b));
+
+/** Of what two copies say of the hoses on a module: what the `newer` one of them has, which was made at `madeAt`, and whatever the older one has a later word
+ *  of, as somebody outside in a space suit may have worked at one that the newer one's game had not heard of. What only the older one has at all counts
+ *  where it is from after the newer one was made; or else it is long gone and forgotten. */
+export function laterHoses(newer: HoseWord[] | undefined, madeAt: number, older: HoseWord[] | undefined): HoseWord[] | undefined {
+  if (!newer || !older) return newer ?? older;
+  const last = new Map(newer.map((one) => [one.id, one]));
+  const more = older.filter((one) => (last.has(one.id) ? isLater(one, last.get(one.id)) : one.at > madeAt));
+  for (const one of more) if (isLater(one, last.get(one.id))) last.set(one.id, one);
+  return more.length > 0 ? hoseNews([...last.values()]) : newer;
+}
 
 /** Of all that is said of them, by however many, the last of each; and then only those that are on. Where two are on one port, that is the one
  *  that was fitted first. */

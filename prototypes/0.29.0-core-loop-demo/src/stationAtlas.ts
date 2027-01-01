@@ -43,7 +43,7 @@ import { SURFACES } from './hullSection';
 import { cleanPanels, type HullPanel } from './hullPanel';
 import { cleanTanks, type HullTank } from './hullTank';
 import { cleanNews, type BuildNews } from './moduleBuildNews';
-import { cleanHoses, type HoseWord } from './hoseLine';
+import { cleanHoses, laterHoses, type HoseWord } from './hoseLine';
 import { playersToTell } from './air';
 import { cleanWord, laterWord, type GasWord } from './gasWords';
 import { cleanPower, laterPower, type PowerNews } from './power';
@@ -797,14 +797,14 @@ export function noteHosesInAtlas(roomId: string, hoses: readonly HoseWord[]): vo
 }
 
 /**
- * ⚡🔋 What was heard of the modules' power, hydrogen and CO₂ in the rooms next door,
+ * ⚡🔋 What was heard of the modules' power, hydrogen and CO₂, 🪢 and of their hoses, in the rooms next door,
  * whose documents are kept loaded, or was just worked out here (main.ts
  * tendPower): our copies take each later word, and so does the shared atlas of
  * the room we are in, so it goes on to the rooms beyond it. It keeps its own
  * date (PowerNews.at, GasWord.at), and the rest of a copy stays as it is.
  * A module this list does not hold is not added.
  */
-export function notePowerInAtlas(heard: Readonly<Record<string, DatedNews>>): void {
+export function notePowerInAtlas(heard: Readonly<Record<string, DatedNews & Partial<Pick<AtlasEntry, 'lastSeen'>>>>): void {
   const atlas = readStoredAtlas();
   let news = false;
   for (const entry of Object.values(atlas)) {
@@ -1254,8 +1254,8 @@ export function withSharedAtlasOf(
           name: value.name || 'Module',
           doors,
           ...(gates ? { gates } : value.gatesUnknown === true ? { gatesUnknown: true as const } : {}),
+          // (🪢 And which of its hoses are open: pipes.ts.)
           ...laterWords(value),
-          ...hosesSpread(value.hoses),
           // (Which of those reach goes by where the modules stand, and how big they are.)
           ...(value.dims && { dims: value.dims }),
           ...cupolaSpread(value.cupola && cleanCupola(value.cupola)),
@@ -1276,11 +1276,9 @@ export function withSharedAtlasOf(
         const merged: AtlasEntry = {
           ...prior,
           doors: newer ? (whole ? withSeeds : { ...prior.doors, ...withSeeds }) : { ...doors, ...prior.doors },
-          // ⚡🔋 The later word on its power and its gases, whichever copy
-          // brings it.
+          // ⚡🔋 The later word on its power and its gases, 🪢 and on each of its
+          // hoses, whichever copy brings it.
           ...laterWords(prior, value),
-          // 🪢 What of it hoses let through goes by these (pipes.ts).
-          ...hosesSpread(newer ? value.hoses ?? prior.hoses : prior.hoses ?? value.hoses),
           dims: newer ? value.dims ?? prior.dims : prior.dims ?? value.dims,
           ...cupolaSpread(newer ? (value.cupola && cleanCupola(value.cupola)) ?? prior.cupola : prior.cupola ?? (value.cupola && cleanCupola(value.cupola))),
           // (As new as what it took in: of several docs read one after
@@ -2194,11 +2192,24 @@ interface DatedWords {
   hydrogen?: unknown;
   co2?: unknown;
   rocks?: unknown;
+  /** 🪢 (Each of these has one of its own.) */
+  hoses?: unknown;
+  /** …and when that copy was made, here or in a shared atlas. */
+  lastSeen?: number;
+  updatedAt?: number;
 }
 
 /** …as much of it as makes sense. */
-type DatedNews = Pick<AtlasEntry, 'power' | 'hydrogen' | 'co2' | 'rocks'>;
+type DatedNews = Pick<AtlasEntry, 'power' | 'hydrogen' | 'co2' | 'rocks' | 'hoses'>;
 const GASES = ['hydrogen', 'co2'] as const;
+
+const madeAt = ({ updatedAt, lastSeen = 0 }: DatedWords): number => updatedAt ?? lastSeen;
+/** 🪢 Of what two copies of a module say of the hoses on it, the later, hose by hose (hoseLine.ts laterHoses): nothing where neither copy knows. */
+function hosesOf(ours: DatedWords = {}, theirs: DatedWords = {}): HoseWord[] | undefined {
+  const [a, b] = [ours, theirs].map(({ hoses }) => (hoses === undefined ? undefined : cleanHoses(hoses)));
+  const [ourTime, theirTime] = [madeAt(ours), madeAt(theirs)];
+  return ourTime >= theirTime ? laterHoses(a, ourTime, b) : laterHoses(b, theirTime, a);
+}
 
 /** ⚡🔋⛏️ Of what one or two copies of a module say of its power, of each of its gases,
  *  and of whether it is parked among the rocks, the later that makes sense, `ours` where neither is; nothing where
@@ -2213,6 +2224,8 @@ function laterWords(ours: DatedWords | undefined, theirs?: DatedWords): DatedNew
   }
   const rocks = laterWord(heardRocks(ours?.rocks), heardRocks(theirs?.rocks));
   if (rocks) words.rocks = rocks;
+  const hoses = hosesOf(ours, theirs);
+  if (hoses) words.hoses = hoses;
   return words;
 }
 
@@ -2231,6 +2244,11 @@ function takeLaterWords(entry: AtlasEntry, theirs: DatedWords | undefined): bool
   const rocks = heardRocks(theirs?.rocks);
   if (laterWord(entry.rocks, rocks) !== entry.rocks) {
     entry.rocks = rocks;
+    took = true;
+  }
+  const hoses = hosesOf(entry, theirs);
+  if (hoses && JSON.stringify(hoses) !== JSON.stringify(entry.hoses)) {
+    entry.hoses = hoses;
     took = true;
   }
   return took;
@@ -2454,7 +2472,6 @@ function pullSharedAtlas(): void {
         ? {
           ...outsideSpread({ tanks: later(value.tanks, prior?.tanks), panels: later(value.panels, prior?.panels) }),
           ...buildsSpread(later(value.builds, prior?.builds)),
-          ...hosesSpread(later(value.hoses, prior?.hoses)),
           ...laterWords(prior, value),
         }
         : {}),
@@ -2644,8 +2661,9 @@ export function pushAtlasToDoc(): void {
         // them where that is as new as ours.
         ...outsideSpread(!isOwn && knownAsNew ? { ...outsideSpread(entry), ...outsideSpread(known) } : entry),
         ...buildsSpread(!isOwn && knownAsNew ? known!.builds ?? entry.builds : entry.builds),
-        ...hosesSpread(!isOwn && knownAsNew ? known!.hoses ?? entry.hoses : entry.hoses),
         ...laterWords(entry, known ?? undefined),
+        // (🪢 In the room itself its own records are the last word on its hoses.)
+        ...(isOwn && entry.hoses ? hosesSpread(entry.hoses) : {}),
         // ⚓🚦 Gates travel with the layout, so a board or an arriving ship in
         // any room of the station knows every gate.
         ...(entry.gates ? { gates: entry.gates } : entry.gatesUnknown ? { gatesUnknown: true as const } : {}),

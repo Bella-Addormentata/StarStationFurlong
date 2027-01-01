@@ -8559,6 +8559,9 @@ ${err.toString()}`);
     { kind: "water", icon: "\u{1F4A7}", name: "water", color: 4169215 },
     { kind: "carbondioxide", icon: "\u{1F32B}\uFE0F", name: "CO\u2082", color: 13021951 }
   ];
+  var isOff = (word2) => "off" in word2;
+  var ALONG = "door-";
+  var isBare = (word2) => isOff(word2) && word2.id.startsWith(ALONG);
   var PORTS = 4;
   var MOST = 32;
   var FORGET_MS = 30 * 24 * 36e5;
@@ -8578,7 +8581,19 @@ ${err.toString()}`);
     const [a, b] = ends.map(asEnd);
     return a && b && a.room !== b.room ? { id: id2, at: at2, ends: [a, b], carries, to: to === 0 || to === 1 ? to : null } : null;
   }
+  function hoseNews(all2, beside2) {
+    const last2 = (one) => Number(isOff(one) && !(isBare(one) && (beside2?.has(one.id) ?? true)));
+    return [...all2].sort((a, b) => last2(a) - last2(b) || b.at - a.at).slice(0, MOST).map((one) => isOff(one) ? one : { id: one.id, at: one.at, ends: one.ends, carries: one.carries, to: one.to });
+  }
   var cleanHoses = (v) => Array.isArray(v) ? v.slice(0, MOST).flatMap((one) => asHoseWord(one) ?? []) : [];
+  var isLater = (a, b) => !b || a.at > b.at || a.at === b.at && JSON.stringify(a) > JSON.stringify(b);
+  function laterHoses(newer2, madeAt2, older2) {
+    if (!newer2 || !older2) return newer2 ?? older2;
+    const last2 = new Map(newer2.map((one) => [one.id, one]));
+    const more = older2.filter((one) => last2.has(one.id) ? isLater(one, last2.get(one.id)) : one.at > madeAt2);
+    for (const one of more) if (isLater(one, last2.get(one.id))) last2.set(one.id, one);
+    return more.length > 0 ? hoseNews([...last2.values()]) : newer2;
+  }
 
   // src/stationMachines.ts
   var JOBS = ["oxygen", "scrubs", "power"];
@@ -8985,8 +9000,8 @@ ${err.toString()}`);
             name: value.name || "Module",
             doors,
             ...gates ? { gates } : value.gatesUnknown === true ? { gatesUnknown: true } : {},
+            // (🪢 And which of its hoses are open: pipes.ts.)
             ...laterWords(value),
-            ...hosesSpread(value.hoses),
             // (Which of those reach goes by where the modules stand, and how big they are.)
             ...value.dims && { dims: value.dims },
             ...cupolaSpread(value.cupola && cleanCupola(value.cupola)),
@@ -9002,11 +9017,9 @@ ${err.toString()}`);
           const merged = {
             ...prior,
             doors: newer2 ? whole ? withSeeds : { ...prior.doors, ...withSeeds } : { ...doors, ...prior.doors },
-            // ⚡🔋 The later word on its power and its gases, whichever copy
-            // brings it.
+            // ⚡🔋 The later word on its power and its gases, 🪢 and on each of its
+            // hoses, whichever copy brings it.
             ...laterWords(prior, value),
-            // 🪢 What of it hoses let through goes by these (pipes.ts).
-            ...hosesSpread(newer2 ? value.hoses ?? prior.hoses : prior.hoses ?? value.hoses),
             dims: newer2 ? value.dims ?? prior.dims : prior.dims ?? value.dims,
             ...cupolaSpread(newer2 ? (value.cupola && cleanCupola(value.cupola)) ?? prior.cupola : prior.cupola ?? (value.cupola && cleanCupola(value.cupola))),
             // (As new as what it took in: of several docs read one after
@@ -9394,6 +9407,12 @@ ${err.toString()}`);
     return isGossipTime(at2) ? { site, at: at2 } : void 0;
   }
   var GASES = ["hydrogen", "co2"];
+  var madeAt = ({ updatedAt, lastSeen = 0 }) => updatedAt ?? lastSeen;
+  function hosesOf(ours = {}, theirs = {}) {
+    const [a, b] = [ours, theirs].map(({ hoses }) => hoses === void 0 ? void 0 : cleanHoses(hoses));
+    const [ourTime, theirTime] = [madeAt(ours), madeAt(theirs)];
+    return ourTime >= theirTime ? laterHoses(a, ourTime, b) : laterHoses(b, theirTime, a);
+  }
   function laterWords(ours, theirs) {
     const words = {};
     const power = laterPower(heardPower(ours?.power), heardPower(theirs?.power));
@@ -9404,6 +9423,8 @@ ${err.toString()}`);
     }
     const rocks = laterWord(heardRocks(ours?.rocks), heardRocks(theirs?.rocks));
     if (rocks) words.rocks = rocks;
+    const hoses = hosesOf(ours, theirs);
+    if (hoses) words.hoses = hoses;
     return words;
   }
   function takeLaterWords(entry, theirs) {
@@ -9419,6 +9440,11 @@ ${err.toString()}`);
     const rocks = heardRocks(theirs?.rocks);
     if (laterWord(entry.rocks, rocks) !== entry.rocks) {
       entry.rocks = rocks;
+      took = true;
+    }
+    const hoses = hosesOf(entry, theirs);
+    if (hoses && JSON.stringify(hoses) !== JSON.stringify(entry.hoses)) {
+      entry.hoses = hoses;
       took = true;
     }
     return took;
@@ -9519,7 +9545,6 @@ ${err.toString()}`);
         ...value.dismantledAt === void 0 ? {
           ...outsideSpread({ tanks: later3(value.tanks, prior?.tanks), panels: later3(value.panels, prior?.panels) }),
           ...buildsSpread(later3(value.builds, prior?.builds)),
-          ...hosesSpread(later3(value.hoses, prior?.hoses)),
           ...laterWords(prior, value)
         } : {},
         doors,
@@ -9640,8 +9665,9 @@ ${err.toString()}`);
           // them where that is as new as ours.
           ...outsideSpread(!isOwn && knownAsNew ? { ...outsideSpread(entry), ...outsideSpread(known4) } : entry),
           ...buildsSpread(!isOwn && knownAsNew ? known4.builds ?? entry.builds : entry.builds),
-          ...hosesSpread(!isOwn && knownAsNew ? known4.hoses ?? entry.hoses : entry.hoses),
           ...laterWords(entry, known4 ?? void 0),
+          // (🪢 In the room itself its own records are the last word on its hoses.)
+          ...isOwn && entry.hoses ? hosesSpread(entry.hoses) : {},
           // ⚓🚦 Gates travel with the layout, so a board or an arriving ship in
           // any room of the station knows every gate.
           ...entry.gates ? { gates: entry.gates } : entry.gatesUnknown ? { gatesUnknown: true } : {},
