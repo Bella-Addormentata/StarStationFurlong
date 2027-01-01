@@ -1,8 +1,8 @@
 /**
  * ✈️ Throwing a paper plane (planes.ts) in the room that the player is in. As far as the records go it is a sack with one page in it that is for everybody
  * (sacksHere.ts, crates.ts isPlane): a click on it has the fox go there and pick it up, and then it is gone. So a page is never lost, and it is there twice
- * only if two pick it up in the same moment, before either game heard of the other. Who plays an older version of the game sees none of them, but finds it
- * on the PACK page as a sack that was put away, and can put it out as one: then it is a sack for everybody, until somebody takes the page out.
+ * only if two pick it up in the same moment, before either game heard of the other. Who plays an older version of the game sees a sack for everybody in its
+ * place, and can open that (furnitureDoc.ts asWritten).
  *
  * Pinned by planes.test.ts.
  */
@@ -31,6 +31,6 @@ export const throwPlane = (kind: PageKind, from: { x: number; z: number }, find:
   const id = freeCrate('sack-plane_');
   const item = whereToStand(id, find);
   if (typeof item === 'string') return item;
-  const label: CrateLabel = { by: me(), at: now, opens: 'all', flew: { x: from.x, z: from.z } };
+  const label: CrateLabel = { by: me(), at: now, opens: 'all', flew: { x: from.x, z: from.z, to: { ...item.pos } } };
   return writeMove({ id, label }, 'in', { ...noOre(), [kind]: 1 }, { also: () => writeCrate(id, label, item) }) ? null : 'unsaved';
 });

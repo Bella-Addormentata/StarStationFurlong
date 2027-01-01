@@ -21,6 +21,7 @@
 
 import * as Y from 'yjs';
 import { clonesCost } from './cloneCost';
+import { isPlane } from './crates';
 import { placeNow, withMeasure } from './floorPlanDoc';
 import { DEFAULT_LOBBY_FURNITURE, FURNITURE_DEFS } from './furniture';
 import type { FurnitureItem, FurnitureKind, Rot } from './furniture';
@@ -183,6 +184,12 @@ const MOVABLE_KIND_OVERRIDE: Partial<Record<FurnitureKind, boolean>> = {
   'wall-computer': true,
 };
 
+/** ✈️ A paper plane (planesHere.ts) is written down as the sack that it is as far as the records go, and its id says the
+ *  rest. An older version of the game doesn't know its kind: it would take every one out of the room again that nobody
+ *  signed (roomChangesDoc.ts), for everybody. */
+const asWritten = (kind: FurnitureKind): FurnitureKind => (kind === 'paper-plane' ? 'gift-sack' : kind);
+const asItIs = (id: string, piece: FurnitureRecord): FurnitureRecord => (piece.kind === 'gift-sack' && isPlane(id) ? { ...piece, kind: 'paper-plane' } : piece);
+
 /** Snapshot the whole layout as id → validated record (malformed entries are
  *  skipped, not fatal — a bad peer write degrades to "that item is absent").
  *  🏬 A crate in a rack is where that is, and says `bay` only if there is one. */
@@ -191,7 +198,7 @@ export const readAllFurniture = (): Map<string, FurnitureRecord> => (docAlive() 
 /** The same of any room's doc. */
 export function layoutIn(doc: Y.Doc): Map<string, FurnitureRecord> {
   const out = new Map<string, FurnitureRecord>();
-  for (const [id, value] of doc.getMap('furniture').entries()) if (isFurnitureRecord(value)) out.set(id, pieceOf(doc, value));
+  for (const [id, value] of doc.getMap('furniture').entries()) if (isFurnitureRecord(value)) out.set(id, asItIs(id, pieceOf(doc, value)));
   settleBays(out);
   return out;
 }
@@ -208,7 +215,7 @@ export function pieceOf(doc: Y.Doc, value: FurnitureRecord): FurnitureRecord {
  *  is where it was put down, whatever became of the rack that it says.) */
 export function placedFurnitureIn(doc: Y.Doc, id: string): FurnitureRecord | null {
   const value = doc.getMap('furniture').get(id);
-  return isFurnitureRecord(value) ? placeNow(doc, value, pieceNow) : null;
+  return isFurnitureRecord(value) ? asItIs(id, placeNow(doc, value, pieceNow)) : null;
 }
 
 /** Is there such a piece in this room? (Without going through all that there is.) */
@@ -221,7 +228,7 @@ export function furnitureDocSize(): number {
 
 function toRecord(item: FurnitureItem): FurnitureRecord {
   const rec: FurnitureRecord = {
-    kind: item.kind, x: item.pos.x, z: item.pos.z, rot: item.rot, movable: item.movable,
+    kind: asWritten(item.kind), x: item.pos.x, z: item.pos.z, rot: item.rot, movable: item.movable,
   };
   if (item.mountParent !== undefined) rec.mountParent = item.mountParent;
   if (item.bay !== undefined) rec.bay = item.bay;

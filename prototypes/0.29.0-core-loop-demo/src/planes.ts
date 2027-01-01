@@ -33,7 +33,8 @@ export const secondsOf = (way: Way): number => 0.9 + farOf(way) / 4;
 /** Which way it points, as it lies there, too. */
 export const headingOf = ({ from, to }: Way): number => Math.atan2(to.x - from.x, to.z - from.z);
 
-const heightAt = (part: number): number => {
+/** How high it is when it has flown that part of its way, m. */
+export const heightAt = (part: number): number => {
   const down = Math.min(1, part / TOUCHES);
   // (Flat at the end: it lands on its belly.)
   return FLOOR + (PAW - FLOOR) * (1 - down * down * (3 - 2 * down)) + RISE * Math.sin(Math.PI * down) * (1 - down);

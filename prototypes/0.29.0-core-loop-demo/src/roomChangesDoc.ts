@@ -39,7 +39,7 @@ export const CHANGES_MAP = 'changes';
 
 /** What anybody may put into a room, or take out of it, by rules of its own. (The place for a vat is there for as long
  *  as the job is that it was kept for: moduleBuildDoc.ts.) */
-const FREE: ReadonlySet<FurnitureKind> = new Set(['cargo-crate', 'gift-sack', 'paper-plane', 'gas-can', 'swap-mat', 'pallet-jack', 'vat-site']);
+const FREE: ReadonlySet<FurnitureKind> = new Set(['cargo-crate', 'gift-sack', 'gas-can', 'swap-mat', 'pallet-jack', 'vat-site']);
 
 /** Somebody who may build there has been in the room for so long before the list begins. */
 export const BEGINS_AFTER = 15_000;
