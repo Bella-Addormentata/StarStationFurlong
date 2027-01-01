@@ -394,6 +394,32 @@ describe('the station', () => {
     expect([fuel(), line.wanted]).toEqual([was, []]);
   });
 
+  it('🪢 gets to a module whichever way hoses go there still, also where only the modules know of each other', async () => {
+    for (const id of ['gate', 'attic', 'depot']) moduleOf(ann, id, 2, 150);
+    moduleOf(ann, 'cellar', 9, 700);
+    const none = bareDoor('gate', 'attic', 5);
+    const hose = { id: 'hose-1', at: 9, by: ann, ends: [{ room: 'gate', port: 0 }, { room: 'attic', port: 1 }], carries: 'all' } as const;
+    // The cellar is behind the attic, and behind the depot.
+    for (const [one, other] of [['gate', 'attic'], ['gate', 'depot'], ['attic', 'cellar'], ['depot', 'cellar']]) {
+      for (const [id, to] of [[one, other], [other, one]]) writeDoorRecordTo(docOf(id), `d:${to}`, buildDoorPairing(passTo(to), { farDoor: `d:${id}` }));
+    }
+    for (const id of ['cellar', 'attic', 'depot', 'gate']) look(id);
+    for (const id of ['gate', 'attic']) noteHoses(docOf(id), [none, { ...hose, to: 0 }]);
+    switchOn('gate', 'south');
+    goTo('ship');
+    passes = false;
+    writeFuelLevel(0, 300);
+    line.mute.add('cellar');
+    dock(500);
+    await seconds(8);
+    const was = fuel();
+    expect([was < 300, line.wanted[0].roomId]).toEqual([true, 'cellar']);
+    noteHoses(docOf('attic'), [{ ...hose, at: 10, to: null }]);
+    line.mute.clear();
+    await seconds(5);
+    expect([fuel(), line.wanted]).toEqual([300, []]);
+  });
+
   it('is done with where none of its modules has any, though some don’t answer', async () => {
     moduleOf(ann, 'gate', 1);
     look('gate');

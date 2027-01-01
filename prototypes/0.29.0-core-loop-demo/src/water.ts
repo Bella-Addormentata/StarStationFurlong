@@ -213,6 +213,18 @@ const isIce = (v: unknown): v is number => typeof v === 'number' && Number.isInt
 export const isTally = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 export const isWhen = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 
+/** …whose water was taken out: of what somebody sent, no more is looked at than there can be. */
+function cleanLent(v: object): Record<string, number> {
+  const all: Array<[string, number]> = [];
+  let looked = 0;
+  for (const from in v) {
+    if (++looked > MAX_LENT) break;
+    const units = (v as Record<string, unknown>)[from];
+    if (from.length <= 128 && isTally(units) && units > 0) all.push([from, units]);
+  }
+  return Object.fromEntries(all);
+}
+
 /** A module's word on its water as read off the wire, or undefined if it makes
  *  no sense. */
 export function cleanWater(v: unknown): WaterNews | undefined {
@@ -222,7 +234,7 @@ export function cleanWater(v: unknown): WaterNews | undefined {
   return {
     brought,
     ...(isIce(owes) && owes > 0 && { owes }),
-    ...(typeof lent === 'object' && lent !== null && { lent: Object.fromEntries(Object.entries(lent).filter(([from, units]) => from.length <= 128 && isTally(units) && units > 0).slice(0, MAX_LENT)) }),
+    ...(typeof lent === 'object' && lent !== null && { lent: cleanLent(lent) }),
     ...(isIce(tanks) && tanks > 0 && { tanks }),
     pools: pools.slice(0, MAX_POOLS).flatMap((pool: Partial<PoolNews> | null): PoolNews[] => (
       pool && isIce(pool.needs) && isWhen(pool.at)
