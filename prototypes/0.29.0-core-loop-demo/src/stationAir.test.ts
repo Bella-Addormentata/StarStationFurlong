@@ -207,7 +207,7 @@ describe('🌫️ the CO₂ of a station or a ship', () => {
 
   it('goes into the tank as fast as the players aboard breathe it out, as far as there are scrubbers', () => {
     const atlas = atlasOf(room('hub', { scrubs: 4 }, {}, TANK));
-    expect(at(atlas, 'hub', 3).air!.co2).toEqual({ tanks: [{ roomId: 'hub', hold: 48_000 }], held: 0, hold: 48_000, scrubs: 4, rate: 3000 });
+    expect(at(atlas, 'hub', 3).air!.co2).toEqual({ rooms: ['hub'], tanks: [{ roomId: 'hub', hold: 48_000 }], held: 0, hold: 48_000, scrubs: 4, rate: 3000 });
     expect(at(atlas, 'hub', 9).air!.co2).toMatchObject({ scrubs: 4, rate: 4000 });
     // What the module comes with, and plants, put none in.
     expect(at(atlasOf(room('hub', { builtIn: 2, plants: 3, scrubs: 3, oxygen: 3 }, {}, TANK)), 'hub', 2).air!.co2).toMatchObject({ scrubs: 0, rate: 0 });
@@ -234,7 +234,7 @@ describe('🌫️ the CO₂ of a station or a ship', () => {
 
   it('has nothing left of a tank that was taken off, and that is told', () => {
     const off = withWord(room('hub', { scrubs: 4 }), word(9000, 1000));
-    expect(at(atlasOf(off), 'hub', 1).air!.co2).toEqual({ tanks: [{ roomId: 'hub', hold: 0, word: word(9000, 1000) }], held: 0, hold: 0, scrubs: 4, rate: 0 });
+    expect(at(atlasOf(off), 'hub', 1).air!.co2).toEqual({ rooms: ['hub'], tanks: [{ roomId: 'hub', hold: 0, word: word(9000, 1000) }], held: 0, hold: 0, scrubs: 4, rate: 0 });
     expect(at(atlasOf(withWord(off, word(0, 0, 0))), 'hub', 1).air).not.toHaveProperty('co2');
     // (Of a module that has said nothing of itself nothing is known.)
     expect(at(atlasOf(room('hub', null, { n: to('lab', 's') }), withWord(unheard(room('lab', null, { s: to('hub', 'n') })), word(9000))), 'hub', 1).air).not.toHaveProperty('co2');

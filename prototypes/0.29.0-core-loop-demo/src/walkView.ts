@@ -127,6 +127,7 @@ export class WalkView implements OwnShot {
     this.fox.masterGroup.visible = !this.inside && !this.desk;
     this.planet.rotation.y = this.clock * 0.004;
     tendHatchesOutside(this.station.group);
+    this.station.tick();
     this.look(walk, dt);
     this.others = this.people();
     this.tie('', walk.line, walk.at, walk, dt);

@@ -61,6 +61,9 @@ export function asFitted(v: unknown, steps: Needs): number[] {
   return [...new Set(v.filter((no): no is number => Number.isInteger(no) && no >= 0 && no < length))].sort((a, b) => a - b);
 }
 
+/** Did players fit every part of it, and robots none? */
+export const isAllByHand = ({ steps, fitted = [] }: { steps: Needs; fitted?: readonly number[] }): boolean => fitted.length > 0 && fitted.length >= unitsOfSteps(steps).length;
+
 /** The robot work that these save, ms. */
 export const fittedMs = (steps: Needs, fitted: readonly number[]): number => fitted.reduce((sum, no) => sum + (unitsOfSteps(steps)[no]?.ms ?? 0), 0);
 

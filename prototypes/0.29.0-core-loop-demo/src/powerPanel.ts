@@ -107,12 +107,16 @@ export interface ScreenLine {
   hydrogen?: string;
 }
 
+/** All that there is to use: what is made, what comes over the docks, and what the fuel cells give, 🪢 those
+ *  among them that run on tanks that no hose goes to from here. */
+export const gridHas = ({ make, comes, hydrogen, apart = [] }: GridPower): number =>
+  make + Math.max(0, comes) + [hydrogen, ...apart].reduce((sum, one) => sum + (one?.gives ?? 0), 0);
+
 export function screenPower(grid: GridPower | null, low: boolean): ScreenLine | undefined {
   if (!grid) return undefined;
   const percent = grid.hydrogen && hydrogenSays(grid.hydrogen, grid.short).percent;
-  const got = grid.make + Math.max(0, grid.comes) + (grid.hydrogen?.gives ?? 0);
   return {
-    low, text: low ? `${kw(grid.short)} MORE NEEDED` : `${kw(grid.use)} OF ${kw(got)}`,
+    low, text: low ? `${kw(grid.short)} MORE NEEDED` : `${kw(grid.use)} OF ${kw(gridHas(grid))}`,
     ...(typeof percent === 'number' && { hydrogen: `HYDROGEN ${percent}%` }),
   };
 }

@@ -112,7 +112,11 @@ import {
 } from "./doorPolicy";
 import { shoreText } from "./powerPanel";
 import { showLive, type LivePanel } from "./machinePanel";
+import { bareDoor } from "./hoseLine";
+import { noteHoses } from "./hosesDoc";
 import type { Beyond } from "./hoseUI";
+import { unpiped } from "./pipes";
+import { isAllByHand } from "./buildUnits";
 import { gridHere } from "./powerState";
 import { ASK_ACT_ANSWER, ASK_ACT_WORDS, answerDockAsk, askRows, readDockAsks, type AskAct } from "./dockAsks";
 import type { GateAsked, GateToAsk } from "./gateAsk";
@@ -179,6 +183,7 @@ import { onSizePress, paintSize, sizeControl } from "./sizeControl";
 import { poseFootprint, roomViewHeight } from "./isoSurroundings";
 import { keepMint, keptMint } from "./mintedModules";
 import {
+  buildDoc,
   buildSettled,
   buildsOff,
   builtModules,
@@ -3305,6 +3310,9 @@ export class DoorDockingPortSystem {
         // ⚓ A dock is stamped when it is made, after this port's last undock.
         dockedAt: pairing.transient ? stampAfter(port.kind === "undocked" ? port.memory.undockedAt : undefined) : undefined,
       });
+      // 🪢 The robots run a hose along its tube as they build it. Players who did all of it by
+      // hand have yet to fit one outside (hoseOutside.ts).
+      if (!pairing.transient && isAllByHand(build)) noteHoses(buildDoc(), [bareDoor(this.roomNow(), roomId, Date.now())]);
       finishModuleBuild(jobIdOf(build));
     });
     console.log(`🏗️ ${name} is built and joined to ${doorId}.`);
@@ -4493,7 +4501,10 @@ export class DoorDockingPortSystem {
     const address = record.connectedRoomAddress;
     const [here, roomId] = [this.roomNow(), address ? roomIdFromSeed(address) : ""];
     if (!roomId || roomId === here) return null;
-    return { roomId, address, name: this.partnerLabel(roomId), joined: atlasComponent(readAtlas(), here).has(roomId) };
+    const atlas = readAtlas();
+    const joined = atlasComponent(atlas, here).has(roomId);
+    const lacking = joined ? unpiped(atlas, here).find(({ room, lacks }) => room === roomId && lacks.includes("fuel")) : undefined;
+    return { roomId, address, name: this.partnerLabel(roomId), joined, ...(lacking && { noHose: lacking.shut.includes("fuel") ? "shut" as const : "none" as const }) };
   }
 
   /** ⚓ The DOCK row at the top of the pane (see its markup). */

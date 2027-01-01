@@ -13,7 +13,7 @@
  */
 
 import * as THREE from 'three';
-import { unitsOfSteps, type BuildUnit } from './buildUnits';
+import { isAllByHand, unitsOfSteps, type BuildUnit } from './buildUnits';
 import { cargoList, unitsWords, type Cargo, type CargoKind } from './cargo';
 import { boxOf, mayOpen } from './crates';
 import { crateOf, crates } from './cratesDoc';
@@ -387,7 +387,7 @@ export class FitOutside {
 
   private onWords(site: Site, before: number): string {
     const { now, build: { record: { kind, name, steps } } } = site.look;
-    if (now.step >= steps.length) return `✅ That was the last part: ${name} is whole. ${site.room.tell ? `It is joined to its door as soon as somebody is in ${site.room.name || 'the room'} there.` : 'It is joined to its door now.'}`;
+    if (now.step >= steps.length) return `✅ That was the last part: ${name} is whole. ${site.room.tell ? `It is joined to its door as soon as somebody is in ${site.room.name || 'the room'} there.` : 'It is joined to its door now.'}${isAllByHand(site.look.build.record) ? ` 🪢 No robot ran a hose there: fit one between the two, or ${name} gets no water, fuel or CO₂.` : ''}`;
     if (now.step > before) return `✅ ${stepName(kind, before)} is done. Next: ${stepName(kind, now.step)}.`;
     return this.hands.length > 0 ? 'It is on. On to the next one.' : 'It is on. There are more in the airlock.';
   }

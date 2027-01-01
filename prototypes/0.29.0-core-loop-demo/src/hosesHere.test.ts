@@ -10,11 +10,11 @@ vi.mock('./armsTab', () => ({ hasArms: () => true }));
 import type { SomeCargo } from './cargo';
 import type { Named } from './crates';
 import { crateOf, crates, noteCrateCount, writeCrate } from './cratesDoc';
-import { buildDoorPairing } from './doorsDoc';
+import { buildDoorPairing, writeDoorRecordTo } from './doorsDoc';
 import { settleCrates } from './cratesHere';
 import { ann, beside, bo, build, docOf, enter, game, passTo, play, playTanks, rooms } from './gasCanTestKit';
-import { FORGET_MS, isOff, type Hose, type HoseEnd } from './hoseLine';
-import { hoseRecordsIn, hosesOn, noteHoses } from './hosesDoc';
+import { FORGET_MS, bareDoor, isOff, type Hose, type HoseEnd } from './hoseLine';
+import { hoseNewsIn, hoseRecordsIn, hosesOn, noteHoses } from './hosesDoc';
 import { agreeOn, fitHose, hosesToTake, mayEdit, setHose, settleHoses, takeHoseOff, type HoseRoom } from './hosesHere';
 import { hoseModules, isJoined, isOnBoth, keepsTo, spotsAt } from './hoseSpots';
 import { noOre } from './ore';
@@ -54,7 +54,7 @@ describe('fitting one', () => {
     expect(hosesToTake()).toEqual(['crate-a', 'crate-a']);
     const hose = await fit();
     expect([hosesIn('crate-a'), crateOf('crate-a')!.ore.beam, hose.by]).toEqual([1, 3, ann]);
-    const is = { ends: [A, B], carries: 'fuel', to: null };
+    const is = { ends: [A, B], carries: 'all', to: null };
     expect([on('shuttle'), on('ferry'), on('lock')]).toEqual([[is], [is], []]);
   });
   it('goes on a free port, for who may edit one of the two', async () => {
@@ -85,6 +85,23 @@ describe('fitting one', () => {
     play(bo);
     agreeOn({ room: 'shuttle', doc: other }, to('ferry'));
     expect(hosesOn('shuttle', other)).toHaveLength(1);
+  });
+  it('and so is that there is none yet along the tube between the two, but of no others', () => {
+    noteHoses(docOf('ferry'), [bareDoor('ferry', 'shuttle', T), bareDoor('ferry', 'lock', T)], T);
+    agreeOn(to('ferry'), to('shuttle'));
+    expect(hoseRecordsIn(docOf('shuttle'))).toEqual([bareDoor('shuttle', 'ferry', T)]);
+  });
+  it('of which the station hears however many went to others before', () => {
+    noteHoses(docOf('ferry'), [bareDoor('ferry', 'shuttle', T), ...Array.from({ length: 60 }, (_, i) => bareDoor('ferry', `was-${i}`, T + 1 + i))], T);
+    writeDoorRecordTo(docOf('ferry'), 'north', buildDoorPairing(passTo('shuttle'), { farDoor: 'south' }));
+    const news = hoseNewsIn(docOf('ferry'), 'ferry');
+    expect([news[0], news.length < 60]).toEqual([bareDoor('shuttle', 'ferry', T), true]);
+    // …more than are ever read, and that one the last of them.
+    const full = new Y.Doc();
+    for (let i = 0; i < 400; i++) full.getMap('hoses').set(bareDoor('ferry', `was-${i}`, 1).id, bareDoor('ferry', `was-${i}`, 1));
+    full.getMap('hoses').set(bareDoor('ferry', 'shuttle', T).id, bareDoor('ferry', 'shuttle', T));
+    writeDoorRecordTo(full, 'north', buildDoorPairing(passTo('shuttle'), { farDoor: 'south' }));
+    expect(hoseNewsIn(full, 'ferry')[0]).toEqual(bareDoor('shuttle', 'ferry', T));
   });
   it('counts what came out of the crate also where this game was cut off right after it was written down', async () => {
     const copy = new Y.Doc();
@@ -120,14 +137,18 @@ describe('its valves', () => {
     await setHose(hose, { to: 1 }, both(), T + 2);
     expect(await setHose(hose, { carries: 'fuel' }, both(), T + 3)).toBe('open');
   });
-  it('stay shut where the water is the same on both sides, and where another hose would bring it back', async () => {
+  it('open between modules that are joined for good as well, but not where another hose brings the fuel back', async () => {
     harvestIntoAtlas({ roomId: 'shuttle', name: 'shuttle', doors: [{ doorId: 'east', targetSeed: buildDoorPairing(passTo('ferry')).connectedRoomAddress }] });
     expect(isJoined('shuttle', 'ferry')).toBe(true);
     const hose = await fit();
     await setHose(hose, { carries: 'water' }, both(), T + 1);
-    expect(await setHose(hose, { to: 1 }, both(), T + 2)).toBe('shared');
-    await setHose(hose, { carries: 'fuel' }, both(), T + 3);
-    const second = await fit([{ room: 'ferry', port: 0 }, { room: 'shuttle', port: 0 }], [to('ferry'), to('shuttle')], T + 4);
+    const second = await fit([{ room: 'ferry', port: 0 }, { room: 'shuttle', port: 0 }], [to('ferry'), to('shuttle')], T + 2);
+    // (Water they have together then, whichever way the valves are.)
+    expect([await setHose(hose, { to: 1 }, both(), T + 2), await setHose(second, { to: 1 }, both(), T + 2)]).toEqual([null, null]);
+    for (const one of [hose, second]) {
+      await setHose(one, { to: null }, both(), T + 3);
+      await setHose(one, { carries: 'fuel' }, both(), T + 4);
+    }
     expect([await setHose(hose, { to: 1 }, both(), T + 5), await setHose(second, { to: 1 }, both(), T + 6), await setHose(second, { to: 0 }, both(), T + 7)]).toEqual([null, 'back', null]);
   });
   it('are where they were turned last, also by a clock that is behind', async () => {

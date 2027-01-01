@@ -61,7 +61,7 @@ export function powerNewsHere(said = 0): PowerNews {
     use, make, ...hydrogenGear(kinds), ...(shoreOff.length > 0 && { shoreOff }),
     air: airNews(readRoomDims(), kinds, racksHere(), playersHere(said)),
     ...(co2Tank > 0 && { co2Tank }),
-    ...((water.brought > 0 || water.pools.length > 0 || water.owes || water.tanks) && { water }),
+    ...((water.brought > 0 || water.pools.length > 0 || water.owes || water.lent || water.tanks) && { water }),
     ...(crated > 0 && { crated }),
     ...(vats > 0 && { vats }),
   };

@@ -44,6 +44,9 @@ export interface HoseState {
 /** What it says while it lies there: a button, for who may take something out of the tanks here. */
 export const hoseShutHtml = (name: string): string => panelButton(`🛢️ HOSE TO ${esc(name.toUpperCase())}`, 'open');
 
+/** …and where there is none to take. */
+export const noHoseHtml = (name: string, isShut = false): string => panelLine(isShut ? `🪢 The hose to ${esc(name)} is shut: its red wheel is outside.` : `🪢 No hose goes to ${esc(name)} yet: fit one outside, in a space suit.`);
+
 const count = (units: number): string => units.toLocaleString('en-US');
 
 const inEngines = (kind: Fluid): boolean => PROPELLANTS.some((one) => one === kind);
@@ -78,7 +81,7 @@ function whyLess({ here, there, joined }: HoseState & { there: TanksBeyond }): s
     packed.length > 0 ? `The tanks over there have no more room for ${listed(packed)}.` : '',
     stayWords(wanted),
     wanted.some(({ kind, out }) => kind === 'water' && out < 1) ? WATER_STAYS : '',
-    joined && full.some(({ kind }) => !inEngines(kind)) ? 'Water and CO₂ need no hose here: modules that are joined for good have them together.' : '',
+    joined && full.some(({ kind }) => !inEngines(kind)) ? 'Water and CO₂ are not for sending here: modules that are joined for good have them together, as far as a hose for them goes.' : '',
     there.shares && full.some(({ kind }) => !inEngines(kind) && of(kind)) ? 'The water and CO₂ over there are as somebody last saw them in that module. It has them together with others, where they may have changed since.' : '',
   ].filter(Boolean).join(' ');
 }
@@ -104,7 +107,7 @@ export function hoseHtml(state: HoseState): string {
   };
   return [
     panelTitle(`🛢️ HOSE TO ${esc(name.toUpperCase())}`),
-    panelLine('It fills the tanks on the other side out of this module’s. To get something from there, go over and use the hose at that door.'),
+    panelLine(`${joined ? '' : 'The hose of the docking port is on it already. '}It fills the tanks on the other side out of this module’s. To get something from there, go over and use the hose at that door.`),
     ...body(),
     said ? panelLine(esc(said.text), said.good ? PANEL_GOOD : PANEL_BAD) : '',
     panelChips([panelChip('PUT IT AWAY', 'shut')]),

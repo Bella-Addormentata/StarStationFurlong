@@ -15,7 +15,7 @@ import { crateOf, noteCrateCount, writeCrate } from './cratesDoc';
 import { buildDoorPairing } from './doorsDoc';
 import { ann, beside, bo, build, docOf, enter, passTo, play, playTanks } from './gasCanTestKit';
 import { HosesLook, partAt, type HosePart } from './hoseLook';
-import { tipOf, type HoseEnd, type HoseOn } from './hoseLine';
+import { bareDoor, tipOf, type HoseEnd, type HoseOn, type HoseWord } from './hoseLine';
 import { hosesOn } from './hosesDoc';
 import { HoseOutside, type HoseDeps, type HoseTarget, type Hoser } from './hoseOutside';
 import { farFromAll, hoseModules, spotsAt } from './hoseSpots';
@@ -75,10 +75,10 @@ beforeEach(() => {
   me = { at: { x: 0, y: 2, z: 9 }, yaw: 0, pitch: 0 };
   out = outside();
 });
-function station(): void {
-  const door = (doorId: string, to: string, farDoor: string) => ({ doorId, targetSeed: buildDoorPairing(passTo(to)).connectedRoomAddress, farDoor }) as never;
+function station(isShip = false, hoses: HoseWord[] = []): void {
+  const door = (doorId: string, to: string, farDoor: string) => ({ doorId, targetSeed: buildDoorPairing(passTo(to)).connectedRoomAddress, farDoor, ...(isShip && { transient: true }) }) as never;
   const dims = { cols: 1, rows: 1 };
-  harvestIntoAtlas({ roomId: 'lock', name: 'Lock', dims, doors: [door('east', 'ferry', 'west'), door('west', 'shuttle', 'east')] });
+  harvestIntoAtlas({ roomId: 'lock', name: 'Lock', dims, doors: [door('east', 'ferry', 'west'), door('west', 'shuttle', 'east')], hoses });
   harvestIntoAtlas({ roomId: 'ferry', name: 'Ferry', dims, doors: [door('west', 'lock', 'east')] });
   harvestIntoAtlas({ roomId: 'shuttle', name: 'Shuttle', dims, doors: [door('east', 'lock', 'west')] });
 }
@@ -100,9 +100,18 @@ describe('a hose out there', () => {
     line.up.add('ferry');
     await click(port(B));
     expect([out.has, carried.at(-1), inCrate()]).toEqual([false, null, 1]);
-    expect([fitted(), hosesOn('lock', docOf('lock'))].map(([hose]) => hose)).toMatchObject([{ ends: [HERE, B], carries: 'fuel', to: null, by: ann }, { ends: [HERE, B] }]);
+    expect([fitted(), hosesOn('lock', docOf('lock'))].map(([hose]) => hose)).toMatchObject([{ ends: [HERE, B], carries: 'all', to: null, by: ann }, { ends: [HERE, B] }]);
+    expect(said.at(-1)).toMatch(/still shut.*then the two have water and CO₂ together/);
     // The whole station can see it.
     expect(readAtlas().ferry.hoses).toHaveLength(1);
+  });
+  it('says where there is none yet: between modules that players built by hand', async () => {
+    station(false, [bareDoor('lock', 'ferry', 5)]);
+    me = { ...me, at: tipOf(spot(B), 3) };
+    out.tick(1);
+    expect(out.words()).toEqual({ name: '🪢 NO WATER, FUEL OR CO₂', state: '', rows: [['Ferry ↔ Lock', 'NO HOSE']] });
+    out.press();
+    expect(out.words()).toMatchObject({ state: 'IN YOUR PAWS', rows: [['Ferry ↔ Lock', 'NO HOSE']] });
   });
   it('is put on by H alone as well, at the nearest port', async () => {
     out.press();
@@ -158,11 +167,14 @@ describe('a hose out there', () => {
 describe('its parts', () => {
   beforeEach(() => fit());
   it('turn it on and off, set what goes through it, and take it off', async () => {
+    // Joined for good, the two have together what it carries.
+    await click(at(HERE, 'valve'));
+    expect([fitted()[0].to, said.at(-1), out.words()]).toMatchObject([1, 'Open: Lock and Ferry have water and CO₂ together now, and ships that fill up get fuel out of both.', { state: 'OPEN', rows: [['Lock', expect.any(String)], ['▲▼ FOR BOTH', ''], ['Ferry', expect.any(String)]] }]);
+    await click(at(HERE, 'valve'));
+    await click(at(B, 'collar'));
     await click(at(B, 'collar'));
     expect(fitted()[0].carries).toBe('water');
-    await click(at(HERE, 'valve'));
-    expect([fitted()[0].to, said.at(-1)]).toEqual([null, expect.stringMatching(/joined for good/)]);
-    for (let i = 0; i < 2; i++) await click(at(B, 'collar'));
+    for (let i = 0; i < 3; i++) await click(at(B, 'collar'));
     await click(at(HERE, 'valve'));
     expect([fitted()[0], out.words()?.state]).toMatchObject([{ carries: 'fuel', to: 1 }, 'OPEN']);
     await click(at(HERE, 'collar'));
@@ -176,6 +188,12 @@ describe('its parts', () => {
     // The end in their paws goes on somewhere else.
     await click(port({ room: 'ferry', port: 2 }));
     expect(fitted()).toMatchObject([{ ends: [HERE, { room: 'ferry', port: 2 }] }]);
+  });
+  it('🚀 let all three through to a ship that is docked, and say what of it goes', async () => {
+    station(true);
+    out = outside();
+    await click(at(HERE, 'valve'));
+    expect([fitted()[0], said.at(-1), out.words()?.rows[1]]).toMatchObject([{ carries: 'all', to: 1 }, expect.stringMatching(/^(Open: .* from Lock to Ferry by |It is open, but )/), ['▼', '']]);
   });
   it('are out of reach from far off, and nobody’s who may edit neither module', async () => {
     me = { ...me, at: { x: 0, y: 30, z: 0 } };

@@ -8554,6 +8554,7 @@ ${err.toString()}`);
 
   // src/hoseLine.ts
   var CARRIES = [
+    { kind: "all", icon: "\u{1FAA2}", name: "fuel, water and CO\u2082", color: 15331058 },
     { kind: "fuel", icon: "\u26FD", name: "fuel", color: 16751164 },
     { kind: "water", icon: "\u{1F4A7}", name: "water", color: 4169215 },
     { kind: "carbondioxide", icon: "\u{1F32B}\uFE0F", name: "CO\u2082", color: 13021951 }
@@ -8624,15 +8625,28 @@ ${err.toString()}`);
   // src/water.ts
   var MAX_ICE = 1e6;
   var MAX_POOLS = 500;
+  var MAX_LENT = 64;
   var isIce = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= MAX_ICE;
+  var isTally = (v) => Number.isSafeInteger(v) && v >= 0;
   var isWhen = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  function cleanLent(v) {
+    const all2 = [];
+    let looked = 0;
+    for (const from2 in v) {
+      if (++looked > MAX_LENT) break;
+      const units = v[from2];
+      if (from2.length <= 128 && isTally(units) && units > 0) all2.push([from2, units]);
+    }
+    return Object.fromEntries(all2);
+  }
   function cleanWater(v) {
     if (typeof v !== "object" || v === null) return void 0;
-    const { brought, owes, tanks, pools } = v;
+    const { brought, owes, lent, tanks, pools } = v;
     if (!isIce(brought) || !Array.isArray(pools)) return void 0;
     return {
       brought,
       ...isIce(owes) && owes > 0 && { owes },
+      ...typeof lent === "object" && lent !== null && { lent: cleanLent(lent) },
       ...isIce(tanks) && tanks > 0 && { tanks },
       pools: pools.slice(0, MAX_POOLS).flatMap((pool) => pool && isIce(pool.needs) && isWhen(pool.at) ? [{ needs: pool.needs, at: pool.at, ...pool.first === true && { first: true }, ...pool.vat === true && { vat: true } }] : [])
     };
@@ -8958,6 +8972,7 @@ ${err.toString()}`);
             targetRoomId: door.targetRoomId,
             segments: door.segments,
             farDoor: door.farDoor,
+            ...doorGeometry(door, out[rid]?.doors[d]),
             ...typeof door.transient === "boolean" ? { transient: door.transient } : {}
           };
           kept++;
@@ -8971,6 +8986,10 @@ ${err.toString()}`);
             doors,
             ...gates ? { gates } : value.gatesUnknown === true ? { gatesUnknown: true } : {},
             ...laterWords(value),
+            ...hosesSpread(value.hoses),
+            // (Which of those reach goes by where the modules stand, and how big they are.)
+            ...value.dims && { dims: value.dims },
+            ...cupolaSpread(value.cupola && cleanCupola(value.cupola)),
             lastSeen: value.updatedAt
           };
         } else {
@@ -8986,6 +9005,10 @@ ${err.toString()}`);
             // ⚡🔋 The later word on its power and its gases, whichever copy
             // brings it.
             ...laterWords(prior, value),
+            // 🪢 What of it hoses let through goes by these (pipes.ts).
+            ...hosesSpread(newer2 ? value.hoses ?? prior.hoses : prior.hoses ?? value.hoses),
+            dims: newer2 ? value.dims ?? prior.dims : prior.dims ?? value.dims,
+            ...cupolaSpread(newer2 ? (value.cupola && cleanCupola(value.cupola)) ?? prior.cupola : prior.cupola ?? (value.cupola && cleanCupola(value.cupola))),
             // (As new as what it took in: of several docs read one after
             // another, an older one's copy does not undo a newer one's.)
             lastSeen: Math.max(prior.lastSeen, value.updatedAt)
@@ -9310,6 +9333,17 @@ ${err.toString()}`);
   function isGossipTime(t) {
     return typeof t === "number" && Number.isFinite(t) && t >= 0 && t <= Date.now() + MAX_GOSSIP_SKEW_MS;
   }
+  function doorGeometry(door, prior) {
+    const far = prior?.targetRoomId === door.targetRoomId ? prior : void 0;
+    const okLateral = (v) => Number.isFinite(v) && Math.abs(v) <= 32 ? v : void 0;
+    return {
+      farWall: normalizeWall(door.farWall) ?? far?.farWall,
+      farLateral: okLateral(door.farLateral) ?? far?.farLateral,
+      ...isRoomDims(door.farDims) && { farDims: door.farDims },
+      wall: normalizeWall(door.wall) ?? prior?.wall,
+      lateral: okLateral(door.lateral) ?? prior?.lateral
+    };
+  }
   function ownerSpread(owner) {
     return owner !== void 0 ? { owner } : {};
   }
@@ -9456,20 +9490,13 @@ ${err.toString()}`);
       for (const [d, door] of Object.entries(value.dismantledAt !== void 0 ? {} : value.doors)) {
         if (kept >= MAX_DOORS_PER_ENTRY) break;
         if (!door || typeof door.targetRoomId !== "string" || !door.targetRoomId) continue;
-        const okWall = (w) => normalizeWall(w);
         doors[d] = {
           targetSeed: door.targetSeed ?? prior?.doors[d]?.targetSeed ?? "",
           targetRoomId: door.targetRoomId,
           segments: door.segments,
           farDoor: door.farDoor,
-          farWall: okWall(door.farWall) ?? prior?.doors[d]?.farWall,
-          farLateral: Number.isFinite(door.farLateral) && Math.abs(door.farLateral) <= 32 ? door.farLateral : prior?.doors[d]?.farLateral,
-          ...isRoomDims(door.farDims) && { farDims: door.farDims },
+          ...doorGeometry(door, prior?.doors[d]),
           farYawDeg: door.farYawDeg,
-          wall: okWall(door.wall) ?? prior?.doors[d]?.wall,
-          // Bounded like dims and farLateral (F7): |lateral| ≤ 32 covers the
-          // largest room's wall run; outside it, keep what we knew.
-          lateral: Number.isFinite(door.lateral) && Math.abs(door.lateral) <= 32 ? door.lateral : prior?.doors[d]?.lateral,
           // A berth flag is exactly true or false. Anything else is an older
           // client's silence, and silence must not erase what we knew: keep the
           // prior value while the door still leads to the same room (review of

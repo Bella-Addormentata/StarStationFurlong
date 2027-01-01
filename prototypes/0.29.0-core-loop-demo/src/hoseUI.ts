@@ -10,11 +10,13 @@ import { moveRefusal } from './cratePanel';
 import { allTanks } from './gasCanHere';
 import type { GateLink } from './gateLink';
 import { bringOver, isOnItsWay, sendOver, tanksBeyond, type FarSide, type Flow } from './hoseHere';
-import { FLOWS, SHARES, hoseHtml, hoseShutHtml, sentWords, type HoseState, type Share } from './hosePanel';
+import { FLOWS, SHARES, hoseHtml, hoseShutHtml, noHoseHtml, sentWords, type HoseState, type Share } from './hosePanel';
 import type { LivePanel } from './machinePanel';
 
 /** The module that a door leads to. */
 export interface Beyond extends Pick<FarSide, 'roomId' | 'joined'> {
+  /** 🪢 It is joined to this one for good, and no hose goes there yet, or one that is shut (pipes.ts). */
+  noHose?: 'none' | 'shut';
   /** A pass for its room, as the door has it. */
   address: string;
   name: string;
@@ -46,7 +48,7 @@ export function createHoseUI({ beyond, editsRoom, link }: HoseDeps): Hose {
   /** The other side, while the player holds the hose there and may. */
   const far = (): (Beyond & FarSide) | null => {
     const there = beyond();
-    if (!there || there.roomId !== held || !editsRoom()) return null;
+    if (!there || there.noHose || there.roomId !== held || !editsRoom()) return null;
     return { ...there, doc: () => link.doc(there.roomId), write: (change) => link.write(there.roomId, change) };
   };
   const putAway = (): void => {
@@ -59,6 +61,7 @@ export function createHoseUI({ beyond, editsRoom, link }: HoseDeps): Hose {
     html() {
       const there = beyond();
       if (!there || !editsRoom()) return '';
+      if (there.noHose) return noHoseHtml(there.name, there.noHose === 'shut');
       const on = far();
       if (!on) return hoseShutHtml(there.name);
       const doc = on.doc();
@@ -73,7 +76,7 @@ export function createHoseUI({ beyond, editsRoom, link }: HoseDeps): Hose {
       if (verb === 'shut') putAway();
       else if (verb === 'open') {
         const there = beyond();
-        if (!there || !editsRoom()) return;
+        if (!there || there.noHose || !editsRoom()) return;
         [held, said, under] = [there.roomId, null, ''];
         link.want([there]);
       } else if (verb === 'share') share = SHARES.find((one) => one.share === of)?.share ?? share;

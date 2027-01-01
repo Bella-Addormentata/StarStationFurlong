@@ -33,6 +33,7 @@ import { computeOctagonProfile } from "./hullSection";
 import { atlasHulls, buildPlatedHull, mountedGroup, ownModule } from "./platedHull";
 import { atlasLayout, moduleOnDoor } from "./stationAtlas";
 import { atlasTubes } from "./atlasTubes";
+import { DoorHosesLook, doorHoses } from "./doorHoseLook";
 import { hatchesOutside, tendHatchesOutside } from "./hatchOutside";
 import { hoseNews } from "./hoseLine";
 import { HosesLook } from "./hoseLook";
@@ -184,11 +185,13 @@ function box(
 
 /** 🪢 The hoses in it. */
 let hoses: HosesLook | null = null;
+let doorHosesLook: DoorHosesLook | null = null;
 
 function buildGroup(): THREE.Group {
   const g = new THREE.Group();
   g.name = "exteriorView";
   hoses = null;
+  doorHosesLook = null;
   capOff = worldRef().endCapOff?.() ?? null;
 
   // 🛑📐 #80: FROM SPACE the current module reads as an OCTAGON shell when the
@@ -362,7 +365,9 @@ function buildGroup(): THREE.Group {
     // 🔗 #80: every known connection, not just the current room's: world.ts
     // draws those at level 3 already.
     g.add(...atlasTubes(currentRoomId, poses, false).map(({ tube }) => tube));
-    // 🪢 …and the hoses that players in space suits fitted between them.
+    // 🪢 …the hoses along them all, and those that players in space suits fitted.
+    doorHosesLook = new DoorHosesLook(doorHoses(currentRoomId, poses));
+    g.add(doorHosesLook.group);
     const modules = hoseModules(currentRoomId);
     hoses = new HosesLook(modules, false);
     hoses.show(hosesAround(modules, [hoseNews(hoseRecordsIn())]));
@@ -666,6 +671,7 @@ export function refreshExteriorView(): void {
 export function tickExterior(dt: number): void {
   if (!active) return;
   hoses?.tick(dt);
+  doorHosesLook?.tick();
   bubbleReposition?.();
   if (group) tendHatchesOutside(group);
   const off = worldRef().endCapOff?.();
