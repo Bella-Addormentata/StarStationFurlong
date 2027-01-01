@@ -132,8 +132,12 @@ describe('a ticket of Ann’s', { timeout: 20_000 }, () => {
     const [{ is, times }] = copy(bo.handedIn(NOW + 4))!;
     who = 'Ann';
     // (The last of them first, as they are looked at: a hundred that are nothing, and then real ones.)
-    expect(ann.hearOfTickets([[{ is, times: Array.from({ length: 100 }, () => [NOW, 'x']) }, { is, times: times.slice(0, 2) }, { is, times }]], NOW)).toEqual([]);
-    expect(ann.hearOfTickets([[{ is, times: [...Array.from({ length: 98 }, () => [NOW, 'x']), times[0]] }, { is, times: times.slice(1) }]], NOW)).toHaveLength(2);
+    expect(ann.hearOfTickets([[{ is, times: Array.from({ length: 100 }, () => [NOW, 'x'.repeat(86)]) }, { is, times: times.slice(0, 2) }, { is, times }]], NOW)).toEqual([]);
+    // What can't be a signature is none of them, however long it is.
+    const check = vi.spyOn(await import('./keypair'), 'verifyIdentityStrict').mockClear();
+    for (const sig of ['x', 'x'.repeat(5_000_000), `${times[0][1]}=`]) expect(ann.hearOfTickets([[{ is, times: [[NOW, sig]] }]], NOW)).toEqual([]);
+    expect(check).not.toHaveBeenCalled();
+    expect(ann.hearOfTickets([[{ is, times: [...Array.from({ length: 98 }, () => [NOW, 'x'.repeat(86)]), times[0]] }, { is, times: times.slice(1) }]], NOW)).toHaveLength(2);
   });
 
   it('she hears of each once, however many came since', async () => {

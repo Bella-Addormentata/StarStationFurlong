@@ -104,6 +104,8 @@ function saidSince(from: number): HandedIn[] {
     return late.length > 0 ? [{ is, times: late }] : [];
   });
 }
+/** As long as one is, as it is written down. (Anybody in the room can say anything here, and what was heard is remembered for a while.) */
+const SIGNATURE = /^[\w-]{86}$/;
 /** What makes sense of what a game says that somebody handed in. */
 function handedInAll(value: unknown): HandedIn[] {
   let left = MOST_SAID;
@@ -111,7 +113,7 @@ function handedInAll(value: unknown): HandedIn[] {
     const { is, times } = (one ?? {}) as Partial<Record<keyof HandedIn, unknown>>;
     const ticket = asTicket(is);
     if (left <= 0 || !ticket?.punched || !Array.isArray(times)) return [];
-    const all = (times as unknown[]).slice(-left).filter((time): time is [number, string] => Array.isArray(time) && Number.isFinite(time[0]) && typeof time[1] === 'string').map(([at, sig]): [number, string] => [at, sig]);
+    const all = (times as unknown[]).slice(-left).filter((time): time is [number, string] => Array.isArray(time) && Number.isFinite(time[0]) && typeof time[1] === 'string' && SIGNATURE.test(time[1])).map(([at, sig]): [number, string] => [at, sig]);
     left -= all.length;
     return all.length > 0 ? [{ is: ticket, times: all }] : [];
   });
