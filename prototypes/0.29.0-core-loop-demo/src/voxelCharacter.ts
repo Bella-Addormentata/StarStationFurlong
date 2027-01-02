@@ -2303,6 +2303,16 @@ export class VoxelCharacter {
     this.workoutPose = pose;
   }
 
+  /** 🧬 It hangs in a bath, its paws and feet loose (quadVatBuild.ts): at once, for a figure that
+   *  nothing moves after that. */
+  public hang(): void {
+    this.leftArm.rotation.set(-0.35, 0, -0.42);
+    this.rightArm.rotation.set(-0.12, 0, 0.36);
+    this.leftLeg.rotation.x = -0.34;
+    this.rightLeg.rotation.x = 0.2;
+    this.head.rotation.x = 0.16;
+  }
+
   /** World position of the right paw (the drink rides in it while sipping).
    *  -0.47 = the mitten-paw centre in the reference-sheet arm build. */
   public getPawWorldPos(target: THREE.Vector3): THREE.Vector3 {

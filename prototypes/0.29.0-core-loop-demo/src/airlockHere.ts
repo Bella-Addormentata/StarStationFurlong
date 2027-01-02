@@ -34,7 +34,7 @@ const without = (): string[] => [...(suitOn() ? [] : ['']), ...others()];
 /** Why this module can't be an airlock at all, or null. */
 export function whyNoAirlock(): 'big' | 'vat' | null {
   const { halfX, halfZ } = roomHalfExtents();
-  return 2 * Math.max(halfX, halfZ) > MOST_LOCK ? 'big' : has('clone-vat') ? 'vat' : null;
+  return 2 * Math.max(halfX, halfZ) > MOST_LOCK ? 'big' : has('clone-vat') || has('quad-vat') ? 'vat' : null;
 }
 /** Why the air can't be pumped out now, or null. */
 export function whyNotPumped(): NotPumped | null {

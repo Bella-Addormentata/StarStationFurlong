@@ -3,7 +3,7 @@
  * new player always gets into the game, and back to the welcome center.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { CLONE_DAY, RETURN_MS, amounts, clonesCost, clonesIn, clonesLack, cloneTerms, readyWords, tryCloneRules, type CloneStores, type CloneTrip } from './cloneCost';
+import { CLONE_DAY, CLONE_TAKES, QUAD_TAKES, RETURN_MS, amounts, clonesCost, clonesIn, clonesLack, cloneTerms, readyWords, tryCloneRules, type CloneStores, type CloneTrip } from './cloneCost';
 import { DEFAULT_STATION, defaultStationAtlas, isOfficialRoom } from './defaultStation';
 import { ICE_DAY, ROCK_DAY_MS } from './oreRocks';
 
@@ -124,4 +124,14 @@ describe('in words', () => {
     expect(amounts({ ice: 0, co2: 0, hydrogen: 0 })).toBe('');
     expect(amounts({ ice: 1, co2: 0, hydrogen: 5000 })).toBe('1 ice and 5 kWh of hydrogen');
   });
+});
+
+it('🧬 out of a quad vat one takes less of everything, and its station makes as many more', () => {
+  for (const what of ['ice', 'co2', 'hydrogen'] as const) expect(QUAD_TAKES[what]).toBeLessThan(CLONE_TAKES[what] / 2);
+  const plenty = { ice: 40, co2: 40, hydrogen: 40_000 };
+  expect([clonesIn(has(plenty)), clonesIn(has({ ...plenty, quad: true }))]).toEqual([5, 20]);
+  const short = has({ ice: 1, co2: 0, hydrogen: 500, quad: true });
+  expect([clonesIn(short), clonesLack(short), readyWords(short)]).toEqual([0, { ice: 0, co2: 1, hydrogen: 1500 }, 'Needs 1 CO₂ and 1.5 kWh of hydrogen']);
+  expect(terms({ stores: short })).toBe('short');
+  expect(terms({ stores: has({ ice: 1, co2: 1, hydrogen: 2000, quad: true }) })).toBe('paid');
 });

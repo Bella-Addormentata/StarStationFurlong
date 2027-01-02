@@ -19,6 +19,15 @@ describe('who is next', () => {
     expect(standing(line({ me: {} }), ['v1'], 'me', 'gone').take).toBe('v1');
   });
 
+  it('🧬 takes a tank of the quad vat that the player picked, any that is free, and has four out of it at once', () => {
+    const tanks = ['q#1', 'q#2', 'q#3', 'q#4', 'v1'];
+    expect(standing(line({ kim: { vat: 'q#1', step: 'in' }, me: { at: 5 } }), tanks, 'me', 'q').take).toBe('q#2');
+    expect(standing(line({ me: {} }), ['v1', ...tanks.slice(0, 4)], 'me', 'q').take).toBe('q#1');
+    const four = line({ a: { at: 1, vat: 'q#1' }, b: { at: 2, vat: 'q#2' }, c: { at: 3, vat: 'q#3' }, me: { at: 4 }, d: { at: 5 } });
+    expect(standing(four, tanks.slice(0, 4), 'me')).toMatchObject({ take: 'q#4' });
+    expect(standing(four, tanks.slice(0, 4), 'd')).toMatchObject({ take: null });
+  });
+
   it('waits for those who came first, about ten seconds for each', () => {
     const l = line({ kim: { at: 1, vat: 'v1', step: 'in' }, sam: { at: 2 }, me: { at: 3 } });
     expect(standing(l, ['v1'], 'me')).toEqual({ take: null, ahead: 2, seconds: 20 });

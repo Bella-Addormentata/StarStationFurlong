@@ -22,6 +22,7 @@ it('🧬 a clone vat takes five from the day on that a clone takes anything, and
   expect(iceToFill('clone-vat')).toBe(0);
   tryCloneRules(true);
   expect(iceToFill('clone-vat')).toBe(5);
+  expect(iceToFill('quad-vat')).toBe(4); // (the water of a clone in each tank)
 });
 
 describe('the water of a module', () => {

@@ -199,6 +199,11 @@ export function hullBill(sizes: readonly FittingSize[]): Materials {
  *  (cloneCost.ts). */
 export const VAT_STEPS: readonly BuildStepCost[] = [cost(6, { beam: 8 }), cost(8, { plate: 8 }), cost(6, { copper: 16 }), cost(4, { insulation: 8 })];
 
+/** 🧬 …and those of a quad vat: forty times as much, or what twenty standard modules take, for a
+ *  clone that takes a fifth of the ice, an eighth of the CO₂ and less than half the hydrogen
+ *  (cloneCost.ts QUAD_TAKES). Dorkmo (2027-01-01): "costs substantialy more to construct". */
+export const QUAD_VAT_STEPS: readonly BuildStepCost[] = [cost(120, { beam: 400 }), cost(160, { plate: 500 }), cost(120, { copper: 400 }), cost(80, { insulation: 300 })];
+
 /** What went into each of `n` things that took `all` between them: as much
  *  into one as into the next, and nothing left over. */
 export function dealtOut(all: Materials, n: number): Materials[] {

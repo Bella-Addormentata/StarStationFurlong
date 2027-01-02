@@ -251,6 +251,34 @@ describe('another station', () => {
   });
 });
 
+describe('🧬 a quad vat', () => {
+  const copyOf = (kind: FurnitureKind | null, ...modules: AtlasEntry[]): Y.Doc => {
+    const doc = new Y.Doc();
+    if (kind) doc.getMap('furniture').set('v', { id: 'v', kind });
+    for (const { lastSeen, ...entry } of modules) doc.getMap('atlas').set(entry.roomId, { ...entry, updatedAt: lastSeen });
+    return doc;
+  };
+  const has = gas(word(3000, 48_000), word(4000, 10_000));
+  const lab = (power: Partial<PowerNews>): AtlasEntry => module('lab', { ...FULL, ...power }, {}, 'den');
+
+  it('makes the clones of its module for less, and those of a module of its station that has no vat of its own', () => {
+    const wet = (doc: Y.Doc): Y.Doc => { doc.getMap('water').set('pack:start', 3); doc.getMap('water').set('pool:v', 1); return doc; };
+    expect(beamTerms(wet(copyOf('clone-vat', module('den', FULL, has))), 'den', NOW).terms).toBe('short');
+    expect(beamTerms(wet(copyOf('quad-vat', module('den', FULL, has))), 'den', NOW)).toEqual({ terms: 'paid', stores: { vats: 1, full: 0, ice: 3, co2: 3, hydrogen: 4000, quad: true } });
+    expect(cloneStoresOf(wet(copyOf(null, module('den', FULL, has, 'lab'), lab({ vats: 1, quads: 1 }))), 'den', NOW)).toMatchObject({ vats: 1, quad: true });
+    // (A clone vat there makes its own.)
+    expect(cloneStoresOf(wet(copyOf('clone-vat', module('den', FULL, has, 'lab'), lab({ vats: 1, quads: 1 }))), 'den', NOW)).not.toHaveProperty('quad');
+  });
+
+  it('goes before the clone vats of its station, where either could make it', () => {
+    const three = (a: Partial<PowerNews>, b: Partial<PowerNews>): Y.Doc =>
+      copyOf(null, module('den', {}, {}, 'east', 'west'), module('east', { ...FULL, ...a }, has, 'den'), module('west', { ...FULL, ...b }, has, 'den'));
+    expect(cloneStoresOf(three({ vats: 1 }, { vats: 1, quads: 1 }), 'den', NOW)).toMatchObject({ vats: 2, quad: true });
+    expect(cloneStoresOf(three({ vats: 1, quads: 1 }, { vats: 1 }), 'den', NOW)).toMatchObject({ vats: 2, quad: true });
+    expect(cloneStoresOf(three({ vats: 1 }, { vats: 1 }), 'den', NOW)).not.toHaveProperty('quad');
+  });
+});
+
 describe('the clone that the player is now', () => {
   let doc: Y.Doc;
   /** The station they came out on: its map, its tanks, and what is worked out of them. */
@@ -306,6 +334,27 @@ describe('the clone that the player is now', () => {
     // Out of which one isn't known: another one that stands full.
     expect(await payForClone('spa', null)).toMatchObject({ full: true });
     expect([vatsHere().full, await payForClone('spa', 'old')]).toEqual([[], { ice: 5, co2: 8, hydrogen: 5000 }]);
+  });
+
+  it('🧬 takes less out of a quad vat, by whichever of its tanks they came', async () => {
+    put('four', 'quad-vat');
+    noteMelted('a', 12);
+    expect(left()).toMatchObject({ vats: 2, quad: true });
+    expect(await payForClone('spa', 'four#3')).toEqual({ ice: 1, co2: 1, hydrogen: 2000 });
+    expect(left()).toMatchObject({ ice: 11, co2: 19, hydrogen: 7000 });
+    // …and out of the clone vat beside it.
+    expect(await payForClone('spa', 'new')).toEqual({ ice: 1, co2: 1, hydrogen: 2000 });
+  });
+
+  it('🧬 empties a quad vat that stood full from before the first day on', async () => {
+    tryCloneRules(false);
+    put('four', 'quad-vat');
+    put('old', 'clone-vat');
+    tryCloneRules(true);
+    expect(vatsHere().full).toEqual(['four', 'old']);
+    expect(await payForClone('spa', 'four#2')).toMatchObject({ full: true, quad: true });
+    expect(vatsHere().full).toEqual(['old']);
+    expect(waterIn('four')).toMatchObject({ needs: 4 });
   });
 
   it('is paid for once the room is there, and never by another one', async () => {

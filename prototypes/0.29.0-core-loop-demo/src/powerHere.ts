@@ -20,6 +20,7 @@ import { cellArea } from './hullPanel';
 import { co2Room } from './hullTank';
 import { hydrogenGear, modulePower, type ModulePower, type PowerNews } from './power';
 import { isBeingBuilt, madeOf, robotsAt } from './robotDoc';
+import { isQuad } from './vatSpots';
 import { isVat } from './water';
 import { ownWater } from './waterDoc';
 import { isWatered } from './waterHere';
@@ -57,6 +58,7 @@ export function powerNewsHere(said = 0): PowerNews {
   const co2Tank = co2Room(readHullTanks()) * CO2_UNIT;
   const crated = unitsInCrates();
   const vats = kinds.filter(isVat).length;
+  const quads = kinds.filter(isQuad).length;
   return {
     use, make, ...hydrogenGear(kinds), ...(shoreOff.length > 0 && { shoreOff }),
     air: airNews(readRoomDims(), kinds, racksHere(), playersHere(said)),
@@ -64,5 +66,6 @@ export function powerNewsHere(said = 0): PowerNews {
     ...((water.brought > 0 || water.pools.length > 0 || water.owes || water.lent || water.tanks) && { water }),
     ...(crated > 0 && { crated }),
     ...(vats > 0 && { vats }),
+    ...(quads > 0 && { quads }),
   };
 }

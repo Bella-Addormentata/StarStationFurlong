@@ -59,7 +59,7 @@ export const POWER_USE: Record<FurnitureKind, number> = {
   'lazy-pool': 2000, 'classic-pool': 2000, 'infinity-pool': 2000, 'hot-tub': 3000, 'classic-hot-tub': 3000,
   'beach-river': 1000, 'beach-sea': 2000,
   // Machinery.
-  'clone-vat': 3000, 'charging-dock': 1500, 'workshop': 5000, 'workbench': 300, 'electronics-bench': 400, 'spinning-machine': 500, 'knitting-machine': 400, 'fabric-cutter': 600, 'lathe': 1200, 'mill': 1000, 'sheet-roller': 900, 'pipe-bender': 700, 'suit-stand': 50, 'airlock-hatch': 300, 'ore-cutter': 8000,
+  'clone-vat': 3000, 'quad-vat': 12_000, 'charging-dock': 1500, 'workshop': 5000, 'workbench': 300, 'electronics-bench': 400, 'spinning-machine': 500, 'knitting-machine': 400, 'fabric-cutter': 600, 'lathe': 1200, 'mill': 1000, 'sheet-roller': 900, 'pipe-bender': 700, 'suit-stand': 50, 'airlock-hatch': 300, 'ore-cutter': 8000,
   // Air, with nobody to make it for (air.ts has the rest), and the lights that
   // plants make it by.
   'electrolysis-small': 250, 'electrolysis-machine': 500, 'electrolysis-full': 1000,
@@ -70,7 +70,7 @@ export const POWER_USE: Record<FurnitureKind, number> = {
   'sofa-back': 0, 'sofa-front': 0, 'armchair-left': 0, 'armchair-right': 0, 'coffee-table-back': 0, 'coffee-table-front': 0,
   'rug-back': 0, 'rug-front': 0, 'cherry-tree': 0, 'blossom-pot': 0, 'smiley-bouquet': 0, 'rose-bouquet': 0, 'purple-bouquet': 0,
   'lavender-bouquet': 0, 'birthday-balloons': 0, 'birthday-balloons-wall': 0, 'corkboard': 0, 'chalkboard': 0, 'storage-trunk': 0, 'bookshelf': 0, 'poster': 0, 'banner': 0, 'guest-book': 0, 'cargo-crate': 0, 'gas-can': 0, 'cargo-rack': 0, 'machine-rack': 0, 'gift-sack': 0, 'paper-plane': 0, 'swap-mat': 0, 'knit-rug': 0, 'sewing-bench': 0, 'pallet-jack': 0,
-  'game-table': 0, 'fuel-tank': 0, 'engine-block': 0, 'thruster': 0, 'main-engine': 0, 'vat-site': 0, 'casino-booth': 0, 'bunk-bed': 0, 'cake-table': 0, 'gift-box': 0,
+  'game-table': 0, 'fuel-tank': 0, 'engine-block': 0, 'thruster': 0, 'main-engine': 0, 'vat-site': 0, 'quad-vat-site': 0, 'casino-booth': 0, 'bunk-bed': 0, 'cake-table': 0, 'gift-box': 0,
   'birthday-banner': 0, 'party-standing-table': 0, 'palm-tree': 0, 'parasol': 0, 'sun-lounger': 0, 'surfboard': 0,
   'beach-towel': 0, 'beach-ball': 0, 'beach-crate': 0, 'tiki-torch': 0, 'tiki-bar-counter': 0, 'tiki-bar-stool': 0,
   'pergola-post': 0, 'plank-bridge': 0, 'tiki-parasol': 0, 'beach-raft': 0, 'jungle-plant': 0, 'climbing-rose': 0,
@@ -91,7 +91,7 @@ const LIGHTS: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
  *  who holds the players' chips. And life support, "which gets first
  *  priority" (Dorkmo 2026-12-24). */
 const KEPT_ON: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
-  'wall-computer', 'charging-dock', 'clone-vat', 'helm-console', 'cashier-atm', 'electrolysis-small', 'electrolysis-machine',
+  'wall-computer', 'charging-dock', 'clone-vat', 'quad-vat', 'helm-console', 'cashier-atm', 'electrolysis-small', 'electrolysis-machine',
   'electrolysis-full', 'scrubber-small', 'air-scrubber', 'scrubber-full', 'plant-rack',
   // 🚪 The air comes back into an airlock without any power, and 👩‍🚀 a suit hangs on its stand.
   'airlock-hatch', 'suit-stand',
@@ -195,6 +195,8 @@ export interface PowerNews {
   crated?: number;
   /** 🧬 How many clone vats stand in it: one serves the whole station (cloneCost.ts). */
   vats?: number;
+  /** …and how many of them are quad vats, which take less for each (cloneCost.ts). */
+  quads?: number;
   /** When a game inside the module found it so, in ms: of two words on a
    *  module's power the later one counts, whichever way it came round. */
   at?: number;
@@ -220,7 +222,7 @@ const isWatts = (v: unknown): v is number => typeof v === 'number' && Number.isI
 /** A module's news as read off the wire, or undefined if it makes no sense. */
 export function cleanPower(v: unknown): PowerNews | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
-  const { use, make, fuelCells, split, tank, shoreOff, air: said, co2Tank, water: held, crated, vats, at } = v as Partial<PowerNews>;
+  const { use, make, fuelCells, split, tank, shoreOff, air: said, co2Tank, water: held, crated, vats, quads, at } = v as Partial<PowerNews>;
   if (!isWatts(use) || !isWatts(make)) return undefined;
   const off = Array.isArray(shoreOff)
     ? shoreOff.slice(0, MAX_PORTS).filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= MAX_DOOR_ID)
@@ -238,6 +240,7 @@ export function cleanPower(v: unknown): PowerNews | undefined {
     ...(water && { water }),
     ...(isWatts(crated) && crated > 0 && { crated }),
     ...(isWatts(vats) && vats > 0 && { vats }),
+    ...(isWatts(quads) && quads > 0 && { quads }),
     ...(typeof at === 'number' && Number.isFinite(at) && at > 0 && { at }),
   };
 }

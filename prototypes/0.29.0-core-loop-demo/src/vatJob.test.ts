@@ -24,17 +24,18 @@ import { bindExteriorDoc } from './exteriorDoc';
 import { bindFloorPlan, roomPlanArrived } from './floorPlanDoc';
 import { FURNITURE_DEFS } from './furniture';
 import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, seedFurnitureDefaults, writeFurnitureItem } from './furnitureDoc';
-import { addMaterialsTo, billOf, jobIdOf, noMaterials, siteOf, vatOf, type ModuleBuild, type VatBuild } from './moduleBuild';
+import { addMaterialsTo, billOf, jobIdOf, noMaterials, siteOf, vatOf, type Materials, type ModuleBuild, type VatBuild } from './moduleBuild';
 import {
   addMaterials, bindModuleBuildDoc, cancelModuleBuild, doorsHeld, readRoomBuilds, skipBuildStep, startModuleBuild, tendModuleBuilds, vatBuild,
 } from './moduleBuildDoc';
 import { newsOf } from './moduleBuildNews';
-import { VAT_STEPS, buildSteps } from './moduleSize';
+import { QUAD_VAT_STEPS, VAT_STEPS, buildSteps } from './moduleSize';
 import { bindRobotDoc, writeRobotConfig } from './robotDoc';
 import { endVatJob, startVat } from './vatJob';
-import { bindWaterDoc, vatsIn } from './waterDoc';
+import { bindWaterDoc, vatTanksIn, vatsIn } from './waterDoc';
 
 const BILL = billOf(VAT_STEPS);
+const totalOf = (m: Materials): number => m.beam + m.plate + m.insulation + m.copper;
 const PLACE = { x: 3, z: -2, rot: 1 } as const;
 const MORE = { ...noMaterials(), plate: 5 };
 
@@ -224,10 +225,26 @@ it('a robot files its labor on one as v0.57.0 leaves it alone', () => {
   expect([...doc.getMap('moduleBuild').keys()].filter((k) => k.includes('labor'))).toEqual([expect.stringMatching(/^tank-labor:\["hub#vat:site-1","dock"/)]);
 });
 
+it('🧬 builds a quad vat in the same way, which stands there with its four tanks in the end', () => {
+  expect(startVat('hub', 'site-1', PLACE, true)).toBeNull();
+  const { record } = vatBuild()!;
+  expect(record).toMatchObject({ name: 'a quad vat', quad: true, steps: QUAD_VAT_STEPS });
+  expect(pieces()).toEqual(['quad-vat-site site-1']);
+  expect(startVat('hub', 'site-2', PLACE)).toBe('the robots have a quad vat to build here already');
+  endVatJob(worked().record);
+  expect(pieces()).toEqual(['quad-vat clone-site-1']);
+  expect([vatsIn(doc), vatTanksIn(doc)]).toEqual([{ vats: ['clone-site-1'], full: [] }, [1, 2, 3, 4].map((n) => `clone-site-1#${n}`)]);
+  expect(vatBuild()).toBeNull();
+});
+
 it('takes about half the ore of a module, and no more floor than the vat', () => {
   expect(BILL).toEqual({ beam: 8, plate: 8, insulation: 8, copper: 16 });
   expect(FURNITURE_DEFS['vat-site'].footprint).toEqual(FURNITURE_DEFS['clone-vat'].footprint);
   expect(FURNITURE_DEFS['vat-site'].device!.front).toEqual(FURNITURE_DEFS['clone-vat'].device!.front);
+  // 🧬 And a quad vat forty times as much.
+  expect(totalOf(billOf(QUAD_VAT_STEPS))).toBe(40 * totalOf(BILL));
+  expect(FURNITURE_DEFS['quad-vat-site'].footprint).toEqual(FURNITURE_DEFS['quad-vat'].footprint);
+  expect(FURNITURE_DEFS['quad-vat-site'].device!.front).toEqual(FURNITURE_DEFS['quad-vat'].device!.front);
 });
 
 it('is the only way to one from the first day on: a new room has none, and until then it has one', () => {

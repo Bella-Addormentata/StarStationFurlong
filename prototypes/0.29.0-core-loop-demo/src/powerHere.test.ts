@@ -22,7 +22,7 @@ import { bindExteriorDoc, putOnHull } from './exteriorDoc';
 import { bindFloorPlan, writeRoomDims } from './floorPlanDoc';
 import { addFurniture, bindFurnitureDoc } from './furnitureDoc';
 import type { FurnitureItem } from './furniture';
-import { AIR_W, CELL_W, LIGHTS_W, POWER_USE } from './power';
+import { AIR_W, CELL_W, LIGHTS_W, POWER_USE, cleanPower } from './power';
 import { powerHere, powerNewsHere } from './powerHere';
 import { COUNTS_NEEDED, countPlayers, leaveAir, setAirHere } from './airState';
 import { noMaterials } from './moduleBuild';
@@ -143,6 +143,9 @@ it('🧬 tells how many clone vats stand in it, from before their first day on',
   addFurniture([0, 6].map((x): FurnitureItem => ({ id: `v${x}`, kind: 'clone-vat', pos: { x, z: 0 }, rot: 0, movable: true })));
   expect(powerNewsHere()).toMatchObject({ vats: 2 });
   expect(powerNewsHere()).not.toHaveProperty('water');
+  expect(powerNewsHere()).not.toHaveProperty('quads');
+  addFurniture([{ id: 'q', kind: 'quad-vat', pos: { x: 0, z: 5 }, rot: 0, movable: true }]);
+  expect(cleanPower(powerNewsHere())).toMatchObject({ vats: 3, quads: 1 });
 });
 
 it("a dock's shore power is on until its owner switches it off, and that is told", () => {

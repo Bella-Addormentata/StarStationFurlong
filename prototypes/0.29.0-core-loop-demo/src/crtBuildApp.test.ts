@@ -93,7 +93,7 @@ describe('BUILD on the computer desk', () => {
     const [row] = rowsHere({ builds: [inside] }, names);
     expect(row).toMatchObject({
       job: 'hub#vat:site-1@9', kind: 'vat', name: 'BUILDING a clone vat', where: 'INSIDE THIS MODULE', percent: 58, now: 2,
-      steps: ['BASE AND POSTS', 'TANK', 'PIPES', 'INSULATION AND WIRING'],
+      steps: ['BASE AND POSTS', 'GLASS AND PLATES', 'PIPES', 'INSULATION AND WIRING'],
       materials: ['STEEL BEAMS 0/8', 'HULL PLATES 0/8', 'INSULATION BLANKETS 0/8', 'COPPER PIPES 0/16'],
     });
     const told: BuildNews = { ...news('docks', 'a clone vat', ''), kind: 'vat', doorId: undefined, steps: [6, 8, 6, 4], done: 0, crew: 0 };

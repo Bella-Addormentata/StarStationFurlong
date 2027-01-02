@@ -68,3 +68,10 @@ it('before the first day it says when that is, and what there is to get by then'
   // (By the clock of whoever reads it: that day begins at midnight in Greenwich.)
   expect(cloneDayWords(20_829)).toMatch(/^January 1[01](, \d\d:\d\d)?$/);
 });
+
+it('🧬 where a quad vat makes them, it goes by what one of those takes', () => {
+  const quad = words({ stores: stores({ ice: 4, co2: 3, hydrogen: 9000, quad: true }) });
+  expect(quad).toContain('Ready for 3 clones WATER 4 ice, for 4 CO₂ 3, for 3 HYDROGEN 9 kWh, for 4');
+  expect(quad).toContain("has their clone made of 1 ice, 1 CO₂ and 2 kWh of hydrogen, out of what the station's modules share.");
+  expect(vatNoticeHtml('January 11', { co2: true, hydrogen: true }, true)).toContain('made of 1 ice, 1 CO₂ and 2 kWh of hydrogen');
+});

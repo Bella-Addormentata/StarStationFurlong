@@ -13,7 +13,7 @@
 
 import { armsWords } from './arms';
 import { networkOfId } from './chiaNetwork';
-import { CLONE_TAKES, amounts, clonesLack, readyWords, type CloneStores, type CloneTerms } from './cloneCost';
+import { amounts, clonesLack, readyWords, takesOf, type CloneStores, type CloneTerms } from './cloneCost';
 import type { CloneTook } from './cloneHere';
 import type { Things } from './leftBehind';
 import { listed, orePiles, upper } from './ore';
@@ -55,14 +55,14 @@ export const askingWords = (room: string): string => `Asking ${room || 'that mod
 
 /** What the station gave for the player's clone, or '' for nothing. */
 export function tookWords(took: CloneTook): string {
-  if (took.full) return `Your clone took the water that this vat stood full of. The next one takes ${amounts(CLONE_TAKES)}.`;
+  if (took.full) return `Your clone took the water that this vat stood full of. The next one takes ${amounts(takesOf(took))}.`;
   const all = amounts(took);
   return all && `Your clone was made of ${all}, which this station gave.`;
 }
 
 /** What a trip home costs, for the page that asks before it. */
 export const costWords = ({ terms, stores, fee }: VatTerms): string =>
-  (terms !== 'paid' ? '' : ` ${stores.full > 0 ? 'The vat there stands full, so your clone takes nothing else.' : `The station there gives ${amounts(CLONE_TAKES)} for your clone.`}${feeWords(fee)}`);
+  (terms !== 'paid' ? '' : ` ${stores.full > 0 ? 'The vat there stands full, so your clone takes nothing else.' : `The station there gives ${amounts(takesOf(stores))} for your clone.`}${feeWords(fee)}`);
 
 // ── What the owner of a vat asks for it (purchases.ts) ───────────────────────
 

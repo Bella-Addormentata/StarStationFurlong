@@ -2836,8 +2836,8 @@ class RoomEditController {
       return;
     }
     // 🧬 Nor the place where the robots build a clone vat: that is called off at its panel.
-    if (item.kind === 'vat-site') {
-      showHint("CAN'T REMOVE — the robots build a clone vat here. Click it outside EDIT ROOM to call that off.", 3200);
+    if (item.kind === 'vat-site' || item.kind === 'quad-vat-site') {
+      showHint("CAN'T REMOVE — the robots build a vat here. Click it outside EDIT ROOM to call that off.", 3200);
       return;
     }
     // 🔌 Nor a dock that several robots share: it goes with one, the others would be lost.

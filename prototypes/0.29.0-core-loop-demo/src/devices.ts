@@ -715,6 +715,8 @@ export interface CloneVatHandle {
   /** So full it stands while nobody comes out of it, 0 to 1 (water.ts); full where nothing says.
    *  It fills up, or empties, to that; `atOnce`: it was so before anybody looked. */
   stand(full: number, atOnce?: boolean): void;
+  /** The player is in it, from before it begins to drain: nothing else is seen there (quadVatBuild.ts). */
+  taken?: boolean;
   /** Drive from World.update — NOT a detached rAF loop (PR #29's doors). */
   update(deltaTime: number): void;
 }
@@ -4783,6 +4785,8 @@ export interface CloneVatUIDeps {
   /** Save / clear this vat as my spawn point. */
   setMySpawn: (on: boolean) => void;
   home: CloneVatHome | null;
+  /** 🧬 It is a quad vat (quadVatBuild.ts). */
+  quad?: boolean;
   /** 🧬 What the station has for clones (vatStock.ts); null while they take nothing. */
   stock?: LivePanel | null;
 }
@@ -4798,15 +4802,16 @@ export function createCloneVatUI(deps: CloneVatUIDeps): DeviceUI {
   let panel: HTMLDivElement | null = null;
   let showStock: (() => void) | null = null;
 
+  const tank = deps.quad ? 'vat' : 'tank';
   const render = (): void => {
     if (!panel) return;
     const mine = deps.isMySpawn();
     const effective = deps.isEffectiveSpawn();
-    const status = mine
-      ? '⭐ This is <b>your tank</b> — your clone wakes up here.'
+    const status = (deps.quad ? 'Four clones at a time come out of its four tanks. ' : '') + (mine
+      ? `⭐ This is <b>your ${tank}</b> — your clone wakes up here.`
       : effective
-        ? 'This is the module\'s <b>first tank</b> — clones with no saved pick (you included) wake up here.'
-        : 'Your clone currently wakes up elsewhere in this module.';
+        ? `This is the module's <b>first ${tank}</b> — clones with no saved pick (you included) wake up here.`
+        : 'Your clone currently wakes up elsewhere in this module.');
     const atHome = deps.home?.here() ?? false;
     const picked = deps.home?.picked() ?? false;
     const homeName = deps.home?.elsewhere() ?? null;
@@ -4825,14 +4830,14 @@ export function createCloneVatUI(deps: CloneVatUIDeps): DeviceUI {
         </button>`;
     panel.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:baseline; border-bottom:1px solid rgba(212,168,75,0.18); padding-bottom:8px;">
-        <span style="font-size:12px; font-weight:800; color:#F0C060; letter-spacing:1px;">🧬 CLONE VAT</span>
+        <span style="font-size:12px; font-weight:800; color:#F0C060; letter-spacing:1px;">🧬 ${deps.quad ? 'QUAD VAT' : 'CLONE VAT'}</span>
         <span style="font-size:9px; color:rgba(212,168,75,0.5);">ESC / WASD / CLICK AWAY TO STEP BACK</span>
       </div>
       <div style="font-size:11px; line-height:1.6; margin-top:10px;">${status}</div>${home && `
       <div style="font-size:11px; line-height:1.6; margin-top:6px;">${home}</div>`}${deps.stock ? `
       <div id="vat-stock" style="display:flex; flex-direction:column; gap:10px; margin-top:12px; padding-top:12px; border-top:1px solid rgba(212,168,75,0.18);"></div>` : ''}
       <div style="margin-top:12px;">${mine && deps.home && !picked ? button('vat-home-set', '🏠 MAKE THIS MY HOME', false) : ''}${
-        button('vat-spawn-toggle', mine ? '✗ FORGET THIS TANK' : '⭐ WAKE UP HERE', mine)}
+        button('vat-spawn-toggle', mine ? `✗ FORGET THIS ${tank.toUpperCase()}` : '⭐ WAKE UP HERE', mine)}
       </div>
       <div style="font-size:10px; color:rgba(212,168,75,0.65); line-height:1.6; margin-top:4px;">
         Your pick is saved on this device, per module.${atHome
@@ -5271,8 +5276,8 @@ export interface RobotDockUIDeps {
   modulesToTakeApart?: () => DisassemblyCandidate[];
   /** 🔧 Put them to one. Why they can't be, or null. */
   takeApart?: (roomId: string) => string | null;
-  /** 🧬 Put them to building a clone vat in the room, if they can. Why not, or null. */
-  buildVat?: () => string | null;
+  /** 🧬 Put them to building a clone vat or a quad vat in the room, if they can. Why not, or null. */
+  buildVat?: (quad: boolean) => string | null;
   /** 📦 What a loader robot of this room works with. */
   loads?: () => Omit<LoaderConsole, 'parked'>;
 }
@@ -5385,9 +5390,9 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
     render();
   };
 
-  const pressBuildVat = (): void => {
-    const refusal = deps.buildVat?.();
-    flash = refusal ? `A clone vat can't be built: ${refusal}` : null;
+  const pressBuildVat = (quad: boolean): void => {
+    const refusal = deps.buildVat?.(quad);
+    flash = refusal ? `A ${quad ? 'quad' : 'clone'} vat can't be built: ${refusal}` : null;
     render();
   };
 
@@ -5680,7 +5685,7 @@ export function createRobotDockUI(deps: RobotDockUIDeps): DeviceUI {
         const pressed = (e.target as HTMLElement).closest<HTMLElement>('[data-take-apart], [data-build-vat], [data-take-ore], [data-dig-ore], [data-pick-robot], [data-move-to], [data-bring-all], [data-send-away], [data-repair-robot], [data-build-robot], [data-cancel-robot]')?.dataset;
         if (pressed) praise = '';
         if (pressed?.takeApart) pressTakeApart(pressed.takeApart);
-        else if (pressed?.buildVat !== undefined) pressBuildVat();
+        else if (pressed?.buildVat) pressBuildVat(pressed.buildVat === 'quad');
         else if (pressed?.takeOre) void takeOre(pressed.takeOre as DugKind);
         else if (pressed?.digOre !== undefined) digFor(pressed.digOre as DugKind | '');
         else if (pressed?.pickRobot) pickRobot(pressed.pickRobot);

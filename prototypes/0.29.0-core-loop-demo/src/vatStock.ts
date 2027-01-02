@@ -21,6 +21,7 @@ import type { LivePanel } from './machinePanel';
 import { readPack } from './orePack';
 import { collectSales, giveBack, priceHere, setPrice, tendTill, tillHere, toggleFree, type Came } from './salesHere';
 import { pageChips, pricePageHtml, salesPageHtml, type VatPage } from './tillPanel';
+import { quadHere } from './waterDoc';
 import { meltIce, waterIn } from './waterHere';
 import { meltRefusal } from './waterPanel';
 
@@ -32,7 +33,7 @@ export function vatStock(itemId: string, free: boolean, people: () => readonly N
   if (!clonesCost()) {
     if (free || CLONE_DAY === null) return null;
     const from = cloneDayWords(CLONE_DAY);
-    return { html: () => vatNoticeHtml(from, tanksHere()), press: () => {} };
+    return { html: () => vatNoticeHtml(from, tanksHere(), quadHere() || undefined), press: () => {} };
   }
   let refused = '';
   let page: VatPage = 'vat';

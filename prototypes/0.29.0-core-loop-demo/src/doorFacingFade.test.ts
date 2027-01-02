@@ -54,8 +54,9 @@ describe('the near-wall door fade', () => {
     expect(faint).toHaveLength(2);
     expect(solid).toHaveLength(2);
     expect(DoorDockingPortSystem.FACING_FADE_OPACITY).toBeLessThanOrEqual(0.1);
-    for (const [, m] of faint) for (const mat of m) expect(mat.transparent).toBe(true);
-    for (const [, m] of solid) for (const mat of m) expect(mat.transparent).toBe(false);
+    // (What is drawn after a faint one shows through it: it is no cover.)
+    for (const [, m] of faint) for (const mat of m) expect([mat.transparent, mat.depthWrite]).toEqual([true, false]);
+    for (const [, m] of solid) for (const mat of m) expect([mat.transparent, mat.depthWrite]).toEqual([false, true]);
   });
 
   it('recompiles a material when it turns see-through or solid again', () => {

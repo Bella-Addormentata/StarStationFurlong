@@ -6,7 +6,7 @@
  * Pure: strings in, strings out. Pinned by waterPanel.test.ts.
  */
 
-import { CLONE_TAKES, clonesCost } from './cloneCost';
+import { clonesCost } from './cloneCost';
 import { thaws, type Co2IceHere } from './co2';
 import { whereToDig } from './digSites';
 import { listed } from './hullFitting';
@@ -26,7 +26,7 @@ export interface PackHere {
 export const iceButton = (what: 'melt' | 'take' | 'thaw', text: string): string => `<button type="button" data-ice="${what}" style="margin:4px 6px 6px 0; border-radius:6px; border:1px solid rgba(212,168,75,0.45); background:rgba(212,168,75,0.08); color:#f0c060; font-family:inherit; font-size:10px; font-weight:800; padding:5px 9px; cursor:pointer;">${text}</button>`;
 
 /** …the clone vats among it only once clones take anything. */
-const orVats = (what: readonly string[], vats: string): string => listed(clonesCost() ? [...what, vats] : what);
+const orVats = (what: readonly string[], ...vats: string[]): string => listed(clonesCost() ? [...what, ...vats] : what);
 
 /** What there is in the pools and tanks of these modules, sentence by sentence. */
 function standing({ modules, brought, needs, lacks, left, tanks }: WaterHere): string[] {
@@ -40,7 +40,7 @@ function standing({ modules, brought, needs, lacks, left, tanks }: WaterHere): s
     ...(tanks > 0 ? [`${inTanks} of ${tanks} ice is in the water tanks${needs === 0 ? ` ${of}` : ''}`] : []),
     ...(over > 0 ? [`${over} ice ${tanks > 0 ? 'more ' : ''}has melted ${of}, and waits for something to fill`] : []),
     ...(needs === 0 && left === 0 && tanks === 0 ? [`None ${of} yet`] : []),
-    ...(needs === 0 ? [orVats([`A pool takes ${iceToFill('lazy-pool')} ice`, `a hot tub ${iceToFill('hot-tub')}`, `a plant rack ${iceToFill('plant-rack')}`], `a clone vat ${CLONE_TAKES.ice}`)] : []),
+    ...(needs === 0 ? [orVats([`A pool takes ${iceToFill('lazy-pool')} ice`, `a hot tub ${iceToFill('hot-tub')}`, `a plant rack ${iceToFill('plant-rack')}`], `a clone vat ${iceToFill('clone-vat')}`, `a quad vat ${iceToFill('quad-vat')}`)] : []),
   ];
 }
 

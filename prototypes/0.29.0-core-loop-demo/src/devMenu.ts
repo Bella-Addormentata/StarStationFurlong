@@ -73,7 +73,7 @@ import { rebuildObstacles } from './obstacles';
 import { rebakeWalkableGrid } from './pathfinding';
 import { roomHalfExtents } from './floorPlanDoc';
 import { rebuildSeats } from './seats';
-import { collectRequiredReachable, findSpawnSpot, floodOrigin } from './spawnSpot';
+import { collectRequiredReachable, findSpawnSpot, floodOrigin, spotForQuad } from './spawnSpot';
 import { rebuildStands } from './stands';
 import { addThing } from './trunksHere';
 import { rebuildDevices } from './devices';
@@ -111,7 +111,6 @@ import { ROBOT } from './recipes';
 import { isBeingBuilt, leaveDockEmpty, madeOf, robotsAt, skipRobotBuild } from './robotDoc';
 import { cloneTrial, clonesCost, tryCloneRules } from './cloneCost';
 import { showHint } from './hud';
-import { isVat } from './water';
 import type { World } from './world';
 import { isFormFieldTarget } from './typingFocus';
 import { MAX_BOARDS_PER_ROOM, boardKindOf, countBoards } from './boardDoc';
@@ -126,17 +125,19 @@ const DEV_Z = 4500;
 
 /** Fixed room structure, 📦 crates, 🎁 sacks, 🤝 mats and 🖼️ posters, each of which has somebody's name
  *  on it (cratesHere.ts, sacksHere.ts, swapsHere.ts), and 🧬 the place where robots build a
- *  clone vat (vatJob.ts) — everything else in FURNITURE_DEFS is spawnable, but for the vat
- *  itself from the day on that clones take anything. */
+ *  clone vat (vatJob.ts) — everything else in FURNITURE_DEFS is spawnable, but for the clone vat
+ *  itself from the day on that clones take anything. (Not so the quad vat. Dorkmo, 2027-01-01: "For now
+ *  we'll use the dev menu to install the quad vat.") */
 const NON_SPAWNABLE: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
-  'fireplace-wall', 'bar-corner', 'wall-computer', 'cargo-crate', 'gas-can', 'gift-sack', 'paper-plane', 'swap-mat', 'knit-rug', 'poster', 'banner', 'guest-book', 'vat-site',
+  'fireplace-wall', 'bar-corner', 'wall-computer', 'cargo-crate', 'gas-can', 'gift-sack', 'paper-plane', 'swap-mat', 'knit-rug', 'poster', 'banner', 'guest-book', 'vat-site', 'quad-vat-site',
 ]);
-const vatIsBuilt = (kind: FurnitureKind): boolean => isVat(kind) && clonesCost();
+const vatIsBuilt = (kind: FurnitureKind): boolean => kind === 'clone-vat' && clonesCost();
 
 /** 🤖 Friendly dev-menu labels for kinds whose id doesn't read obviously. The
  *  charging dock IS how you place a robot — a placed dock spawns one robot at it
  *  (world.reconcileRobots), so label it so it's findable. */
 const KIND_LABELS: Partial<Record<FurnitureKind, string>> = {
+  'quad-vat': '🧬 QUAD VAT (FOUR CLONES AT A TIME, 10 BY 2 M)',
   'charging-dock': '🔌 CHARGING DOCK, BUILDS ROBOTS',
   'departures-board': '🚏 DEPARTURES BOARD',
   'corkboard': '📌 CORKBOARD (WALL)',
@@ -464,9 +465,10 @@ function spawnFurniture(kind: FurnitureKind): void {
   const spot: { x: number; z: number; rot?: Rot; mountParent?: string } | null =
     FURNITURE_DEFS[kind].mount === 'exterior-wall'
       ? findFreeExteriorSpot(kind, item, world.getPlayer().getPosition())
-      : findSpawnSpot(world, item); // 📺 interior wall kinds (the TV) hang on the wall it finds
+      : (kind === 'quad-vat' ? spotForQuad : findSpawnSpot)(world, item); // 📺 interior wall kinds (the TV) hang on the wall it finds
   if (!spot) {
-    showHint(`DEV: CAN'T SPAWN ${kind} — no valid spot (room is full).`);
+    showHint(kind === 'quad-vat' ? "DEV: a quad vat takes 10 by 2 m of floor where nobody stands, and nothing in front of it. There is no such place in this room."
+      : `DEV: CAN'T SPAWN ${kind} — no valid spot (room is full).`);
     return;
   }
   item.pos = { x: spot.x, z: spot.z };
@@ -690,7 +692,7 @@ function placeFromInventory(index: number, kind: FurnitureKind): void {
   const spot: { x: number; z: number; rot?: Rot; mountParent?: string } | null =
     FURNITURE_DEFS[kind].mount === 'exterior-wall'
       ? findFreeExteriorSpot(kind, item, world.getPlayer().getPosition())
-      : findSpawnSpot(world, item);
+      : (kind === 'quad-vat' ? spotForQuad : findSpawnSpot)(world, item);
   if (!spot) {
     showHint(`DEV: CAN'T PLACE ${kind} — no valid spot (room is full). Kept in inventory.`);
     return;

@@ -66,8 +66,16 @@ export const clonesCost = (now = Date.now()): boolean => trial || isCloneDay(now
 export const cloneTrial = (now = Date.now()): boolean | null => (isCloneDay(now) ? null : trial);
 
 /** What one takes: ice, whole units of CO₂, and the watt-hours that a fuel cell would
- *  make of its hydrogen. The ice is what a vat holds. */
+ *  make of its hydrogen. The ice is what a clone vat holds. */
 export const CLONE_TAKES = { ice: 5, co2: 8, hydrogen: 5000 } as const;
+
+/** 🧬 What one takes that a quad vat makes (quadVatBuild.ts). Dorkmo (2027-01-01): "a highly advanced vat
+ *  that is much more efficient per clone, but costs substantialy more to construct". It makes all clones of
+ *  the module that it stands in, also out of a clone vat beside it. */
+export const QUAD_TAKES = { ice: 1, co2: 1, hydrogen: 2000 } as const;
+
+export type CloneTakes = Record<keyof typeof CLONE_TAKES, number>;
+export const takesOf = ({ quad }: { quad?: true }): CloneTakes => (quad ? QUAD_TAKES : CLONE_TAKES);
 
 /** Whoever comes back to a module within this has nothing taken again: the line may
  *  have dropped. */
@@ -79,6 +87,8 @@ export interface CloneStores {
   vats: number;
   /** …and those in this one that still stand full from before the first day. */
   full: number;
+  /** 🧬 It is a quad vat that makes them. */
+  quad?: true;
   /** The ice it has past what its plants hold, its whole units of CO₂, and its
    *  hydrogen in watt-hours. */
   ice: number;
@@ -87,16 +97,17 @@ export interface CloneStores {
 }
 
 /** How many clones it can make. */
-export function clonesIn({ vats, full, ice, co2, hydrogen }: CloneStores): number {
+export function clonesIn({ vats, full, ice, co2, hydrogen, quad }: CloneStores): number {
   if (vats === 0) return 0;
+  const each = takesOf({ quad });
   // (What is in a gas tank is worked out from the clock, and never quite even.)
   const fills = (has: number, takes: number): number => Math.max(0, Math.floor(has / takes + 1e-6));
-  return full + Math.min(fills(ice, CLONE_TAKES.ice), fills(co2, CLONE_TAKES.co2), fills(hydrogen, CLONE_TAKES.hydrogen));
+  return full + Math.min(fills(ice, each.ice), fills(co2, each.co2), fills(hydrogen, each.hydrogen));
 }
 
 /** What the next one lacks of each; all 0 where one is ready. */
 export function clonesLack(stores: CloneStores): Pick<CloneStores, 'ice' | 'co2' | 'hydrogen'> {
-  const lacks = (what: keyof typeof CLONE_TAKES): number => (clonesIn(stores) > 0 ? 0 : Math.max(0, CLONE_TAKES[what] - stores[what]));
+  const lacks = (what: keyof CloneTakes): number => (clonesIn(stores) > 0 ? 0 : Math.max(0, takesOf(stores)[what] - stores[what]));
   return { ice: lacks('ice'), co2: lacks('co2'), hydrogen: lacks('hydrogen') };
 }
 

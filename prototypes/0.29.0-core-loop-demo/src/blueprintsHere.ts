@@ -45,7 +45,7 @@ export const mayEditHere = (): boolean => deps?.edits() === true;
 /** Parts of the room itself, 📦 what has somebody's name on it, and 🧬 vats. */
 const ROOM_ITSELF: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>(['fireplace-wall', 'bar-corner', 'wall-computer']);
 const NOT_ON_IT: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
-  ...ROOM_ITSELF, 'cargo-crate', 'gas-can', 'gift-sack', 'paper-plane', 'swap-mat', 'knit-rug', 'poster', 'banner', 'guest-book', 'pallet-jack', 'vat-site', 'clone-vat',
+  ...ROOM_ITSELF, 'cargo-crate', 'gas-can', 'gift-sack', 'paper-plane', 'swap-mat', 'knit-rug', 'poster', 'banner', 'guest-book', 'pallet-jack', 'vat-site', 'clone-vat', 'quad-vat-site', 'quad-vat',
 ]);
 const isOutside = (kind: FurnitureKind): boolean => (FURNITURE_DEFS[kind].mount ?? 'interior') !== 'interior' || recipeFor(kind)?.outside === true;
 const isOnOne = (kind: FurnitureKind): boolean => !NOT_ON_IT.has(kind) && !isOutside(kind);

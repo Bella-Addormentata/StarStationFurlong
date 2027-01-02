@@ -251,7 +251,7 @@ import {
 } from "./pusherCroupier";
 import { preferredSpawnVat, setPreferredSpawnVat } from "./spawnPoint";
 import { ROOM_WAIT_MS, type VatGuest } from "./vatLine";
-import { VAT_EXIT_ALONG, VAT_FOOTPRINT_HALF, VAT_GLASS_R, VAT_HOLD_ALONG, vatFloorY, vatPallorAt, vatSqueezeAt } from "./vatGauge";
+import { VAT_EXIT_ALONG, VAT_GLASS_R, VAT_HOLD_ALONG, vatFloorY, vatPallorAt, vatSqueezeAt } from "./vatGauge";
 import { registerFurnitureHandles } from "./furnitureHandles";
 import type { MapHologramHandle } from './mapHologram';
 import { commitRoomSplatsFrame } from './mapHologramSplats';
@@ -373,7 +373,7 @@ import { isMarkedOut, racksChanged } from "./warehouseDoc";
 import { createMachineRackUI } from "./machineRackUI";
 import { asBay, highOf, isRack } from "./racks";
 import { bayWith, emptySlots, freeBays } from "./racksHere";
-import { spotFacingPlayer, spotForRug, spotNear } from "./spawnSpot";
+import { spotFacingPlayer, spotForQuad, spotForRug, spotNear } from "./spawnSpot";
 import { machineOf } from "./stationMachines";
 import { crateOf, crates, drawersOf } from "./cratesDoc";
 import { createCrateUI } from "./crateUI";
@@ -405,6 +405,8 @@ import { clonesCost } from "./cloneCost";
 import { isOfficialRoom } from "./defaultStation";
 import { startVat } from "./vatJob";
 import { showVatSite } from "./vatSiteBuild";
+import { isQuad, tankIds, tanksAmong, vatOfTank, type VatTank } from "./vatSpots";
+import { showQuadVatSite } from "./quadVatBuild";
 import { createVatSiteUI } from "./vatSiteUI";
 import { createBenchUI, type BenchUIDeps } from "./benchUI";
 import { boxedName, hangsOutside, type BenchKind } from "./benchRecipes";
@@ -4145,7 +4147,9 @@ export class World {
     // released but with the seal still pending is unbound too, so nothing
     // keeps pointing at the removed vat (or rebinds to a new item with the
     // same id). Removing some other vat leaves the ceremony alone.
-    if (this.cloneVats.delete(itemId) && itemId === this.activeVatId) {
+    for (const tank of [...this.cloneVats.keys()].filter((id) => vatOfTank(id) === itemId)) {
+      this.cloneVats.delete(tank);
+      if (tank !== this.activeVatId) continue;
       this.player.abortVatSpawn();
       this.activeVatId = null;
     }
@@ -4512,11 +4516,8 @@ export class World {
       // keep the legacy mid-room spawn.
       const vat = this.findSpawnVat();
       if (vat) {
-        this.player.beginVatSpawn(
-          { x: vat.item.pos.x, z: vat.item.pos.z },
-          vat.item.rot * (Math.PI / 2),
-        );
-        this.activeVatId = vat.item.id;
+        this.player.beginVatSpawn(vat.tank, vat.tank.facing);
+        this.activeVatId = vat.tank.id;
       }
       // Queued without a vat too: the room may still be on its way here from
       // another computer, or be another one by then (START AT HOME, #79). The
@@ -4745,14 +4746,10 @@ export class World {
     // player's update, whose walk-out re-plan measures from the vat's pose.
     if (this.activeVatId !== null) {
       const bound = this.player.isVatBound()
-        ? FURNITURE.find((i) => i.id === this.activeVatId)
+        ? tanksAmong(FURNITURE).find((tank) => tank.id === this.activeVatId)
         : undefined;
-      if (bound) {
-        this.player.rebindVat(
-          { x: bound.pos.x, z: bound.pos.z },
-          bound.rot * (Math.PI / 2),
-        );
-      } else if (!this.player.isVatBound()) {
+      if (bound) this.player.rebindVat(bound, bound.facing);
+      else if (!this.player.isVatBound()) {
         this.activeVatId = null;
       }
     }
@@ -4821,7 +4818,10 @@ export class World {
 
     this.playGuestTurns();
     // 🧬 Advance clone-vat drain / door-spin cycles (same idiom)
-    for (const vat of this.cloneVats.values()) vat.update(deltaTime);
+    for (const [id, vat] of this.cloneVats) {
+      vat.taken = id === this.activeVatId && this.vatWait === 0;
+      vat.update(deltaTime);
+    }
 
     // 🎰 Keep physical cabinet reels synchronized for nearby spectators.
     // ⚡ (Not while they have no power.)
@@ -5203,10 +5203,13 @@ export class World {
       const to = pool ? pool.has / pool.needs : 1;
       const was = this.waterShown.get(group);
       const isNew = was === undefined && pool !== null && Math.abs(Date.now() - pool.at) < 5000;
-      const vat = this.cloneVats.get(id);
-      if (vat) {
-        if (isNew) vat.stand(0, true);
-        vat.stand(to, was === undefined && !isNew);
+      const tanks = tankIds(id, kind).map((tank) => this.cloneVats.get(tank));
+      if (tanks[0]) {
+        // 🧬 (A quad vat's fill one after the other, as each holds the water of a clone.)
+        tanks.forEach((tank, i) => {
+          if (isNew) tank?.stand(0, true);
+          tank?.stand(Math.min(1, Math.max(0, to * tanks.length - i)), was === undefined && !isNew);
+        });
         this.waterShown.set(group, to);
         continue;
       }
@@ -7439,7 +7442,7 @@ export class World {
     // 🧬 So is a vat, once it stands where it was built.
     const vat = this.vatKnown;
     if (vat && !this.vatJob && vat.roomId === World.activeRoomId() && FURNITURE.some(({ id }) => id === vatOf(vat))) {
-      say("✅ The clone vat is built. Click it for what its first clone needs.");
+      say(`✅ The ${vat.quad ? "quad" : "clone"} vat is built. Click it for what its first clone needs.`);
     }
     this.vatKnown = this.vatJob?.record ?? null;
     // ↔️ Said until it is heard: a room of a new size has its robots quiet.
@@ -7559,7 +7562,8 @@ export class World {
     }
     this.lengthJob = room.builds.find(isLengthBuild) ?? null;
     this.vatJob = room.builds.find(isVatBuild) ?? null;
-    showVatSite(this.vatJob);
+    showVatSite(this.vatJob?.record.quad ? null : this.vatJob);
+    showQuadVatSite(this.vatJob?.record.quad ? this.vatJob : null);
     showBenches(room.builds.filter(isMakeBuild));
     this.refreshLengthSite();
     this.refreshOutside(room.builds.filter(isHullBuild));
@@ -7794,26 +7798,23 @@ export class World {
   /** 🧬 And round a clone vat that goes up in the room: one at each side of it
    *  that has the floor for that, the first at its front. */
   private vatPost({ site }: VatBuild, slot: number): RobotPost | null {
-    const item = FURNITURE.find(({ id }) => id === site);
-    if (!item) return null;
-    const { pos, rot } = item;
-    const sides = [0, 1, 3, 2].flatMap((turn) => {
-      const by = rotXZ(0, VAT_FOOTPRINT_HALF + World.PILOT_HELM_SIDESTEP, ((rot + turn) % 4) as Rot);
-      const cell = nearestWalkableCell(pos.x + by.x, pos.z + by.z, 1);
-      return cell ? [{ x: cell.x, z: cell.z, faceAngle: Math.atan2(pos.x - cell.x, pos.z - cell.z) }] : [];
-    });
-    return sides.length > 0 ? this.workPost(sides[slot % sides.length], Math.floor(slot / sides.length)) : null;
+    return this.postRound(site, slot, (wide, deep) => [[0, deep], [wide, 0], [-wide, 0], [0, -deep]]);
   }
 
   /** 🛠️ And at a bench that something is made at: at its ends, or behind it, as its front is for
    *  whoever makes it. */
   private benchPost({ bench }: MakeBuild, slot: number): RobotPost | null {
-    const item = FURNITURE.find(({ id }) => id === bench);
+    return this.postRound(bench, slot, (wide, deep) => [[wide, 0], [-wide, 0], [0, deep], [0, -deep]]);
+  }
+
+  /** At the sides of a piece that have the floor for that, in this order. */
+  private postRound(piece: string, slot: number, order: (wide: number, deep: number) => ReadonlyArray<readonly [x: number, z: number]>): RobotPost | null {
+    const item = FURNITURE.find(({ id }) => id === piece);
     const size = item && FURNITURE_DEFS[item.kind].footprint;
     if (!item || !size) return null;
     const { pos, rot } = item;
     const [wide, deep] = [size.w / 2 + World.PILOT_HELM_SIDESTEP, size.d / 2 + World.PILOT_HELM_SIDESTEP];
-    const sides = ([[wide, 0], [-wide, 0], [0, deep], [0, -deep]] as const).flatMap(([x, z]) => {
+    const sides = order(wide, deep).flatMap(([x, z]) => {
       const by = rotXZ(x, z, rot);
       const cell = nearestWalkableCell(pos.x + by.x, pos.z + by.z, 1);
       return cell ? [{ x: cell.x, z: cell.z, faceAngle: Math.atan2(pos.x - cell.x, pos.z - cell.z) }] : [];
@@ -7840,16 +7841,16 @@ export class World {
     return base && this.workPost(base, slot);
   }
 
-  /** 🧬 Put this room's robots to building a clone vat, close to the player and
-   *  with its front to them where there is room for that. Why they can't, or
-   *  null once they are at it. */
-  private buildVat(): string | null {
+  /** 🧬 Put this room's robots to building a clone vat or a quad vat, close to the
+   *  player and with its front to them where there is room for that. Why they
+   *  can't, or null once they are at it. */
+  private buildVat(quad: boolean): string | null {
     if (!canEditRoom().ok) return "that takes someone who may change this room";
-    const kind = "vat-site";
+    const kind = quad ? "quad-vat-site" : "vat-site";
     const id = `${kind}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    const spot = spotFacingPlayer(this, { id, kind, pos: { x: 0, z: 0 }, rot: 0, movable: true });
-    if (!spot) return "there is no free place for it in this room, 2 by 2 m of floor";
-    return startVat(World.activeRoomId(), id, { x: spot.x, z: spot.z, rot: spot.rot ?? 0 });
+    const spot = (quad ? spotForQuad : spotFacingPlayer)(this, { id, kind, pos: { x: 0, z: 0 }, rot: 0, movable: true });
+    if (!spot) return `there is no free place for it in this room, ${quad ? "10 by 2 m of floor where nobody stands and nothing in front of it" : "2 by 2 m of floor"}`;
+    return startVat(World.activeRoomId(), id, { x: spot.x, z: spot.z, rot: spot.rot ?? 0 }, quad);
   }
 
   /** 🏗️ Where the `slot`th robot of a job stands: the first at `base`, inside
@@ -8809,7 +8810,8 @@ export class World {
       const isMySpawn = () => preferredSpawnVat(roomId) === deviceId;
       const ui = createCloneVatUI({
         isMySpawn,
-        isEffectiveSpawn: () => this.findSpawnVat()?.item.id === deviceId,
+        isEffectiveSpawn: () => this.findSpawnVat()?.tank.item === deviceId,
+        quad: FURNITURE.some(({ id, kind }) => id === deviceId && isQuad(kind)),
         setMySpawn: (on) => {
           setPreferredSpawnVat(roomId, on ? deviceId : null);
           home?.tankPicked(on);
@@ -9133,7 +9135,7 @@ export class World {
         modulesToTakeApart: () => this.dockingSystem?.modulesToTakeApart() ?? [],
         takeApart: (roomId) => this.dockingSystem?.takeApart(roomId) ?? null,
         // 🧬 From the day on that clones take anything, this is how to come by a vat.
-        buildVat: clonesCost() ? () => this.buildVat() : undefined,
+        buildVat: clonesCost() ? (quad) => this.buildVat(quad) : undefined,
         loads: () => this.loadsHere(),
         roomInLine: () => this.dockLines.room(deviceId),
         lineTakes: (more) => this.dockLines.takes(deviceId, more, dockFloor(), this.robots),
@@ -9352,34 +9354,23 @@ export class World {
 
   // ── 🧬 Clone-vat spawn choreography (owner request) ─────────────────────────
 
-  /** My preferred vat when saved (spawnPoint.ts — the vat panel's "wake up
-   *  here"), else the first clone-vat item with a live handle, else null
-   *  (vat-less room). */
-  private findSpawnVat(prefId = preferredSpawnVat(World.activeRoomId())): {
-    item: FurnitureItem;
+  /** The tank `prefer`, or the first one of the vat that is called so: my preferred
+   *  vat when saved (spawnPoint.ts — the vat panel's "wake up here"). Else, or if
+   *  that is gone, the first tank with a live handle, else null (vat-less room). */
+  private findSpawnVat(prefer = preferredSpawnVat(World.activeRoomId())): {
+    tank: VatTank;
     handle: CloneVatHandle;
   } | null {
-    if (prefId) {
-      const item = FURNITURE.find(
-        (i) => i.kind === "clone-vat" && i.id === prefId,
-      );
-      const handle = item ? this.cloneVats.get(item.id) : undefined;
-      if (item && handle) return { item, handle };
-      // Saved vat gone (removed/never synced) — fall through to first-found.
-    }
-    for (const item of FURNITURE) {
-      if (item.kind !== "clone-vat") continue;
-      const handle = this.cloneVats.get(item.id);
-      if (handle) return { item, handle };
-    }
-    return null;
+    const tanks = tanksAmong(FURNITURE).filter(({ id }) => this.cloneVats.has(id));
+    const tank = tanks.find(({ id }) => id === prefer) ?? tanks.find(({ item }) => item === prefer) ?? tanks[0];
+    return tank ? { tank, handle: this.cloneVats.get(tank.id)! } : null;
   }
 
   /** 🎬 Where the vat a spawn would use stands, and which way its door faces
    *  (the arrival frames it, arrivalSequence.ts), or null in a room without one. */
   public getSpawnVatCentre(): { x: number; z: number; facing: number } | null {
     const found = this.findSpawnVat();
-    return found ? { x: found.item.pos.x, z: found.item.pos.z, facing: found.item.rot * (Math.PI / 2) } : null;
+    return found ? { x: found.tank.x, z: found.tank.z, facing: found.tank.facing } : null;
   }
 
   /**
@@ -9396,12 +9387,12 @@ export class World {
   public respawnAtVat(): boolean {
     if (this.isMorphing || !this.findSpawnVat()) return false;
     const turn = this.vatTurn?.();
-    const { item, handle } = this.findSpawnVat(turn ?? undefined)!;
+    const { tank, handle } = this.findSpawnVat(turn ?? undefined)!;
     if (turn === null) {
       if (this.vatWait > 0) return true;
       this.vatWait = ROOM_WAIT_MS / 1000;
-      this.player.beginVatSpawn({ x: item.pos.x, z: item.pos.z }, item.rot * (Math.PI / 2));
-      this.activeVatId = item.id;
+      this.player.beginVatSpawn(tank, tank.facing);
+      this.activeVatId = tank.id;
       this.player.mesh.visible = false;
       return true;
     }
@@ -9411,16 +9402,12 @@ export class World {
     // with the hold, so a cycle abandoned mid-drain shuts down at once.
     const seal = () => {
       handle.closeAndRefill();
-      this.onVatStep?.("out", item.id);
+      this.onVatStep?.("out", tank.id);
     };
-    this.player.beginVatSpawn(
-      { x: item.pos.x, z: item.pos.z },
-      item.rot * (Math.PI / 2),
-      seal,
-    );
-    this.activeVatId = item.id;
-    this.guestTurns.delete(item.id);
-    this.onVatStep?.("in", item.id);
+    this.player.beginVatSpawn(tank, tank.facing, seal);
+    this.activeVatId = tank.id;
+    this.guestTurns.delete(tank.id);
+    this.onVatStep?.("in", tank.id);
     handle.beginSpawnCycle(() => {
       // A released clone has already sealed the vat (which drops this
       // callback); belt and braces — never leave the door open and dry.
@@ -9429,9 +9416,9 @@ export class World {
     return true;
   }
 
-  /** 🧬 The vats of this room, in the order in which they are taken. */
+  /** 🧬 The tanks in this room, in the order in which they are taken. */
   public vatIds(): string[] {
-    return FURNITURE.filter((i) => i.kind === "clone-vat" && this.cloneVats.has(i.id)).map((i) => i.id);
+    return tanksAmong(FURNITURE).flatMap(({ id }) => (this.cloneVats.has(id) ? [id] : []));
   }
 
   /** 🧬 The player is in the room, and unseen until a vat is free. */
@@ -9482,11 +9469,10 @@ export class World {
    *  hasn't looked into the room yet: it is not seen. */
   private poseInVat(avatar: RemoteAvatar, guest: VatGuest | undefined): void {
     const { position: pos, scale } = avatar.rig.masterGroup;
-    const far = (i: FurnitureItem): number => Math.hypot(pos.x - i.pos.x, pos.z - i.pos.z);
-    const vat = FURNITURE.find((i) => i.kind === "clone-vat" && far(i) < VAT_EXIT_ALONG);
+    const far = (tank: VatTank): number => Math.hypot(pos.x - tank.x, pos.z - tank.z);
+    const vat = tanksAmong(FURNITURE).filter((tank) => far(tank) < VAT_EXIT_ALONG).sort((a, b) => far(a) - far(b))[0];
     if (vat && guest?.step === "in" && guest.vat === vat.id) {
-      const face = vat.rot * (Math.PI / 2);
-      const along = Math.max(VAT_HOLD_ALONG, (pos.x - vat.pos.x) * Math.sin(face) + (pos.z - vat.pos.z) * Math.cos(face));
+      const along = Math.max(VAT_HOLD_ALONG, (pos.x - vat.x) * Math.sin(vat.facing) + (pos.z - vat.z) * Math.cos(vat.facing));
       const squeeze = vatSqueezeAt(along);
       avatar.rig.holdStandardShape(true);
       avatar.rig.setPallor(1);

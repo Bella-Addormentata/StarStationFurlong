@@ -100,7 +100,7 @@ it('🧬 clone vats are spoken of from the day on that a clone takes anything', 
   tryCloneRules(true);
   expect(words(water(12, [30, 5]))).toBe('WATER 12 of 35 ice is in for the pools, hot tubs, plant racks and clone vats here. 23 more fills them. It is dug at the Silent Ring.');
   expect(words(water(30, [30]))).toBe('WATER Every pool, hot tub, plant rack and clone vat here is full.');
-  expect(words(water(0, [], 80))).toContain('A pool takes 30 ice, a hot tub 4, a plant rack 1 and a clone vat 5.');
+  expect(words(water(0, [], 80))).toContain('A pool takes 30 ice, a hot tub 4, a plant rack 1, a clone vat 5 and a quad vat 4.');
   expect(fillingLine('hot-tub', 0, { has: 0, needs: 4, wants: 22 })).toContain('Plants, clone vats and older pools get theirs first, so it takes 22 ice');
   expect(fillingLine('hot-tub', 12, { has: 0, needs: 4, wants: 10 })).toContain('Plants, clone vats and older pools get theirs first: 10 more');
 });

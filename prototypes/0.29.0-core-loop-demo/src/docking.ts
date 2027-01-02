@@ -5619,6 +5619,8 @@ export class DoorDockingPortSystem {
           mat.transparent = transparent;
           mat.needsUpdate = true;
         }
+        // A faint door is no cover for what is drawn after it (🧬 the baths of a quad vat).
+        mat.depthWrite = !transparent;
       }
     }
   }
@@ -5823,6 +5825,7 @@ export class DoorDockingPortSystem {
                 opacity: m.opacity,
                 baseOpacity: m.userData.baseOpacity as number | undefined,
                 transparent: m.transparent,
+                depthWrite: m.depthWrite,
               };
             }
             const prev = m.userData.ghostPrev as {
@@ -5831,6 +5834,7 @@ export class DoorDockingPortSystem {
             };
             const target = Math.min(0.16, prev.baseOpacity ?? 1);
             m.transparent = true;
+            m.depthWrite = false;
             m.userData.baseOpacity = target;
             m.opacity = Math.min(m.opacity, target);
           } else if (m.userData.ghostPrev !== undefined) {
@@ -5838,9 +5842,11 @@ export class DoorDockingPortSystem {
               opacity: number;
               baseOpacity?: number;
               transparent: boolean;
+              depthWrite: boolean;
             };
             delete m.userData.ghostPrev;
             m.transparent = prev.transparent;
+            m.depthWrite = prev.depthWrite;
             if (prev.baseOpacity === undefined) delete m.userData.baseOpacity;
             else m.userData.baseOpacity = prev.baseOpacity;
             m.opacity = prev.opacity;

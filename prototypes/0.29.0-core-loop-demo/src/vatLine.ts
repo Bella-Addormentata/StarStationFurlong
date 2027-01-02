@@ -21,9 +21,13 @@
  * from when it saw the entry change, since computers' clocks differ. Older games
  * have no entries: they come out at once, as before.
  *
+ * 🧬 A quad vat has four tanks, and each counts as a vat here (vatSpots.ts).
+ *
  * Here are the rules and the words. main.ts asks and shows, world.ts holds the
  * clone back until it is its turn.
  */
+
+import { vatOfTank } from './vatSpots';
 
 /** The room's shared map, by player id (identity.ts). */
 export const VAT_LINE_MAP = 'vatLine';
@@ -89,7 +93,8 @@ export interface Standing {
   seconds: number;
 }
 
-/** Where `me` stands in the line, in a room with these vats. */
+/** Where `me` stands in the line, in a room with these vats. `prefer`: the one they picked, a tank or a vat with
+ *  several. */
 export function standing(line: Line, vats: readonly string[], me: string, prefer: string | null = null): Standing {
   const whose = vatHolders(line);
   const theirs = vats.find((v) => whose.get(v) === me);
@@ -101,7 +106,7 @@ export function standing(line: Line, vats: readonly string[], me: string, prefer
   const before = Math.max(0, waiting.findIndex(([id]) => id === me));
   const ahead = busy + before;
   return {
-    take: before === 0 && free.length > 0 ? (prefer && free.includes(prefer) ? prefer : free[0]) : null,
+    take: before === 0 && free.length > 0 ? free.find((v) => v === prefer) ?? free.find((v) => vatOfTank(v) === prefer) ?? free[0] : null,
     ahead,
     seconds: VAT_TURN_S * Math.max(1, Math.floor(ahead / Math.max(1, vats.length))),
   };

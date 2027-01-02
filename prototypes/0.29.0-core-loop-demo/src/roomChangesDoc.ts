@@ -32,6 +32,7 @@ import { wasBuiltHere } from './moduleBuildDoc';
 import { MAPS, AREAS, areaOf, asChange, changeBytes, changeId, inPlace, needFor, placeOf, readChanges, signChange, type Change, type Draft, type Listed, type Need } from './roomChanges';
 import { movedWindow } from './roomShift';
 import { isSignedBy, signedOnce, type SignedOnce } from './signedOnce';
+import { isVat } from './water';
 import { isWindowLayoutRecord } from './windowLayoutDoc';
 
 /** The lines, by their ids. */
@@ -39,7 +40,7 @@ export const CHANGES_MAP = 'changes';
 
 /** What anybody may put into a room, or take out of it, by rules of its own. (The place for a vat is there for as long
  *  as the job is that it was kept for: moduleBuildDoc.ts.) */
-const FREE: ReadonlySet<FurnitureKind> = new Set(['cargo-crate', 'gift-sack', 'gas-can', 'swap-mat', 'pallet-jack', 'vat-site']);
+const FREE: ReadonlySet<FurnitureKind> = new Set(['cargo-crate', 'gift-sack', 'gas-can', 'swap-mat', 'pallet-jack', 'vat-site', 'quad-vat-site']);
 
 /** Somebody who may build there has been in the room for so long before the list begins. */
 export const BEGINS_AFTER = 15_000;
@@ -212,7 +213,7 @@ const DOORS_MARKED = placeOf('doorLayout', META_KEY);
  *  there signs it. */
 function cameByItself({ doc }: Guard, place: string, value: unknown, { things }: Listed): boolean {
   const { map, key } = inPlace(place);
-  if (map === 'furniture') return isFurnitureRecord(value) && value.kind === 'clone-vat' && wasBuiltHere(doc, key);
+  if (map === 'furniture') return isFurnitureRecord(value) && isVat(value.kind) && wasBuiltHere(doc, key);
   // (That a room says itself which doors it has makes no difference where there is one.)
   if (place === DOORS_MARKED) return [...doc.getMap(map).values()].some(isDoorLayoutRecord);
   return map === 'doorLayout' && ![...things].some(([other, { value: door }]) => inPlace(other).map === map && isDoorLayoutRecord(door));

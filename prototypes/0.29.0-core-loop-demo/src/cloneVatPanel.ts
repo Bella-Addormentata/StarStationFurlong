@@ -7,7 +7,7 @@
  * Pure: strings in, HTML out. Pinned by cloneVatPanel.test.ts.
  */
 
-import { CLONE_TAKES, amounts, clonesIn, clonesLack, readyWords, type CloneStores } from './cloneCost';
+import { amounts, clonesIn, clonesLack, readyWords, takesOf, type CloneStores } from './cloneCost';
 import { whereToDig } from './digSites';
 import { TANK_COLOR } from './hullTank';
 import { PANEL_BAD, PANEL_GOOD, panelBar, panelButton, panelLine } from './machinePanel';
@@ -54,11 +54,12 @@ function sources({ stores, tanks, wants, ice }: VatStock & { stores: CloneStores
   ];
 }
 
-/** Before the first day, so that whoever has a vat can get ready for it. `from`: when it begins. */
-export function vatNoticeHtml(from: string, tanks: VatStock['tanks']): string {
+/** Before the first day, so that whoever has a vat can get ready for it. `from`: when it begins. `quad`: a quad
+ *  vat makes the clones here. */
+export function vatNoticeHtml(from: string, tanks: VatStock['tanks'], quad?: true): string {
   return [
     `<b>From ${from} on a clone takes something.</b>`,
-    `Whoever beams here then has theirs made of ${amounts(CLONE_TAKES)}, out of what the station's modules share. Each vat that stands by then is full for the first one. Who starts the game here wakes up for free, as ever.`,
+    `Whoever beams here then has theirs made of ${amounts(takesOf({ quad }))}, out of what the station's modules share. Each vat that stands by then is full for the first one. Who starts the game here wakes up for free, as ever.`,
     ...(tanks.co2 ? [] : [co2From(false)]),
     ...(tanks.hydrogen ? [] : [hydrogenFrom(false)]),
   ].map((line) => panelLine(line)).join('');
@@ -69,16 +70,17 @@ export function vatStockHtml(stock: VatStock): string {
   if (free) return panelLine('Clones are free here, for everybody.', PANEL_GOOD);
   if (!stores) return panelLine('What there is for clones here is still being counted.');
   const put = Math.min(wants, ice);
+  const takes = takesOf(stores);
   return [
     panelLine(`<b>${readyWords(stores)}</b>`, clonesIn(stores) > 0 ? PANEL_GOOD : PANEL_BAD),
-    bar('WATER', stores.ice, CLONE_TAKES.ice, ' ice', TANK_COLOR.water),
-    bar('CO₂', stores.co2, CLONE_TAKES.co2, '', TANK_COLOR.co2),
-    bar('HYDROGEN', stores.hydrogen / 1000, CLONE_TAKES.hydrogen / 1000, ' kWh', TANK_COLOR.hydrogen),
+    bar('WATER', stores.ice, takes.ice, ' ice', TANK_COLOR.water),
+    bar('CO₂', stores.co2, takes.co2, '', TANK_COLOR.co2),
+    bar('HYDROGEN', stores.hydrogen / 1000, takes.hydrogen / 1000, ' kWh', TANK_COLOR.hydrogen),
     ...(put > 0 ? [panelButton(`PUT IN ${put} ICE`, 'ice')] : []),
     ...(thaws > 0 ? [panelButton(`PUT IN ${thaws} CO₂ ICE`, 'thaw')] : []),
     ...(refused ? [panelLine(refused, PANEL_BAD)] : []),
     ...sources({ ...stock, stores }).map((line) => panelLine(line)),
     ...(stores.full > 0 ? [panelLine(`${stores.full === 1 ? 'One vat stands' : `${stores.full} vats stand`} full here from before: the first clone out of ${stores.full === 1 ? 'it' : 'each'} takes nothing.`)] : []),
-    panelLine(`Whoever beams here has their clone made of ${amounts(CLONE_TAKES)}, out of what the station's modules share${price && `, and pays ${price} to whose module it is`}. Who starts the game here wakes up for free.`),
+    panelLine(`Whoever beams here has their clone made of ${amounts(takes)}, out of what the station's modules share${price && `, and pays ${price} to whose module it is`}. Who starts the game here wakes up for free.`),
   ].join('');
 }

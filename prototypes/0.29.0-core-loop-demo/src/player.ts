@@ -76,6 +76,7 @@ import { WaypointReticle } from "./waypoint";
 import { CELL_REACHED, floorSpot, planWalk, walkStep } from "./pathfinding";
 import { roomWalkBounds, clampToRoomWalk } from "./floorPlanDoc";
 import { movedDevice, movedSeat, movedSpot, type RoomShift } from "./roomShift";
+import type { VatSpot } from "./vatSpots";
 import { OBSTACLES, PLAYER_R, resolveObstacles } from "./obstacles";
 import {
   VAT_HOLD_ALONG,
@@ -323,7 +324,7 @@ export class Player {
   /** The vat's axis on the floor. The clone stands on the line from here
    *  through the door, and the clearance gauge (vatGauge.ts) that squeezes
    *  it is measured along that line. */
-  private vatCentre = { x: 0, z: 0 };
+  private vatCentre: VatSpot = { x: 0, z: 0 };
   /** Door direction (= the clone's facing) — the line's heading. */
   private vatFacing = 0;
   /** Seals the vat behind the clone (door shut, then refill). Armed when the
@@ -2935,13 +2936,13 @@ export class Player {
    * runs yet (the boot hold, before the reveal).
    */
   public beginVatSpawn(
-    centre: { x: number; z: number },
+    centre: VatSpot,
     faceAngle: number,
     onSeal?: () => void,
   ): void {
     this.beamTo(centre.x, centre.z);
     this.vatPhase = "HOLD";
-    this.vatCentre = { x: centre.x, z: centre.z };
+    this.vatCentre = { ...centre };
     this.vatHoldTimer = 0;
     this.vatFacing = faceAngle;
     this.vatOnClear = onSeal ?? null;
@@ -3135,7 +3136,7 @@ export class Player {
    * the door-clearance check measures from where the door now is. A no-op
    * while the pose is unchanged (World calls it every frame).
    */
-  public rebindVat(centre: { x: number; z: number }, faceAngle: number): void {
+  public rebindVat(centre: VatSpot, faceAngle: number): void {
     // ORPHANED: that vat is gone. The clone is no longer tied to it, even if
     // an item with the same id comes back.
     if (!this.isVatBound() || this.vatPhase === "ORPHANED") return;
@@ -3150,7 +3151,7 @@ export class Player {
     const along =
       (pos.x - this.vatCentre.x) * Math.sin(this.vatFacing) +
       (pos.z - this.vatCentre.z) * Math.cos(this.vatFacing);
-    this.vatCentre = { x: centre.x, z: centre.z };
+    this.vatCentre = { ...centre };
     this.vatFacing = faceAngle;
     if (this.vatPhase === "NONE") return; // released: the seal check re-aims
     this.logicalAngle = faceAngle;
