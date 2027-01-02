@@ -260,21 +260,23 @@ A clone takes 5 ice, 8 CO₂ and 5 kWh of hydrogen. That much is used only by pl
 
 - **Hydrogen is easy.** It takes power that the station has, and a few machines. For 50 clones a day those, the scrubbers, their racks and three big tanks come to about 800 ore at today's prices.
 - **Ice is a matter of hauling.** For 10 a day one robot ferry to the Ring is nearly enough. For more there isn't enough ice: once the rocks are there only once for everybody (§4.2), 63 ice a day are 12 clones in the whole game. And nobody melts it but a player, by hand, out of their pack. Loader robots would have to empty crates of ice into the water tanks.
-- **CO₂ is the real obstacle with the vats that we have, and size doesn't help.** It comes only from breathing. One clone takes what a player breathes out in eight hours, and hardly anybody stays for eight hours each time that they beam in. A bigger station with more machines has no more of it.
+- **CO₂ is the real obstacle with the vats that we have, and size doesn't help.** It came only from breathing when this was calculated. One clone takes what a player breathes out in eight hours, and hardly anybody stays for eight hours each time that they beam in. A bigger station with more machines has no more of it.
 
-**The way out is an advanced vat: the CLONE BAY** (the owner's idea). Four vats in a row with machinery on either end: 10 by 2 m, so one side of a standard module. One end gets back the water and the CO₂ that a normal vat lets go, the other makes the hydrogen do more.
+**The way out is an advanced vat: the QUAD VAT** (the owner's idea). Four vats in a row with machinery on either end: 10 by 2 m, so one side of a standard module. One end gets back the water and the CO₂ that a normal vat lets go, the other makes the hydrogen do more.
 
-| | A normal vat | The clone bay |
+> **Built** on the branch `claude/quad-vat-co2-ice`, together with CO₂ ice (see below), after the owner said on 2027-01-01: "Let's add your minable co2 idea also. For now we'll use the dev menu to install the quad vat. People on a different station can build it from scratch when they want to." The table shows it as it is built.
+
+| | A normal vat | The quad vat |
 |---|---|---|
 | **A clone takes** | 5 ice, 8 CO₂, 5 kWh of hydrogen | **1 ice, 1 CO₂, 2 kWh of hydrogen** |
 | **At the same time** | one, in 10 seconds | four |
 | **Power** while it stands there | 3 kW | 12 kW, more than a standard module has to spare. So it takes a station, and not a lone module. |
-| **To build** | 96 ore | **4,000 ore and 10 gold.** That is two standard modules at the new price. Gold is found about every third week, and nobody gets more than two of a day (§4.2), so it takes five players, or some patience. |
-| **Built by** | Robots, in the room | The same. It is no piece that anybody carries: to move it, one takes it apart. |
+| **To build** | 96 ore | **4,000 ore**, as beams, plates, pipes and insulation. That is two standard modules at the new price. The 10 gold of this plan's first version are left out: robots build out of building materials only, and gold isn't one. |
+| **Built by** | Robots, in the room | The same: 480 minutes for one robot, 120 for four. For now the DEV menu has it as well, for SSF‑WELCOME. |
 
 Of the three amounts the CO₂ counts most. **One unit is what a player breathes out in an hour. So whoever beams in and stays for an hour has paid for it.**
 
-| SSF‑WELCOME with a clone bay, a day | 10 clones | 50 clones | 200 clones |
+| SSF‑WELCOME with a quad vat, a day | 10 clones | 50 clones | 200 clones |
 |---|---|---|---|
 | Ice | 10 | 50, a pack | 200 |
 | CO₂, as players aboard day and night | less than 1 | 2 | 8 |
@@ -287,7 +289,9 @@ So up to about 50 clones a day SSF‑WELCOME could run by the normal rules, with
 - **Goods still don't beam.** It makes players travel more easily, and takes nothing from haulers.
 - **It could be the first thing that all build together.** The yard at SSF‑WELCOME shows how much is there and how much is missing, and everybody can put something in.
 
-If SSF‑WELCOME outgrows even that, or so that normal vats aren't short of CO₂ everywhere, there are two more things: **frozen CO₂ in the ice rocks**, as in real comets, and **loader robots** that empty crates of ice into the tanks. Neither is needed for the start.
+So that normal vats aren't short of CO₂ everywhere, there is **CO₂ ice in the ice rocks**, as in real comets (built with the quad vat). From January 4, 2027 the two ice rocks at the Ring have about 27 units of it a day. One unit is one CO₂: enough for 3 clones a day out of a normal vat, or for 27 out of a quad vat. It is dug and hauled like any ore, and a player puts it into the CO₂ tanks at a wall computer, out of their pack.
+
+If SSF‑WELCOME outgrows even that, **loader robots** could empty crates of both kinds of ice into the tanks. They aren't needed for the start.
 
 **How to know when it is time:** the vats of SSF‑WELCOME stay free, but count. Their panel shows how many clones came out today, what they would have taken, and what the station made and brought in. Once that came out even for 30 days in a row, the special rule can go. Nobody gets stuck by it: where a vat lacks something, one stays where one is, and starting the game at one's own bunk is free all the same.
 
@@ -353,7 +357,7 @@ Each can be merged by itself. Rules that all games have to agree on begin on a s
 | **9. More far fields** | §4.3. | A trip there and back takes ice, and pays. |
 | **10. Wear** | §5, if the owner wants it. | A month away costs nothing. A busy workshop asks for a part now and then. |
 | **Any time after 2: stores of players** | What §3.6 has beyond step 2: fee, rent and notice. Then paying each other. | A store with two customers works while its owner is offline. One pays the other. The owner gives notice, and nobody loses anything. |
-| **Any time after 5: the clone bay** | §3.8, for every station, and a count at the vats of SSF‑WELCOME. Frozen CO₂, more ice and loader robots that fill tanks only if they are needed. | Four players come out at once. The panel shows a day's clones, what they took, and what the station made and brought in. |
+| **The quad vat and CO₂ ice** | Built (§3.8). What is left: a count at the vats of SSF‑WELCOME, and the quad vat out of the DEV menu with everything else. More ice and loader robots that fill tanks only if they are needed. | Four players come out at once. The panel shows a day's clones, what they took, and what the station made and brought in. |
 
 Steps 1 to 4 are good for new players even if the DEV menu stays for a while. Step 2 can be played as soon as it is built, and needs nothing of the rest. Between steps 6 and 8 each ship still digs its own copy, so ore is plentiful then. That is a gentle start, and no harm.
 
@@ -376,7 +380,7 @@ Each has what this plan goes by until the owner says otherwise. (Decided on 2027
 6. **Does a module pay rent at SSF‑WELCOME?** The first month is free. Then a high rent in ore, as in the design document, so that players move on.
 7. **Does plain furniture cost anything?** Yes, a little. Otherwise a home is furnished for nothing, and only machines are crafted.
 8. **Do machines wear out?** Yes, lightly, and last of all.
-9. **What does a clone bay cost, and what does it save?** 4,000 ore and 10 gold, and a clone takes 1 ice, 1 CO₂ and 2 kWh. Until SSF‑WELCOME has one and pays for its clones, its vats stay free (§3.8).
+9. **What does a quad vat cost, and what does it save?** 4,000 ore, and a clone takes 1 ice, 1 CO₂ and 2 kWh. So it is built. Until SSF‑WELCOME has one and pays for its clones, its vats stay free (§3.8).
 10. **When does the DEV menu go?** When step 5 has been played through on two computers.
 
 All other numbers in here are opening guesses, to be tuned after some play.
