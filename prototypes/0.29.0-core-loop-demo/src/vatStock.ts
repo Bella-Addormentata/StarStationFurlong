@@ -30,19 +30,29 @@ const tanksHere = (): VatStock['tanks'] => ({ co2: typeof co2Here() === 'number'
 /** `free`: clones take nothing here. `people`: the players to pick from who else goes free. Null:
  *  there is nothing to say, as no such day is set, or it changes nothing here. */
 export function vatStock(itemId: string, free: boolean, people: () => readonly Named[] = () => []): LivePanel | null {
-  if (!clonesCost()) {
-    if (free || CLONE_DAY === null) return null;
-    const from = cloneDayWords(CLONE_DAY);
-    return { html: () => vatNoticeHtml(from, tanksHere(), quadHere() || undefined), press: () => {} };
-  }
   let refused = '';
+  const fits = (): number => thaws(co2IceHere());
+  const melt = async (what: 'ice' | 'thaw'): Promise<void> => {
+    const put = await (what === 'ice' ? meltIce(wants) : thawCo2Ice());
+    refused = typeof put === 'string' ? meltRefusal(put) : '';
+  };
+  if (!clonesCost()) {
+    const from = free || CLONE_DAY === null ? null : cloneDayWords(CLONE_DAY);
+    // (🌫️ But for CO₂ ice, which goes into the tanks on any day.)
+    if (from === null && fits() === 0) return null;
+    return {
+      html: () => (from === null ? vatStockHtml({ free: true, stores: null, tanks: tanksHere(), wants: 0, ice: 0, thaws: fits(), refused, price: '' })
+        : vatNoticeHtml(from, tanksHere(), quadHere() || undefined, { thaws: fits(), refused })),
+      press: (what) => (what === 'thaw' ? melt(what) : undefined),
+    };
+  }
   let page: VatPage = 'vat';
   /** What came of the last button on the owner's pages, and whether that is still being found out. */
   let came: Came | null = null;
   let isAsking = false;
   const wants = (): number => waterIn(itemId)?.wants ?? 0;
   const vat = (): string => vatStockHtml({
-    free, stores: cloneStoresHere(), tanks: tanksHere(), wants: wants(), ice: readPack().ice, thaws: thaws(co2IceHere()), refused,
+    free, stores: cloneStoresHere(), tanks: tanksHere(), wants: wants(), ice: readPack().ice, thaws: fits(), refused,
     price: priceHere('clone'),
   });
   const ask = async (does: Promise<Came | null>): Promise<void> => {
@@ -57,10 +67,8 @@ export function vatStock(itemId: string, free: boolean, people: () => readonly N
     },
     async press(what) {
       const [verb, of] = what.split(':');
-      if (verb === 'ice' || verb === 'thaw') {
-        const put = await (verb === 'ice' ? meltIce(wants) : thawCo2Ice());
-        refused = typeof put === 'string' ? meltRefusal(put) : '';
-      } else if (verb === 'page') {
+      if (verb === 'ice' || verb === 'thaw') await melt(verb);
+      else if (verb === 'page') {
         [page, came] = [of as VatPage, isAsking ? came : null];
         void tendTill(/* all */ true);
       } else if (verb === 'free') {

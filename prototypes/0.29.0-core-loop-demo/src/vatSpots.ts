@@ -43,8 +43,12 @@ export const isQuad = (kind: FurnitureKind): boolean => kind === 'quad-vat';
 export const tankIds = (item: string, kind: FurnitureKind): string[] => (isQuad(kind) ? QUAD_TANKS_AT.map((_, i) => tankId(item, i + 1)) : [item]);
 export const tankId = (item: string, tank?: number): string => (tank === undefined ? item : `${item}#${tank}`);
 
-/** The vat that a tank is one of. */
+/** The vat that a tank is one of. (A clone vat may have a name like that itself: whoever asks looks for the tank among
+ *  the vats first.) */
 export const vatOfTank = (tank: string): string => tank.replace(/#[1-4]$/, '');
+/** What the tanks of a vat may be called that is gone, whichever kind it was. `others`: the pieces that are still there. */
+export const tanksOnceOf = (item: string, others: ReadonlyArray<Pick<FurnitureItem, 'id'>>): string[] =>
+  [item, ...tankIds(item, 'quad-vat').filter((tank) => !others.some(({ id }) => id === tank))];
 
 /** The tanks of all the vats among these, in the order in which they are taken: a quad vat's first, as they
  *  make four at a time. */

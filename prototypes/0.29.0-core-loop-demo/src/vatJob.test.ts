@@ -27,6 +27,7 @@ import { bindFurnitureDoc, deleteFurnitureItem, readAllFurniture, seedFurnitureD
 import { addMaterialsTo, billOf, jobIdOf, noMaterials, siteOf, vatOf, type Materials, type ModuleBuild, type VatBuild } from './moduleBuild';
 import {
   addMaterials, bindModuleBuildDoc, cancelModuleBuild, doorsHeld, readRoomBuilds, skipBuildStep, startModuleBuild, tendModuleBuilds, vatBuild,
+  wasBuiltHere,
 } from './moduleBuildDoc';
 import { newsOf } from './moduleBuildNews';
 import { QUAD_VAT_STEPS, VAT_STEPS, buildSteps } from './moduleSize';
@@ -233,6 +234,8 @@ it('🧬 builds a quad vat in the same way, which stands there with its four tan
   expect(startVat('hub', 'site-2', PLACE)).toBe('the robots have a quad vat to build here already');
   endVatJob(worked().record);
   expect(pieces()).toEqual(['quad-vat clone-site-1']);
+  // (And nobody can say of another kind of vat that it was built for that.)
+  expect((['quad-vat', 'clone-vat', 'lamp-table'] as const).map((kind) => wasBuiltHere(doc, 'clone-site-1', kind))).toEqual([true, false, false]);
   expect([vatsIn(doc), vatTanksIn(doc)]).toEqual([{ vats: ['clone-site-1'], full: [] }, [1, 2, 3, 4].map((n) => `clone-site-1#${n}`)]);
   expect(vatBuild()).toBeNull();
 });

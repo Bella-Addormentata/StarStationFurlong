@@ -194,6 +194,7 @@ const isStr = (v: unknown, max: number): v is string => typeof v === 'string' &&
  *  the place of a vat. */
 const layoutOf = (doc: Y.Doc): Y.Map<unknown> => doc.getMap('furniture');
 const SITES: readonly FurnitureKind[] = ['vat-site', 'quad-vat-site'];
+const vatKind = ({ quad }: { quad?: true }): FurnitureKind => (quad === true ? 'quad-vat' : 'clone-vat');
 
 /** The benches where a player can make something (benchRecipes.ts). */
 const BENCHES: readonly FurnitureKind[] = ['workbench', 'workshop', 'electronics-bench'];
@@ -211,6 +212,8 @@ interface DoneJob {
   job: string;
   used: Materials;
   back: Materials;
+  /** 🧬 It was a quad vat. */
+  quad?: true;
 }
 
 function isDoneJob(v: unknown): v is DoneJob {
@@ -218,10 +221,12 @@ function isDoneJob(v: unknown): v is DoneJob {
   return isStr(d?.job, 2 * MAX_ID) && isMaterials(d.used) && isMaterials(d.back);
 }
 
-/** Did a job come to its end here that put this vat into the room? */
-export const wasBuiltHere = (doc: Y.Doc, id: string): boolean => {
+/** Did a job come to its end here that put this vat into the room, and one of this kind? (Nobody gets a quad vat
+ *  for the price of a clone vat.) */
+export const wasBuiltHere = (doc: Y.Doc, id: string, kind: FurnitureKind): boolean => {
   const site = id.slice(vatOf({ site: '' }).length);
-  return vatOf({ site }) === id && isDoneJob(doc.getMap('moduleBuild').get(vatKey(site)));
+  const done = doc.getMap('moduleBuild').get(vatKey(site));
+  return vatOf({ site }) === id && isDoneJob(done) && kind === vatKind(done);
 };
 
 /** A job added to an account: what was taken once and given back since is
@@ -976,7 +981,7 @@ export function finishModuleBuild(job: string, now = Date.now(), back?: Material
       } else for (const f of 'tanks' in b ? b.tanks : b.panels) takeOffHull(map.doc!, f);
     } else if (inRoom(b)) {
       putVat(map.doc!, b, now);
-      map.set(vatKey(b.site), done);
+      map.set(vatKey(b.site), { ...done, ...(b.quad && { quad: true }) } satisfies DoneJob);
     } else if (atDoor(b)) {
       let nth = 0;
       while (map.has(doneKey(b.roomId, nth))) nth++;
@@ -992,7 +997,7 @@ export function finishModuleBuild(job: string, now = Date.now(), back?: Material
 /** 🧬 The vat stands where its place was kept, and is empty. (tendIn takes away
  *  what kept it, as the job is over.) */
 function putVat(doc: Y.Doc, b: VatBuild, now: number): void {
-  const [vat, kind]: [string, FurnitureKind] = [vatOf(b), b.quad ? 'quad-vat' : 'clone-vat'];
+  const [vat, kind] = [vatOf(b), vatKind(b)];
   layoutOf(doc).set(vat, { ...(layoutOf(doc).get(b.site) as object), kind });
   notePools(doc, new Map(), new Map([[vat, kind]]), [], now);
 }

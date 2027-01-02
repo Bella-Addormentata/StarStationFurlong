@@ -125,8 +125,7 @@ export function payForClone(roomId: string, tank: string | null, now = Date.now(
     noteClonePaid(getIdentityPub(), roomId, now);
     const { full } = vatsHere();
     if (full.length > 0) {
-      const vat = tank && vatOfTank(tank);
-      noteEmptied(vat && full.includes(vat) ? vat : full[0], now);
+      noteEmptied(full.find((vat) => vat === tank) ?? full.find((vat) => tank !== null && vat === vatOfTank(tank)) ?? full[0], now);
       return { ice: 0, co2: 0, hydrogen: 0, full: true, ...(quad && { quad }) };
     }
     const takes = takesOf({ quad });

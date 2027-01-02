@@ -56,18 +56,22 @@ function sources({ stores, tanks, wants, ice }: VatStock & { stores: CloneStores
 
 /** Before the first day, so that whoever has a vat can get ready for it. `from`: when it begins. `quad`: a quad
  *  vat makes the clones here. */
-export function vatNoticeHtml(from: string, tanks: VatStock['tanks'], quad?: true): string {
+export function vatNoticeHtml(from: string, tanks: VatStock['tanks'], quad?: true, pack: InPack = {}): string {
   return [
     `<b>From ${from} on a clone takes something.</b>`,
     `Whoever beams here then has theirs made of ${amounts(takesOf({ quad }))}, out of what the station's modules share. Each vat that stands by then is full for the first one. Who starts the game here wakes up for free, as ever.`,
     ...(tanks.co2 ? [] : [co2From(false)]),
     ...(tanks.hydrogen ? [] : [hydrogenFrom(false)]),
-  ].map((line) => panelLine(line)).join('');
+  ].map((line) => panelLine(line)).join('') + thawing(pack);
 }
 
+/** 🌫️ CO₂ ice out of the pack into the tanks, whatever a clone takes here: plants live on that, too. */
+type InPack = Partial<Pick<VatStock, 'thaws' | 'refused'>>;
+const thawing = ({ thaws = 0, refused }: InPack): string => (thaws > 0 ? panelButton(`PUT IN ${thaws} CO₂ ICE`, 'thaw') : '') + (refused ? panelLine(refused, PANEL_BAD) : '');
+
 export function vatStockHtml(stock: VatStock): string {
-  const { free, stores, wants, ice, thaws = 0, refused, price } = stock;
-  if (free) return panelLine('Clones are free here, for everybody.', PANEL_GOOD);
+  const { free, stores, wants, ice, price } = stock;
+  if (free) return panelLine('Clones are free here, for everybody.', PANEL_GOOD) + thawing(stock);
   if (!stores) return panelLine('What there is for clones here is still being counted.');
   const put = Math.min(wants, ice);
   const takes = takesOf(stores);
@@ -77,8 +81,7 @@ export function vatStockHtml(stock: VatStock): string {
     bar('CO₂', stores.co2, takes.co2, '', TANK_COLOR.co2),
     bar('HYDROGEN', stores.hydrogen / 1000, takes.hydrogen / 1000, ' kWh', TANK_COLOR.hydrogen),
     ...(put > 0 ? [panelButton(`PUT IN ${put} ICE`, 'ice')] : []),
-    ...(thaws > 0 ? [panelButton(`PUT IN ${thaws} CO₂ ICE`, 'thaw')] : []),
-    ...(refused ? [panelLine(refused, PANEL_BAD)] : []),
+    thawing(stock),
     ...sources({ ...stock, stores }).map((line) => panelLine(line)),
     ...(stores.full > 0 ? [panelLine(`${stores.full === 1 ? 'One vat stands' : `${stores.full} vats stand`} full here from before: the first clone out of ${stores.full === 1 ? 'it' : 'each'} takes nothing.`)] : []),
     panelLine(`Whoever beams here has their clone made of ${amounts(takes)}, out of what the station's modules share${price && `, and pays ${price} to whose module it is`}. Who starts the game here wakes up for free.`),

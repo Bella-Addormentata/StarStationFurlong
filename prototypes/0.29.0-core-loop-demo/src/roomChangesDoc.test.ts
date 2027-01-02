@@ -859,6 +859,8 @@ describe('what the game does of itself', () => {
     expect(lines(cid).slice(1)).toMatchObject([{ by: ann.key, is: { 'furniture/clone-site-1': { kind: 'clone-vat' } } }]);
     take(cid, 'clone-site-1');
     map(cid, 'furniture').set('clone-site-2', vat); // (no job put that there)
+    map(cid, 'moduleBuild').set('done:vat:site-5', { job: 'vat:site-5', used: noMaterials(), back: noMaterials() });
+    map(cid, 'furniture').set('clone-site-5', { ...vat, kind: 'quad-vat' }); // (that was the price of a clone vat)
     map(cid, 'moduleBuild').set('done:vat:site-3', { job: 'vat:site-3', used: noMaterials(), back: noMaterials() });
     map(cid, 'furniture').set('clone-site-3', { ...vat, kind: 'lamp-table' });
     map(cid, 'moduleBuild').set('done:vat:4', { job: 'vat:4', used: noMaterials(), back: noMaterials() });

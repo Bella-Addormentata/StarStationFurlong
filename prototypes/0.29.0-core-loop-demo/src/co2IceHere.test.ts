@@ -17,8 +17,12 @@ import { ann, at, bo, build, can, co2Is, enter, game, play, playTanks, rooms, st
 import { PACK_LIMIT, readPack, stowAll } from './orePack';
 import { readAtlas } from './stationAtlas';
 import { tapped } from './tapsDoc';
+import { tryCloneRules } from './cloneCost';
+import { vatStock } from './vatStock';
+import { playBeforeClonesCost } from './cloneTestKit';
 
 playTanks(player);
+playBeforeClonesCost();
 beforeEach(() => build('garden', { co2: 48_000 }));
 
 it('turns into as much CO₂ in the tanks, and is out of the pack', async () => {
@@ -79,4 +83,23 @@ it('is in the tanks once, though the room never heard of it before its player ca
   enter('garden');
   stowAll({ dryice: PACK_LIMIT });
   expect([await thawCo2Ice(), rooms.get('garden')!.doc.getMap('taps').size, ownCo2()]).toEqual([38, 3, { has: 48, room: 0 }]);
+});
+
+it('goes in at a vat also before a clone takes anything, and where clones are free', async () => {
+  for (const [free, begun] of [[false, false], [true, false], [true, true]]) {
+    tryCloneRules(begun);
+    co2Is(1_000);
+    expect(vatStock('v', free)?.html() ?? '').not.toContain('"thaw"');
+    stowAll({ dryice: 2 });
+    const vat = vatStock('v', free)!;
+    expect(vat.html()).toContain('PUT IN 2 CO₂ ICE');
+    expect(vat.html().includes('Clones are free here')).toBe(free);
+    await vat.press('thaw');
+    expect([readPack().dryice, vat.html().includes('"thaw"')]).toEqual([0, false]);
+    game.arrived = false;
+    await vat.press('thaw');
+    game.arrived = true;
+    expect(vat.html()).toContain('still coming in');
+  }
+  tryCloneRules(false);
 });

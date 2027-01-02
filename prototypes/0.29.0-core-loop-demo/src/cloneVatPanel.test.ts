@@ -54,6 +54,8 @@ it('one that is full from before says that this takes nothing', () => {
 
 it('on the official station it says that clones are free, and nothing else', () => {
   for (const known of [null, stores()]) expect(words({ free: true, stores: known, ice: 40, wants: 5 })).toBe('Clones are free here, for everybody.');
+  // (🌫️ But CO₂ ice goes into the tanks there as anywhere.)
+  expect(words({ free: true, thaws: 3, refused: 'No.' })).toBe('Clones are free here, for everybody. PUT IN 3 CO₂ ICE No.');
 });
 
 it('while the room comes in it says nothing of what there is', () => {

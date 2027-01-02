@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import { FURNITURE_DEFS, itemAabb, type FurnitureItem, type FurnitureKind, type Rot } from './furniture';
 import { VAT_EXIT_ALONG, vatFallbackRelease, vatFreeExitAlong, vatShutDoorReleaseAlong } from './vatGauge';
-import { QUAD_HALF, QUAD_TANKS_AT, tankId, tankIds, tanksAmong, tanksOf, vatOfTank } from './vatSpots';
+import { QUAD_HALF, QUAD_TANKS_AT, tankId, tankIds, tanksAmong, tanksOf, tanksOnceOf, vatOfTank } from './vatSpots';
 
 const vat = (kind: FurnitureKind, rot: Rot = 0, x = 0, z = 0, id = 'v'): FurnitureItem => ({ id, kind, pos: { x, z }, rot, movable: true });
 const ROOM = { boundX: 12, boundZ: 12 };
@@ -20,6 +20,12 @@ it('a clone vat is its own tank, and a quad vat has four, each with its name', (
 it('the four of a quad vat are taken first, and nothing else is a tank', () => {
   const items = [vat('clone-vat', 0, 8, 8, 'one'), vat('bunk-bed', 0, 0, 8, 'bed'), vat('quad-vat-site', 0, 0, 4, 'site'), vat('quad-vat')];
   expect(tanksAmong(items).map(({ id }) => id)).toEqual(['v#1', 'v#2', 'v#3', 'v#4', 'one']);
+});
+
+it('with a vat that is gone its tanks go, and not a vat that is called like one of them', () => {
+  expect(tanksOnceOf('v', [vat('clone-vat', 0, 0, 0, 'w')])).toEqual(['v', 'v#1', 'v#2', 'v#3', 'v#4']);
+  expect(tanksOnceOf('v', [vat('clone-vat', 0, 0, 0, 'v#2')])).toEqual(['v', 'v#1', 'v#3', 'v#4']);
+  expect(tanksOnceOf('v#2', [vat('quad-vat')])).toContain('v#2');
 });
 
 it('they stand within its floor, whichever way it is turned', () => {

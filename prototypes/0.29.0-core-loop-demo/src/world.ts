@@ -405,7 +405,7 @@ import { clonesCost } from "./cloneCost";
 import { isOfficialRoom } from "./defaultStation";
 import { startVat } from "./vatJob";
 import { showVatSite } from "./vatSiteBuild";
-import { isQuad, tankIds, tanksAmong, vatOfTank, type VatTank } from "./vatSpots";
+import { isQuad, tankIds, tanksAmong, tanksOnceOf, type VatTank } from "./vatSpots";
 import { showQuadVatSite } from "./quadVatBuild";
 import { createVatSiteUI } from "./vatSiteUI";
 import { createBenchUI, type BenchUIDeps } from "./benchUI";
@@ -4147,9 +4147,8 @@ export class World {
     // released but with the seal still pending is unbound too, so nothing
     // keeps pointing at the removed vat (or rebinds to a new item with the
     // same id). Removing some other vat leaves the ceremony alone.
-    for (const tank of [...this.cloneVats.keys()].filter((id) => vatOfTank(id) === itemId)) {
-      this.cloneVats.delete(tank);
-      if (tank !== this.activeVatId) continue;
+    for (const tank of tanksOnceOf(itemId, FURNITURE)) {
+      if (!this.cloneVats.delete(tank) || tank !== this.activeVatId) continue;
       this.player.abortVatSpawn();
       this.activeVatId = null;
     }

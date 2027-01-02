@@ -32,7 +32,6 @@ import { wasBuiltHere } from './moduleBuildDoc';
 import { MAPS, AREAS, areaOf, asChange, changeBytes, changeId, inPlace, needFor, placeOf, readChanges, signChange, type Change, type Draft, type Listed, type Need } from './roomChanges';
 import { movedWindow } from './roomShift';
 import { isSignedBy, signedOnce, type SignedOnce } from './signedOnce';
-import { isVat } from './water';
 import { isWindowLayoutRecord } from './windowLayoutDoc';
 
 /** The lines, by their ids. */
@@ -213,7 +212,7 @@ const DOORS_MARKED = placeOf('doorLayout', META_KEY);
  *  there signs it. */
 function cameByItself({ doc }: Guard, place: string, value: unknown, { things }: Listed): boolean {
   const { map, key } = inPlace(place);
-  if (map === 'furniture') return isFurnitureRecord(value) && isVat(value.kind) && wasBuiltHere(doc, key);
+  if (map === 'furniture') return isFurnitureRecord(value) && wasBuiltHere(doc, key, value.kind);
   // (That a room says itself which doors it has makes no difference where there is one.)
   if (place === DOORS_MARKED) return [...doc.getMap(map).values()].some(isDoorLayoutRecord);
   return map === 'doorLayout' && ![...things].some(([other, { value: door }]) => inPlace(other).map === map && isDoorLayoutRecord(door));
