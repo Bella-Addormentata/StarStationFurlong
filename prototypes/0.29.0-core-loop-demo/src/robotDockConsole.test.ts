@@ -66,14 +66,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('🧬 has a button for a clone vat, for whoever may, and says why one can\'t be built', () => {
+it('🧬 has a button for a clone vat and one for a quad vat, for whoever may, and says why one can\'t be built', () => {
   const doc = new Y.Doc();
   for (const bind of [bindFloorPlan, bindFurnitureDoc, bindRobotDoc]) bind(doc);
   bindModuleBuildDoc(doc, 'home');
   writeRobotConfig('d1', { routine: 'build' });
   let may = true;
   let refusal: string | null = 'there is no free place for it';
-  const open = (buildVat?: () => string | null) => {
+  const open = (buildVat?: (quad: boolean) => string | null) => {
     const ui = createRobotDockUI({ itemId: 'd1', canEdit: () => may, buildVat });
     ui.mount({ appendChild: () => {} } as unknown as HTMLElement);
     return work.innerHTML.includes('data-build-vat');
@@ -81,18 +81,20 @@ it('🧬 has a button for a clone vat, for whoever may, and says why one can\'t 
   // Before the first day there is none.
   expect(open()).toBe(false);
   const built: string[] = [];
-  const buildVat = () => (refusal ??= startVat('home', `site-${built.push('')}`, { x: 0, z: 0, rot: 0 }));
+  const buildVat = (quad: boolean) => (refusal ??= startVat('home', `site-${built.push('')}`, { x: 0, z: 0, rot: 0 }, quad));
   may = false;
   expect(open(buildVat)).toBe(false);
   may = true;
   expect(open(buildVat)).toBe(true);
-  pressIn({ buildVat: '' });
+  pressIn({ buildVat: 'one' });
   expect(panel.innerHTML).toContain("A clone vat can't be built: there is no free place for it");
+  pressIn({ buildVat: 'quad' });
+  expect(panel.innerHTML).toContain("A quad vat can't be built: there is no free place for it");
   expect(work.innerHTML).toContain('data-build-vat');
   refusal = null;
-  pressIn({ buildVat: '' });
+  pressIn({ buildVat: 'quad' });
   expect([built.length, panel.innerHTML.includes("can't be built"), work.innerHTML.includes('data-build-vat')]).toEqual([1, false, false]);
-  expect(work.innerHTML).toContain('BUILDING a clone vat, 0%');
+  expect(work.innerHTML).toContain('BUILDING a quad vat, 0%');
 });
 
 it('leaves the robot as it is once the right to program it is gone', () => {
