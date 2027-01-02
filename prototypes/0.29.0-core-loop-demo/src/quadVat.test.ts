@@ -6,7 +6,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import type { CloneVatHandle, PropAnimHandle } from './devices';
-import { FURNITURE_DEFS, buildItemGroup, type FurnitureKind } from './furniture';
+import { FURNITURE_DEFS, buildItemGroup, disposeItemGroup, type FurnitureKind } from './furniture';
 import { registerFurnitureHandles, type FurnitureHandleSinks } from './furnitureHandles';
 import type { ModuleBuild, VatBuild } from './moduleBuild';
 import { QUAD_VAT_STEPS } from './moduleSize';
@@ -128,6 +128,14 @@ describe('its tanks', () => {
     run(15);
     expect(foxes[1].scale.y).toBeCloseTo(foxes[0].scale.y, 6);
   });
+});
+
+it('leaves nothing behind in the graphics card when it is taken away', () => {
+  const group = built('quad-vat');
+  const gone: string[] = [];
+  for (const mesh of meshes(group)) if (mesh instanceof THREE.InstancedMesh) mesh.addEventListener('dispose', () => gone.push('bubbles'));
+  disposeItemGroup(group);
+  expect(gone).toEqual(['bubbles']);
 });
 
 it('where robots build one, more of it is there with each step, and all of it in the end', () => {

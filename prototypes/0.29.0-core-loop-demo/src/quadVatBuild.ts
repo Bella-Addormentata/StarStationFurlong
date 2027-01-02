@@ -174,6 +174,7 @@ export function buildQuadVat(ctx: BuildCtx): void {
   bubbles.renderOrder = 3;
   bubbles.frustumCulled = false;
   bubbles.raycast = () => undefined;
+  bubbles.userData.disposeInstances = () => bubbles.dispose();
   attach(bubbles);
 
   let t = 0;
