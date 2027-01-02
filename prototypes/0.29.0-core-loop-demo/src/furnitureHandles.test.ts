@@ -129,6 +129,12 @@ describe('registerFurnitureHandles — filing', () => {
     ]).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
   });
 
+  it('files the four tanks of a quad vat under a name each', () => {
+    const sinks = freshSinks();
+    for (const tank of [1, 2, 3, 4]) registerFurnitureHandles(sinks, ITEM, carrier({ cloneVat: handle(`v${tank}`), vatTank: tank }));
+    expect([...sinks.cloneVats]).toEqual([1, 2, 3, 4].map((tank) => [`${ITEM}#${tank}`, { tag: `v${tank}` }]));
+  });
+
   it('files every kind one carrier mesh carries', () => {
     const sinks = freshSinks();
     const all = carrier({

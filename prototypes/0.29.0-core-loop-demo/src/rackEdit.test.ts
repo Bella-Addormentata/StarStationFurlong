@@ -346,17 +346,18 @@ describe('what stands in a rack', () => {
   });
 });
 
-it('🧬 has the place where robots build a clone vat moved like any piece, and leaves calling that off to its panel', () => {
-  startVat('home', 'site', { x: -3, z: 3, rot: 0 });
+it.each([['clone', 'vat-site'], ['quad', 'quad-vat-site']] as const)('🧬 has the place where robots build a %s vat moved like any piece, and leaves calling that off to its panel', (vat, kind) => {
+  const [x, z, rot] = vat === 'quad' ? [1, -2, 0] as const : [3, -3, 1] as const;
+  startVat('home', 'site', { x: -3, z: vat === 'quad' ? -3 : 3, rot: 0 }, vat === 'quad');
   follow();
   edit.selectedId = 'site';
   edit.removeSelected();
-  expect([last(), readAllFurniture().has('site')]).toEqual(["CAN'T REMOVE — the robots build a clone vat here. Click it outside EDIT ROOM to call that off.", true]);
+  expect([last(), readAllFurniture().has('site')]).toEqual(["CAN'T REMOVE — the robots build a vat here. Click it outside EDIT ROOM to call that off.", true]);
   edit.selectedId = null;
   edit.beginCarry('site');
-  Object.assign(edit.carrying!, { candidatePos: { x: 3, z: -3 }, candidateRot: 1 });
+  Object.assign(edit.carrying!, { candidatePos: { x, z }, candidateRot: rot });
   edit.commitCarry();
-  expect([last(), readAllFurniture().get('site')]).toEqual(['Placed.', { kind: 'vat-site', x: 3, z: -3, rot: 1, movable: true }]);
+  expect([last(), readAllFurniture().get('site')]).toEqual(['Placed.', { kind, x, z, rot, movable: true }]);
 });
 
 it('has a mat of two players cleared away, and says what was on it', () => {

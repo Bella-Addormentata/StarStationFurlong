@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { SUN } from './moonLight';
 import { DUG, RARE } from './ore';
 import type { DugKind } from './ore';
-import { CRYSTALS, nextRare, rocksOfDay } from './oreRocks';
+import { CO2_ICE_DAY, CRYSTALS, nextRare, rocksOfDay } from './oreRocks';
 import { buildRock, heatColor, mainOre } from './oreRocks3d';
 
 describe('a rock, drawn', () => {
@@ -18,14 +18,15 @@ describe('a rock, drawn', () => {
   });
 
   it('has a stone for every crystal, each ore its own kind', () => {
-    // The first rock ever that is mostly copper, one on the moon, the first of ice, and the first of each rare kind.
+    // The first rock ever that is mostly copper, one on the moon, the first of ice, the first with CO₂ ice, and the first of each rare kind.
     const rare = RARE.map(({ kind, site }) => {
       const rock = rocksOfDay(nextRare(0, kind).day, site).at(-1)!;
       return [rock, DUG.map((one) => (one.kind === kind ? rock.seams.reduce((n, s) => n + s.units, 0) : 0))] as const;
     });
     const kinds = [
-      [rocksOfDay(20_812, 'ring')[2], [12, 12, 33, 0, 0, 0, 0, 0]], [rocksOfDay(20_812, 'moon')[0], [0, 0, 0, 28, 0, 0, 0, 0]],
-      [rocksOfDay(20_814, 'ring')[6], [0, 0, 0, 0, 35, 0, 0, 0]], ...rare,
+      [rocksOfDay(20_812, 'ring')[2], [12, 12, 33, 0, 0, 0, 0, 0, 0]], [rocksOfDay(20_812, 'moon')[0], [0, 0, 0, 28, 0, 0, 0, 0, 0]],
+      [rocksOfDay(20_814, 'ring')[6], [0, 0, 0, 0, 35, 0, 0, 0, 0]],
+      [rocksOfDay(CO2_ICE_DAY, 'ring')[6], [0, 0, 0, 0, 37, 11, 0, 0, 0]], ...rare,
     ] as const;
     const shapes = kinds.flatMap(([rock, units]) => {
       expect(DUG.map(({ kind }) => rock.seams.filter((s) => s.ore === kind).reduce((n, s) => n + s.units, 0))).toEqual(units);

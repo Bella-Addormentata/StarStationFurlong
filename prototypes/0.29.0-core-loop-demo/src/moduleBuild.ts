@@ -121,7 +121,7 @@ export interface BuildStepCost {
  *  - `longer`, `shorter`: the room's own module, at one of its ends;
  *  - `tanks`, `tanksOff`: fuel tanks on the outside of the room's own module;
  *  - `panels`, `panelsOff`: solar panels there;
- *  - `vat`: a clone vat in the room;
+ *  - `vat`: a clone vat in the room, or a quad vat;
  *  - `make`: what a player makes at a bench there, with their own hands, too.
  */
 export type BuildKind = 'new' | 'apart' | 'longer' | 'shorter' | 'tanks' | 'tanksOff' | 'panels' | 'panelsOff' | 'vat' | 'make';
@@ -194,9 +194,9 @@ export const STEP_WORDS: Record<BuildKind, readonly StepWords[]> = {
   ],
   vat: [
     { name: 'BASE AND POSTS', does: 'bolting the base down and putting the posts up' },
-    { name: 'TANK', does: 'bringing the tank in ring by ring and sealing it' },
+    { name: 'GLASS AND PLATES', does: 'bringing the glass in ring by ring and sealing it' },
     { name: 'PIPES', does: 'running the pipes for water, carbon and hydrogen' },
-    { name: 'INSULATION AND WIRING', does: 'wrapping the tank up warm and wiring its door' },
+    { name: 'INSULATION AND WIRING', does: 'wrapping it all up warm and wiring what opens and shuts' },
   ],
   make: [
     { name: 'CUT TO SIZE', does: 'cutting the beams, plates and pipes to size' },
@@ -338,9 +338,10 @@ export type PanelBuild = PanelsUp | PanelsOff;
 /** A job on what is on the outside of the module. */
 export type HullBuild = TankBuild | PanelBuild;
 
-/** 🧬 A clone vat, built in the room. */
+/** 🧬 A clone vat, built in the room, or a quad vat. */
 export interface VatBuild extends JobRecord {
   kind: 'vat';
+  quad?: true;
   /** The piece in the room's layout that keeps its place and shows how far it
    *  is (vatJob.ts): where that is moved to, the vat will stand. */
   site: string;

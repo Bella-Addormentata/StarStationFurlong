@@ -13,7 +13,8 @@
  * robotDigDoc.ts). 🧊 Of the ice it remembers how much melted in which room,
  * ⛽ how much fuel was made of it in which, 💧 how much ice came back out of the water
  * of which, and how much its player made there of the water, the same way
- * (waterHere.ts settleWater, iceFuelHere.ts settleIceFuel). 📦 Of each crate it knows
+ * (waterHere.ts settleWater, iceFuelHere.ts settleIceFuel). 🌫️ What CO₂ ice became CO₂ in the tanks of which is
+ * counted with what came into those out of gas cans (co2IceHere.ts). 📦 Of each crate it knows
  * what its player put in there and took out (cratesHere.ts), 🧱 and of each room how much of
  * that was its own building materials, 🛢️ or came out of its tanks into gas cans, and back
  * (gasCanHere.ts). ✋ And it has what the player carries in their arms,
@@ -762,6 +763,17 @@ export function spendIce(units: number, roomId: string, known: (pack: string) =>
   const rooms = new Map(pack[book]);
   if (roomId) rooms.set(roomId, all);
   return write({ ...pack, ore: { ...pack.ore, ice: pack.ore.ice - units }, [book]: rooms }) ? { pack: pack.id, all } : null;
+}
+
+/** 🌫️ Take CO₂ ice out, all of it or none, and have it in this room's tanks as CO₂, one of that for each,
+ *  inside withPack. All that ever went either way between those and cans by now, this among what came in, with the
+ *  pack's own name, or null when it does not hold that much, or the change cannot be kept. `known`: as moveCrated's
+ *  `knownParts`. */
+export function thawInto(units: number, room: string, known: (pack: string) => CrateCount): { pack: string; all: CrateCount } | null {
+  const pack = read();
+  if (pack.ore.dryice < units) return null;
+  const all = ofRoom(pack, room, known(pack.id), 'out', { ...noOre(), carbondioxide: units });
+  return write({ ...pack, ore: { ...pack.ore, dryice: pack.ore.dryice - units }, parts: new Map(pack.parts).set(room, all) }) ? { pack: pack.id, all } : null;
 }
 
 /** 💧 Put in ice out of a room's water, all of it or none, inside withPack. All that

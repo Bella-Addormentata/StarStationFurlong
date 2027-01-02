@@ -50,6 +50,8 @@ const LOOKS: Record<DugKind, OreLook> = {
   anorthite: { rock: new THREE.Color(0xaea9a0), cold: new THREE.Color(0x8f6be0), glow: 0.36, roughness: 0.22, metalness: 0.05 },
   // As dark as a comet, with clear blocks.
   ice: { rock: new THREE.Color(0x46566a), cold: new THREE.Color(0xd6f1ff), glow: 0.42, roughness: 0.08, metalness: 0 },
+  // …and blocks as dull as chalk, which smoke.
+  dryice: { rock: new THREE.Color(0x565068), cold: new THREE.Color(0xe4ddf8), glow: 0.34, roughness: 0.95, metalness: 0 },
   // 🌟 The rare ones: grey with a crimson bloom, white as quartz with nuggets in it, and nearly black with stones that shine by themselves.
   cobalt: { rock: new THREE.Color(0x6a6470), cold: new THREE.Color(0xd02a6c), glow: 0.4, roughness: 0.4, metalness: 0.1 },
   gold: { rock: new THREE.Color(0x968f85), cold: new THREE.Color(0xf0b429), glow: 0.32, roughness: 0.2, metalness: 0.75 },
@@ -201,12 +203,13 @@ function buildStrip(rock: OreRock, seam: OreSeam): { mesh: THREE.Mesh; paint(gon
 const STONES = 3;
 
 /** How a crystal's stones are shaped: chunks of iron ore, cubes of copper ore,
- *  tablets of anorthite on their edges, blocks of ice, spikes of silica; needles of
+ *  tablets of anorthite on their edges, blocks of ice, bricks of CO₂ ice, spikes of silica; needles of
  *  cobalt ore, nuggets of gold, six-sided posts of willemite. */
 function stoneGeometry(ore: DugKind): THREE.BufferGeometry {
   if (ore === 'iron') return new THREE.DodecahedronGeometry(0.5, 0);
   if (ore === 'copper') return new THREE.BoxGeometry(0.78, 0.78, 0.78);
   if (ore === 'ice') return new THREE.IcosahedronGeometry(0.56, 0);
+  if (ore === 'dryice') return new THREE.BoxGeometry(0.62, 0.56, 1.05);
   if (ore === 'cobalt') return new THREE.OctahedronGeometry(0.6, 0).scale(0.55, 1.3, 0.55);
   if (ore === 'gold') return new THREE.IcosahedronGeometry(0.46, 1).scale(1.15, 0.8, 0.9);
   if (ore === 'willemite') return new THREE.CylinderGeometry(0.32, 0.32, 1.2, 6);

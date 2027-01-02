@@ -22,6 +22,7 @@ import { PLAYER_R } from './player';
 import type { Player } from './player';
 import { neededFor } from './rackFloor';
 import type { Needed } from './rackFloor';
+import { QUAD_TANKS_AT } from './vatSpots';
 import type { World } from './world';
 
 /** What is looked for, one after the other: a spot with so many metres of room around it, no
@@ -307,6 +308,24 @@ function isInTheWay({ eye, anchor }: Sight, { x, z }: { x: number; z: number }):
   const [dx, dz] = [anchor.x - eye.x, anchor.z - eye.z];
   const along = Math.max(0, Math.min(1, ((x - eye.x) * dx + (z - eye.z) * dz) / (dx * dx + dz * dz || 1)));
   return Math.hypot(x - eye.x - along * dx, z - eye.z - along * dz) < IN_THE_WAY;
+}
+
+/** 🧬 Where one stands at a quad vat, from its middle: before the cabinet, and before each of its tanks. */
+const BEFORE_QUAD = [-4.5, ...QUAD_TANKS_AT].map((x) => ({ x, z: 1.5 }));
+/** And for a quad vat (or the site of one), which is five times as long as it is deep: turned whichever way there is a place for it
+ *  where the floor before it is free as well, as four come out there at once. With its front to the player if it can be. */
+export function spotForQuad(world: World, item: FurnitureItem): SpawnSpot | null {
+  const me = world.getPlayer().getPosition();
+  const { canEndAt } = walksAround(OBSTACLES);
+  const spots = ([0, 1, 2, 3] as const).flatMap((rot) => {
+    const before = BEFORE_QUAD.map((at) => rotXZ(at.x, at.z, rot));
+    const spot = findSpawnSpot(world, { ...item, rot }, ANYWHERE, { ok: (c) => before.every((at) => canEndAt(c.x + at.x, c.z + at.z)) });
+    if (!spot) return [];
+    const [out, x, z] = [rotXZ(0, 1, rot), me.x - spot.x, me.z - spot.z];
+    return [{ x: spot.x, z: spot.z, rot, behind: x * out.x + z * out.z <= 0, far: Math.hypot(x, z) }];
+  });
+  const [best] = spots.sort((a, b) => Number(a.behind) - Number(b.behind) || a.far - b.far);
+  return best ? { x: best.x, z: best.z, rot: best.rot } : null;
 }
 
 /** The same for a piece that is as wide as it is deep: close by if there is room, and with

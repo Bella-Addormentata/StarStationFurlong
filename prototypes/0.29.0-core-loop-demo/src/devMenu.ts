@@ -73,7 +73,7 @@ import { rebuildObstacles } from './obstacles';
 import { rebakeWalkableGrid } from './pathfinding';
 import { roomHalfExtents } from './floorPlanDoc';
 import { rebuildSeats } from './seats';
-import { collectRequiredReachable, findSpawnSpot, floodOrigin } from './spawnSpot';
+import { collectRequiredReachable, findSpawnSpot, floodOrigin, spotForQuad } from './spawnSpot';
 import { rebuildStands } from './stands';
 import { addThing } from './trunksHere';
 import { rebuildDevices } from './devices';
@@ -104,13 +104,13 @@ import { addMaterials, readRoomBuilds, skipBuildStep, subscribeModuleBuilds } fr
 import { moduleBill } from './moduleSize';
 import { whereToDig } from './digSites';
 import { robotsDigging, skipDigHour, subscribeRobotDig } from './robotDigDoc';
+import { oreInfo } from './ore';
 import { readPack, stowOre, subscribePack, withPack } from './orePack';
 import { tanksHere } from './iceFuelHere';
 import { ROBOT } from './recipes';
 import { isBeingBuilt, leaveDockEmpty, madeOf, robotsAt, skipRobotBuild } from './robotDoc';
 import { cloneTrial, clonesCost, tryCloneRules } from './cloneCost';
 import { showHint } from './hud';
-import { isVat } from './water';
 import type { World } from './world';
 import { isFormFieldTarget } from './typingFocus';
 import { MAX_BOARDS_PER_ROOM, boardKindOf, countBoards } from './boardDoc';
@@ -125,17 +125,19 @@ const DEV_Z = 4500;
 
 /** Fixed room structure, 📦 crates, 🎁 sacks, 🤝 mats and 🖼️ posters, each of which has somebody's name
  *  on it (cratesHere.ts, sacksHere.ts, swapsHere.ts), and 🧬 the place where robots build a
- *  clone vat (vatJob.ts) — everything else in FURNITURE_DEFS is spawnable, but for the vat
- *  itself from the day on that clones take anything. */
+ *  clone vat (vatJob.ts) — everything else in FURNITURE_DEFS is spawnable, but for the clone vat
+ *  itself from the day on that clones take anything. (Not so the quad vat. Dorkmo, 2027-01-01: "For now
+ *  we'll use the dev menu to install the quad vat.") */
 const NON_SPAWNABLE: ReadonlySet<FurnitureKind> = new Set<FurnitureKind>([
-  'fireplace-wall', 'bar-corner', 'wall-computer', 'cargo-crate', 'gas-can', 'gift-sack', 'paper-plane', 'swap-mat', 'knit-rug', 'poster', 'banner', 'guest-book', 'vat-site',
+  'fireplace-wall', 'bar-corner', 'wall-computer', 'cargo-crate', 'gas-can', 'gift-sack', 'paper-plane', 'swap-mat', 'knit-rug', 'poster', 'banner', 'guest-book', 'vat-site', 'quad-vat-site',
 ]);
-const vatIsBuilt = (kind: FurnitureKind): boolean => isVat(kind) && clonesCost();
+const vatIsBuilt = (kind: FurnitureKind): boolean => kind === 'clone-vat' && clonesCost();
 
 /** 🤖 Friendly dev-menu labels for kinds whose id doesn't read obviously. The
  *  charging dock IS how you place a robot — a placed dock spawns one robot at it
  *  (world.reconcileRobots), so label it so it's findable. */
 const KIND_LABELS: Partial<Record<FurnitureKind, string>> = {
+  'quad-vat': '🧬 QUAD VAT (FOUR CLONES AT A TIME, 10 BY 2 M)',
   'charging-dock': '🔌 CHARGING DOCK, BUILDS ROBOTS',
   'departures-board': '🚏 DEPARTURES BOARD',
   'corkboard': '📌 CORKBOARD (WALL)',
@@ -463,9 +465,10 @@ function spawnFurniture(kind: FurnitureKind): void {
   const spot: { x: number; z: number; rot?: Rot; mountParent?: string } | null =
     FURNITURE_DEFS[kind].mount === 'exterior-wall'
       ? findFreeExteriorSpot(kind, item, world.getPlayer().getPosition())
-      : findSpawnSpot(world, item); // 📺 interior wall kinds (the TV) hang on the wall it finds
+      : (kind === 'quad-vat' ? spotForQuad : findSpawnSpot)(world, item); // 📺 interior wall kinds (the TV) hang on the wall it finds
   if (!spot) {
-    showHint(`DEV: CAN'T SPAWN ${kind} — no valid spot (room is full).`);
+    showHint(kind === 'quad-vat' ? "DEV: a quad vat takes 10 by 2 m of floor where nobody stands, and nothing in front of it. There is no such place in this room."
+      : `DEV: CAN'T SPAWN ${kind} — no valid spot (room is full).`);
     return;
   }
   item.pos = { x: spot.x, z: spot.z };
@@ -513,13 +516,13 @@ function skipHourOfDigging(): void {
 /** 🧊 Units per press, as many of them as the pack has room for. */
 const ICE_BUNDLE = 10;
 
-async function addIce(): Promise<void> {
+async function addIce(kind: 'ice' | 'dryice'): Promise<void> {
   const added = await withPack(() => {
     let n = 0;
-    while (n < ICE_BUNDLE && stowOre('ice')) n++;
+    while (n < ICE_BUNDLE && stowOre(kind)) n++;
     return n;
   });
-  showHint(added > 0 ? `DEV: 🧊 ${added} ice in your pack.` : 'DEV: your pack is full.');
+  showHint(added > 0 ? `DEV: 🧊 ${added} ${oreInfo(kind).name} in your pack.` : 'DEV: your pack is full.');
 }
 
 /** ⛽ This module's tanks full, for nothing. */
@@ -689,7 +692,7 @@ function placeFromInventory(index: number, kind: FurnitureKind): void {
   const spot: { x: number; z: number; rot?: Rot; mountParent?: string } | null =
     FURNITURE_DEFS[kind].mount === 'exterior-wall'
       ? findFreeExteriorSpot(kind, item, world.getPlayer().getPosition())
-      : findSpawnSpot(world, item);
+      : (kind === 'quad-vat' ? spotForQuad : findSpawnSpot)(world, item);
   if (!spot) {
     showHint(`DEV: CAN'T PLACE ${kind} — no valid spot (room is full). Kept in inventory.`);
     return;
@@ -1128,7 +1131,8 @@ function buildPanel(): HTMLDivElement {
         refreshBuildRows();
         break;
       case 'skip-dig-hour': skipHourOfDigging(); break;
-      case 'add-ice': void addIce(); break;
+      case 'add-ice': void addIce('ice'); break;
+      case 'add-co2-ice': void addIce('dryice'); break;
       case 'fill-tanks': fillTanks(); break;
       // ── #62 P4 PARTS actions ──
       case 'add-flex': addParts('flex', 4); refreshPartsRows(); break;
@@ -1300,6 +1304,10 @@ function refreshDigRows(): void {
     rowOf(
       `🧊 ICE IN YOUR PACK ${countOf(readPack().ice)}`,
       `<button type="button" data-dev-action="add-ice" style="${BTN_STYLE}">+${ICE_BUNDLE}</button>`,
+    ),
+    rowOf(
+      `🌫️ CO₂ ICE IN YOUR PACK ${countOf(readPack().dryice)}`,
+      `<button type="button" data-dev-action="add-co2-ice" style="${BTN_STYLE}">+${ICE_BUNDLE}</button>`,
     ),
     rowOf(
       capacity > 0 ? `⛽ FUEL ${countOf(Math.floor(fuel))}` : '<span style="color:rgba(255,179,0,0.4);">no fuel tank in this module</span>',

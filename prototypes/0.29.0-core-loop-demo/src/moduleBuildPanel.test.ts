@@ -250,8 +250,17 @@ describe("a construction robot's console", () => {
   it('🧬 offers a clone vat to be built, with what that takes and what there is of it', () => {
     const offer = vatOfferHtml({ robots: ['a', 'b'], spare: mats({ beam: 8, copper: 4 }) });
     expect(words(offer)).toContain('🧬 A clone vat, in this room\nBUILD IT');
-    expect(offer).toContain('data-build-vat ');
+    expect(offer).toContain('data-build-vat="one" ');
     expect(words(offer)).toMatch(/🔩 8\/8\n🛡️ 0\/8\n🟫 0\/8\n🟠 4\/16/u);
     expect(words(offer)).toContain('12 min');
+  });
+
+  it('🧬 and a quad vat, with what its clones take, and how much it is itself', () => {
+    const offer = vatOfferHtml({ robots: ['a', 'b'], spare: mats({ beam: 8, copper: 4 }) });
+    const quad = offer.slice(offer.indexOf('data-build-vat="quad" '));
+    expect(offer.match(/data-build-vat/g)).toHaveLength(2);
+    expect(words(quad)).toContain('Four tanks in a row. A clone takes 1 ice, 1 CO₂ and 2 kWh of hydrogen there, where one out of a clone vat takes 5 ice, 8 CO₂ and 5 kWh of hydrogen. It needs 10 by 2 m of floor and 12 kW.');
+    expect(words(quad)).toMatch(/🔩 8\/400\n🛡️ 0\/500\n🟫 0\/300\n🟠 4\/400/u);
+    expect(words(quad)).toContain('240 min');
   });
 });

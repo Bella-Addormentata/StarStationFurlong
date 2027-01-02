@@ -98,7 +98,7 @@ describe('in words', () => {
   });
 
   it('calls each good by its code and its name', () => {
-    expect((['oxygen', 'ice', 'carbondioxide'] as const).map((kind) => titleOf(GOODS.find((good) => good.kind === kind)!))).toEqual(['O2 · OXYGEN', 'ICE', 'CO2 · CARBON DIOXIDE']);
+    expect((['oxygen', 'ice', 'dryice', 'carbondioxide'] as const).map((kind) => titleOf(GOODS.find((good) => good.kind === kind)!))).toEqual(['O2 · OXYGEN', 'ICE', 'CO2-ICE · CO₂ ICE', 'CO2 · CARBON DIOXIDE']);
   });
 
   it('has a letter for all of it in the pixel font', () => {

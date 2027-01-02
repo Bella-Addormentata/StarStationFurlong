@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { tryCloneRules } from './cloneCost';
 import { playBeforeClonesCost } from './cloneTestKit';
 import { shareWater, type WaterHere } from './water';
-import { fillingLine, meltRefusal, waterSectionHtml, type PackHere } from './waterPanel';
+import { co2IceSectionHtml, fillingLine, meltRefusal, waterSectionHtml, type PackHere } from './waterPanel';
 
 /** So much ice was brought, to a module with these pools and water tanks. */
 const water = (brought = 0, needs: readonly number[] = [], tanks = 0, modules = 1): WaterHere => ({
@@ -17,6 +17,16 @@ const TAKES = 'A pool takes 30 ice, a hot tub 4 and a plant rack 1.';
 
 playBeforeClonesCost();
 afterEach(() => tryCloneRules(false));
+
+it("🌫️ the wall computer's line on the CO₂ ice in the pack has a button for as much as the tanks have room for", () => {
+  const says = (ice: number, room: number | null, refused?: string): string => co2IceSectionHtml({ ice, room }, refused).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  expect(says(0, 48)).toBe('');
+  expect(says(9, 48)).toBe('CO₂ ICE 9 in your pack. Each makes one CO₂ in a tank for it outside. PUT THE 9 CO₂ ICE INTO THE TANKS');
+  expect(says(9, 4)).toBe('CO₂ ICE 9 in your pack. Each makes one CO₂ in a tank for it outside. There is room for 4 more here. PUT 4 OF THE 9 CO₂ ICE INTO THE TANKS');
+  expect(says(9, 0)).toBe('CO₂ ICE 9 in your pack. Each makes one CO₂ in a tank for it outside. The one here is full.');
+  expect(says(9, null, 'Not now.')).toBe('CO₂ ICE 9 in your pack. Each makes one CO₂ in a tank for it outside. This module has none. Not now.');
+  expect([co2IceSectionHtml({ ice: 1, room: 1 }), co2IceSectionHtml({ ice: 1, room: 0 })].map((html) => html.includes('data-ice="thaw"'))).toEqual([true, false]);
+});
 
 describe("the wall computer's line", () => {
   it('is not there while there is no pool to fill, no tank, no water and no ice', () => {
@@ -90,7 +100,7 @@ it('🧬 clone vats are spoken of from the day on that a clone takes anything', 
   tryCloneRules(true);
   expect(words(water(12, [30, 5]))).toBe('WATER 12 of 35 ice is in for the pools, hot tubs, plant racks and clone vats here. 23 more fills them. It is dug at the Silent Ring.');
   expect(words(water(30, [30]))).toBe('WATER Every pool, hot tub, plant rack and clone vat here is full.');
-  expect(words(water(0, [], 80))).toContain('A pool takes 30 ice, a hot tub 4, a plant rack 1 and a clone vat 5.');
+  expect(words(water(0, [], 80))).toContain('A pool takes 30 ice, a hot tub 4, a plant rack 1, a clone vat 5 and a quad vat 4.');
   expect(fillingLine('hot-tub', 0, { has: 0, needs: 4, wants: 22 })).toContain('Plants, clone vats and older pools get theirs first, so it takes 22 ice');
   expect(fillingLine('hot-tub', 12, { has: 0, needs: 4, wants: 10 })).toContain('Plants, clone vats and older pools get theirs first: 10 more');
 });

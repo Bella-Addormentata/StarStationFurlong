@@ -44,6 +44,7 @@ import type { CasinoTableVisualHandle } from './casinoTable3d';
 import type { MapHologramHandle } from './mapHologram';
 import type { ChalkboardHandle } from './chalkboardBuild';
 import type { CrtDeskHandle } from './crtDeskBuild';
+import { tankId } from './vatSpots';
 
 /**
  * The per-item drive collections World owns, seen as the sinks the handle
@@ -121,7 +122,7 @@ export function registerFurnitureHandles(
   if (d.mapHologram) sinks.mapHolograms.set(itemId, d.mapHologram as MapHologramHandle);
   if (d.trunkLid) sinks.trunkLids.set(itemId, d.trunkLid as TrunkLidHandle);
   if (d.gameTableTop) sinks.gameTableTops.set(itemId, d.gameTableTop as GameTableTopHandle);
-  if (d.cloneVat) sinks.cloneVats.set(itemId, d.cloneVat as CloneVatHandle);
+  if (d.cloneVat) sinks.cloneVats.set(tankId(itemId, d.vatTank as number | undefined), d.cloneVat as CloneVatHandle); // 🧬 a quad vat has four
   if (d.slotMachineVisual) {
     sinks.slotMachineVisuals.set(itemId, d.slotMachineVisual as SlotMachineVisualHandle);
   }

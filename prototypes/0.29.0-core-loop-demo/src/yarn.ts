@@ -29,7 +29,7 @@ export type YarnKind = `yarn${string}`;
 
 /** How strong a colour is. */
 export type Shade = 'pale' | 'normal' | 'deep';
-type DyeOre = Exclude<DugKind, 'ice'>;
+type DyeOre = Exclude<DugKind, 'ice' | 'dryice'>;
 export interface Dye {
   id: string;
   letter: string;

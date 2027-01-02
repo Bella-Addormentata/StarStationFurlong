@@ -28,12 +28,13 @@
  * So it follows from what was brought, what was taken out and which pools stand
  * there, and every game with the same station atlas gets the same answer.
  *
- * Pure, and of the game's other files it takes types and cloneCost.ts only: power.ts
+ * Pure, and of the game's other files it takes types and two as pure only (cloneCost.ts, vatSpots.ts): power.ts
  * loads it for the news a module gives of itself. Pinned by water.test.ts.
  */
 
-import { CLONE_TAKES, clonesCost } from './cloneCost';
+import { CLONE_TAKES, QUAD_TAKES, clonesCost } from './cloneCost';
 import type { FurnitureKind } from './furniture';
+import { QUAD_TANKS_AT, isQuad } from './vatSpots';
 
 /** The ice it takes to fill one. (A pool's water is 8.5 by 5.8 m and 0.6 m
  *  deep. A rack's goes round and round.) A river or a sea is scenery, and never
@@ -46,11 +47,13 @@ const TAKES: Partial<Record<FurnitureKind, number>> = {
  *  take none of the fun. */
 export const SWIM_FROM = 0.8;
 
-export const isVat = (kind: FurnitureKind): boolean => kind === 'clone-vat';
+export const isVat = (kind: FurnitureKind): boolean => kind === 'clone-vat' || isQuad(kind);
+/** The water of a clone in each tank. */
+const vatTakes = (kind: FurnitureKind): number => (isQuad(kind) ? QUAD_TAKES.ice * QUAD_TANKS_AT.length : CLONE_TAKES.ice);
 
 /** How much ice a thing takes to fill; 0: it holds no water, or always has it. */
 export const iceToFill = (kind: FurnitureKind): number =>
-  (isVat(kind) ? (clonesCost() ? CLONE_TAKES.ice : 0) : Object.prototype.hasOwnProperty.call(TAKES, kind) ? TAKES[kind]! : 0);
+  (isVat(kind) ? (clonesCost() ? vatTakes(kind) : 0) : Object.prototype.hasOwnProperty.call(TAKES, kind) ? TAKES[kind]! : 0);
 
 /** Does it get its water before every pool? */
 export const comesFirst = (kind: FurnitureKind): boolean => kind === 'plant-rack';

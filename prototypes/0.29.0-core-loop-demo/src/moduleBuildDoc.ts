@@ -193,7 +193,8 @@ const isStr = (v: unknown, max: number): v is string => typeof v === 'string' &&
 /** The room's layout (furnitureDoc.ts), and the kind of piece there that keeps
  *  the place of a vat. */
 const layoutOf = (doc: Y.Doc): Y.Map<unknown> => doc.getMap('furniture');
-const SITE: FurnitureKind = 'vat-site';
+const SITES: readonly FurnitureKind[] = ['vat-site', 'quad-vat-site'];
+const vatKind = ({ quad }: { quad?: true }): FurnitureKind => (quad === true ? 'quad-vat' : 'clone-vat');
 
 /** The benches where a player can make something (benchRecipes.ts). */
 const BENCHES: readonly FurnitureKind[] = ['workbench', 'workshop', 'electronics-bench'];
@@ -202,7 +203,7 @@ const isBenchIn = (doc: Y.Doc, id: string): boolean => (BENCHES as readonly unkn
 /** The places kept for vats, by the pieces that keep them. */
 function sitesIn(doc: Y.Doc): Set<string> {
   const sites = new Set<string>();
-  for (const [id, piece] of layoutOf(doc).entries()) if ((piece as { kind?: unknown } | null)?.kind === SITE) sites.add(id);
+  for (const [id, piece] of layoutOf(doc).entries()) if ((SITES as readonly unknown[]).includes((piece as { kind?: unknown } | null)?.kind)) sites.add(id);
   return sites;
 }
 
@@ -211,6 +212,8 @@ interface DoneJob {
   job: string;
   used: Materials;
   back: Materials;
+  /** 🧬 It was a quad vat. */
+  quad?: true;
 }
 
 function isDoneJob(v: unknown): v is DoneJob {
@@ -218,10 +221,12 @@ function isDoneJob(v: unknown): v is DoneJob {
   return isStr(d?.job, 2 * MAX_ID) && isMaterials(d.used) && isMaterials(d.back);
 }
 
-/** Did a job come to its end here that put this vat into the room? */
-export const wasBuiltHere = (doc: Y.Doc, id: string): boolean => {
+/** Did a job come to its end here that put this vat into the room, and one of this kind? (Nobody gets a quad vat
+ *  for the price of a clone vat.) */
+export const wasBuiltHere = (doc: Y.Doc, id: string, kind: FurnitureKind): boolean => {
   const site = id.slice(vatOf({ site: '' }).length);
-  return vatOf({ site }) === id && isDoneJob(doc.getMap('moduleBuild').get(vatKey(site)));
+  const done = doc.getMap('moduleBuild').get(vatKey(site));
+  return vatOf({ site }) === id && isDoneJob(done) && kind === vatKind(done);
 };
 
 /** A job added to an account: what was taken once and given back since is
@@ -287,7 +292,7 @@ function asRecord(doc: Y.Doc, key: string, v: unknown): ModuleBuildRecord | null
     record = placeNow(doc, kept, (r, by) => ({ ...r, panels: r.panels.map((p) => movedWindow(p, by)) }) as PanelBuild);
   } else if (b.kind === 'vat') {
     if (!isStr(b.site, MAX_SITE)) return null;
-    record = { ...job, kind: b.kind, site: b.site };
+    record = { ...job, kind: b.kind, site: b.site, ...(b.quad === true && { quad: true }) };
   } else if (b.kind === 'make') {
     const { bench, box, makes, parts, also, gives, broken, by } = b;
     const maker = asNamed(by);
@@ -536,7 +541,7 @@ export function hullBuilds(now = Date.now()): Array<ModuleBuild<HullBuild>> {
   return readRoomBuilds(now).builds.filter(isHullBuild);
 }
 
-/** The clone vat that the robots build here, or null. */
+/** The clone vat or the quad vat that the robots build here, or null. */
 export function vatBuild(now = Date.now()): ModuleBuild<VatBuild> | null {
   return readRoomBuilds(now).builds.find(isVatBuild) ?? null;
 }
@@ -890,7 +895,7 @@ export interface VatPlace {
 function heldText(by: ModuleBuildRecord): string {
   if (atEnd(by)) return 'an end cap is off already';
   if (onHull(by)) return `the robots have work to do on the ${'tanks' in by ? 'tanks' : 'solar panels'} outside first`;
-  if (inRoom(by)) return 'the robots have a clone vat to build here already';
+  if (inRoom(by)) return `the robots have ${by.name} to build here already`;
   if (atBench(by)) return `you are making ${by.name} at this bench already`;
   return `a module is already being ${by.kind === 'new' ? 'built' : 'taken apart'} at this door`;
 }
@@ -900,7 +905,7 @@ export const startModuleBuild = (build: NewBuild, now = Date.now()): string | nu
 
 /** The same for a vat, whose place in the room is kept from then on. */
 export const startVatBuild = (build: Omit<VatBuild, 'startedAt' | 'waived'>, at: VatPlace, now = Date.now()): string | null => start(build, now, (doc) => {
-  layoutOf(doc).set(build.site, withMeasure(doc, { kind: SITE, x: at.x, z: at.z, rot: at.rot, movable: true }));
+  layoutOf(doc).set(build.site, withMeasure(doc, { kind: SITES[build.quad ? 1 : 0], x: at.x, z: at.z, rot: at.rot, movable: true }));
 });
 
 /** 🛠️ The same for something that a player makes at a bench. (What it takes is in its box by then:
@@ -976,7 +981,7 @@ export function finishModuleBuild(job: string, now = Date.now(), back?: Material
       } else for (const f of 'tanks' in b ? b.tanks : b.panels) takeOffHull(map.doc!, f);
     } else if (inRoom(b)) {
       putVat(map.doc!, b, now);
-      map.set(vatKey(b.site), done);
+      map.set(vatKey(b.site), { ...done, ...(b.quad && { quad: true }) } satisfies DoneJob);
     } else if (atDoor(b)) {
       let nth = 0;
       while (map.has(doneKey(b.roomId, nth))) nth++;
@@ -992,7 +997,7 @@ export function finishModuleBuild(job: string, now = Date.now(), back?: Material
 /** 🧬 The vat stands where its place was kept, and is empty. (tendIn takes away
  *  what kept it, as the job is over.) */
 function putVat(doc: Y.Doc, b: VatBuild, now: number): void {
-  const [vat, kind]: [string, FurnitureKind] = [vatOf(b), 'clone-vat'];
+  const [vat, kind] = [vatOf(b), vatKind(b)];
   layoutOf(doc).set(vat, { ...(layoutOf(doc).get(b.site) as object), kind });
   notePools(doc, new Map(), new Map([[vat, kind]]), [], now);
 }

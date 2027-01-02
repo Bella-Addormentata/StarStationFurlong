@@ -16,7 +16,7 @@ it('ready, it says for how many, and what there is of each', () => {
 });
 
 it('short of something, it says of what, and where that comes from', () => {
-  expect(words({ stores: stores({ co2: 3 }) })).toBe(`Needs 5 CO₂ WATER 5 ice, for 1 CO₂ 3 of 8 HYDROGEN 5 kWh, for 1 The CO₂ tanks outside fill with what the players aboard breathe out, where there is an air scrubber. ${TAKES}`);
+  expect(words({ stores: stores({ co2: 3 }) })).toBe(`Needs 5 CO₂ WATER 5 ice, for 1 CO₂ 3 of 8 HYDROGEN 5 kWh, for 1 The CO₂ tanks outside fill with what the players aboard breathe out, where there is an air scrubber, and with CO₂ ice, which is dug at the Silent Ring. ${TAKES}`);
   expect(words({ stores: stores({ hydrogen: 1250 }) })).toContain('Needs 3.8 kWh of hydrogen');
   expect(words({ stores: stores({ hydrogen: 1250 }) })).toContain('HYDROGEN 1.2 of 5 kWh The electrolysis machine makes hydrogen while there is power to spare.');
   expect(vatStockHtml(stock({ stores: stores({ co2: 2, ice: 0 }) }))).toMatch(/width:0\.0%.*width:25\.0%.*width:100\.0%/s);
@@ -25,7 +25,7 @@ it('short of something, it says of what, and where that comes from', () => {
 it('without the tanks and the ice, it says what it takes', () => {
   const none = words({ stores: stores({ ice: 0, co2: 0, hydrogen: 0 }), tanks: { co2: false, hydrogen: false }, wants: 5 });
   expect(none).toContain('Needs 5 ice, 8 CO₂ and 5 kWh of hydrogen');
-  expect(none).toContain('Ice is dug at the Silent Ring. Bring it here in your pack. It takes a CO₂ tank outside, which fills with what the players aboard breathe out, where there is an air scrubber. It takes an electrolysis machine, which makes hydrogen while there is power to spare.');
+  expect(none).toContain('Ice is dug at the Silent Ring. Bring it here in your pack. It takes a CO₂ tank outside, which fills with what the players aboard breathe out, where there is an air scrubber, and with CO₂ ice, which is dug at the Silent Ring. It takes an electrolysis machine, which makes hydrogen while there is power to spare.');
 });
 
 it('with ice in the pack it has a button for as much as goes in, ready or not', () => {
@@ -39,6 +39,12 @@ it('with ice in the pack it has a button for as much as goes in, ready or not', 
   expect(words({ ...short, ice: 40, refused: 'Not now.' })).toContain('PUT IN 3 ICE Not now.');
 });
 
+it('🌫️ …and one for the CO₂ ice in it, for as much as the tanks here have room for', () => {
+  expect(words({ thaws: 9 })).toContain('PUT IN 9 CO₂ ICE');
+  expect(vatStockHtml(stock({ thaws: 9 }))).toContain('data-press="thaw"');
+  for (const thaws of [0, undefined]) expect(words({ thaws })).not.toContain('PUT IN');
+});
+
 it('one that is full from before says that this takes nothing', () => {
   const before = { ice: 0, co2: 0, hydrogen: 0 };
   expect(words({ stores: stores({ ...before, full: 1 }) })).toContain('Ready for 1 clone');
@@ -48,6 +54,8 @@ it('one that is full from before says that this takes nothing', () => {
 
 it('on the official station it says that clones are free, and nothing else', () => {
   for (const known of [null, stores()]) expect(words({ free: true, stores: known, ice: 40, wants: 5 })).toBe('Clones are free here, for everybody.');
+  // (🌫️ But CO₂ ice goes into the tanks there as anywhere.)
+  expect(words({ free: true, thaws: 3, refused: 'No.' })).toBe('Clones are free here, for everybody. PUT IN 3 CO₂ ICE No.');
 });
 
 it('while the room comes in it says nothing of what there is', () => {
@@ -58,7 +66,14 @@ it('before the first day it says when that is, and what there is to get by then'
   const notice = (co2: boolean, hydrogen: boolean): string => vatNoticeHtml('January 11', { co2, hydrogen }).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
   const says = "From January 11 on a clone takes something. Whoever beams here then has theirs made of 5 ice, 8 CO₂ and 5 kWh of hydrogen, out of what the station's modules share. Each vat that stands by then is full for the first one. Who starts the game here wakes up for free, as ever.";
   expect(notice(true, true)).toBe(says);
-  expect(notice(false, false)).toBe(`${says} It takes a CO₂ tank outside, which fills with what the players aboard breathe out, where there is an air scrubber. It takes an electrolysis machine, which makes hydrogen while there is power to spare.`);
+  expect(notice(false, false)).toBe(`${says} It takes a CO₂ tank outside, which fills with what the players aboard breathe out, where there is an air scrubber, and with CO₂ ice, which is dug at the Silent Ring. It takes an electrolysis machine, which makes hydrogen while there is power to spare.`);
   // (By the clock of whoever reads it: that day begins at midnight in Greenwich.)
   expect(cloneDayWords(20_829)).toMatch(/^January 1[01](, \d\d:\d\d)?$/);
+});
+
+it('🧬 where a quad vat makes them, it goes by what one of those takes', () => {
+  const quad = words({ stores: stores({ ice: 4, co2: 3, hydrogen: 9000, quad: true }) });
+  expect(quad).toContain('Ready for 3 clones WATER 4 ice, for 4 CO₂ 3, for 3 HYDROGEN 9 kWh, for 4');
+  expect(quad).toContain("has their clone made of 1 ice, 1 CO₂ and 2 kWh of hydrogen, out of what the station's modules share.");
+  expect(vatNoticeHtml('January 11', { co2: true, hydrogen: true }, true)).toContain('made of 1 ice, 1 CO₂ and 2 kWh of hydrogen');
 });

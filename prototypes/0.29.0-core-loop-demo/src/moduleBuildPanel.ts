@@ -10,6 +10,7 @@
  * Pure: pinned by moduleBuildPanel.test.ts.
  */
 
+import { CLONE_TAKES, QUAD_TAKES, amounts } from './cloneCost';
 import { whereToDig } from './digSites';
 import type { DisassemblyCandidate } from './disassembly';
 import { TILE_SIZE, type RoomDims } from './floorPlanDoc';
@@ -22,7 +23,9 @@ import {
   CANCEL_WORDS, MATERIALS, billOf, buildStatusText, busyWith, fittingsOn, jobTitle, materialList, percentDone, stepName, totalHours,
   type BuildStepCost, type HullBuild, type LengthBuild, type Materials, type ModuleBuild,
 } from './moduleBuild';
-import { VAT_STEPS, apartBill, apartSteps, buildSteps, hullBill, hullOffSteps, hullSteps, lengthOf, lengthSteps, ringsBill, sizeText } from './moduleSize';
+import { QUAD_VAT_STEPS, VAT_STEPS, apartBill, apartSteps, buildSteps, hullBill, hullOffSteps, hullSteps, lengthOf, lengthSteps, ringsBill, sizeText } from './moduleSize';
+import { POWER_USE, kw } from './power';
+
 
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
@@ -197,17 +200,19 @@ export function takeApartHtml({ builds, robots }: Pick<BuildRoom, 'robots'> & { 
 const pressHere = (attr: string, text: string, sure = false, color = '#ff8a80', wash = '255,138,128'): string =>
   `<button ${attr} type="button" style="flex-shrink:0; border-radius:6px; border:1px solid ${color}; background:rgba(${wash},${sure ? 0.25 : 0.08}); color:${color}; font-family:inherit; font-size:9px; font-weight:800; padding:4px 8px; cursor:pointer;">${text}</button>`;
 
-/** 🧬 A clone vat that the room's robots could build, with what it takes, and its
- *  button (`data-build-vat`). */
+/** 🧬 A clone vat and a quad vat that the room's robots could build, each with what it takes, and its
+ *  button (`data-build-vat`: which). */
 export function vatOfferHtml(room: BuildRoom): string {
-  return `${row(`${line('🧬 A clone vat, in this room', '#d4a84b')}${pressHere('data-build-vat', 'BUILD IT', false, '#2fe6a0', '47,230,160')}`)}
-    <div style="display:flex; flex-direction:column; gap:4px; font-size:9.5px; line-height:1.45; color:rgba(212,168,75,0.75);">${jobNeedsHtml(room, VAT_STEPS)}</div>`;
+  const offer = (name: string, which: string, steps: readonly BuildStepCost[], about = ''): string => `${row(`${line(name, '#d4a84b')}${pressHere(`data-build-vat="${which}"`, 'BUILD IT', false, '#2fe6a0', '47,230,160')}`)}
+    <div style="display:flex; flex-direction:column; gap:4px; font-size:9.5px; line-height:1.45; color:rgba(212,168,75,0.75);">${about}${jobNeedsHtml(room, steps)}</div>`;
+  return offer('🧬 A clone vat, in this room', 'one', VAT_STEPS)
+    + offer('🧬 A quad vat, in this room', 'quad', QUAD_VAT_STEPS, `<div>Four tanks in a row. A clone takes ${amounts(QUAD_TAKES)} there, where one out of a clone vat takes ${amounts(CLONE_TAKES)}. It needs 10 by 2 m of floor and ${kw(POWER_USE['quad-vat'])}.</div>`);
 }
 
 /** 🧬 Beside the place where they build one: the steps of it, and for whoever may
  *  call it off a button that is pressed twice (`job` is what it says). */
 export function vatSiteHtml(b: ModuleBuild | undefined, o: { blocked?: string | null; busyWith?: string; mayCancel?: boolean; job?: string; sure?: boolean }): string {
-  if (!b) return `${panelTitle('🧬 CLONE VAT')}${panelLine('Nothing is being built here any more.')}`;
+  if (!b) return `${panelTitle('🧬 VAT')}${panelLine('Nothing is being built here any more.')}`;
   const { press, sure } = CANCEL_WORDS[b.record.kind];
   return `<div style="display:flex; flex-direction:column; gap:8px; font-size:10.5px;">${buildBoxHtml(b, { ...o, about: "The robots build it out of this room's materials. It can be moved in EDIT ROOM meanwhile." })}</div>
     ${o.mayCancel ? panelButton(o.sure ? sure : `✖ ${press}`, o.job) : ''}`;

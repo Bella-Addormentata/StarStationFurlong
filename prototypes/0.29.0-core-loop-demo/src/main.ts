@@ -12,7 +12,7 @@ import { cutterShot } from "./cutterView";
 import { tickDigField } from "./digField";
 import { oreTotal } from "./ore";
 import { bindOreDoc } from "./oreDoc";
-import { bindWaterDoc, vatsIn } from "./waterDoc";
+import { bindWaterDoc, vatTanksIn, vatsIn } from "./waterDoc";
 import { toPickFrom, type Named } from "./crates";
 import { bindCratesDoc } from "./cratesDoc";
 import { leftForMe, type FindSpot } from "./cratesHere";
@@ -15214,7 +15214,7 @@ async function turnAtVatOf(roomId: string, seed: string): Promise<VatTurn | null
   const place = new VatPlace({
     me: getPlayerId(),
     map: () => vatLineIn(doc()),
-    vats: () => { const at = doc(); return at ? vatsIn(at).vats : []; },
+    vats: () => { const at = doc(); return at ? vatTanksIn(at) : []; },
     prefer: () => preferredSpawnVat(roomId),
     settleMs: 0, // of two who go at the same moment, one waits there
     now: () => performance.now(),

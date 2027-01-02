@@ -53,6 +53,7 @@ import { tanksIn } from './exteriorDoc';
 import type { FurnitureKind } from './furniture';
 import { waterRoom } from './hullTank';
 import { COTTON, SHELVES, type Sown } from './plants';
+import { isQuad, tankIds } from './vatSpots';
 import { comesFirst, iceToFill, isTally, isVat, isWhen, type PoolNews, type WaterNews } from './water';
 
 export interface OwnWater extends WaterNews {
@@ -138,12 +139,24 @@ export function waterOf(doc: Y.Doc, free = false): OwnWater {
  *  before their first day. */
 export function vatsIn(doc: Y.Doc): { vats: string[]; full: string[] } {
   const water = doc.getMap('water');
-  const vats = [...doc.getMap('furniture')].flatMap(([id, item]) => (isVat((item as { kind?: FurnitureKind } | null)?.kind ?? ('' as FurnitureKind)) ? [id] : []));
+  const vats = kindsOfVats(doc).map(([id]) => id);
   return { vats, full: vats.filter((id) => !water.has(`pool:${id}`)) };
 }
 
+const kindsOfVats = (doc: Y.Doc): Array<[id: string, kind: FurnitureKind]> => [...doc.getMap('furniture')].flatMap(([id, item]) => {
+  const kind = (item as { kind?: FurnitureKind } | null)?.kind;
+  return kind && isVat(kind) ? [[id, kind] as [string, FurnitureKind]] : [];
+});
+
+/** …the tanks that they have between them, which is what the line goes by (vatLine.ts): a quad vat's
+ *  come first… */
+export const vatTanksIn = (doc: Y.Doc): string[] => kindsOfVats(doc).sort(([, a], [, b]) => Number(isQuad(b)) - Number(isQuad(a))).flatMap(([id, kind]) => tankIds(id, kind));
+/** …and is there one of those? */
+export const quadIn = (doc: Y.Doc): boolean => kindsOfVats(doc).some(([, kind]) => isQuad(kind));
+
 /** …in this one. */
 export const vatsHere = (): { vats: string[]; full: string[] } => (docAlive() ? vatsIn(boundDoc!) : { vats: [], full: [] });
+export const quadHere = (): boolean => docAlive() && quadIn(boundDoc!);
 
 /** 🧬 A clone came out of one that stood full from before: it takes its water like the others
  *  from now on. */

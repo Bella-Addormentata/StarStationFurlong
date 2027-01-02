@@ -21,6 +21,8 @@ export interface RackState {
   /** 🌫️ The whole units of CO₂ in the station's tanks; null: it has none for it;
    *  undefined: not known. */
   co2?: number | null;
+  /** …and how much of the CO₂ ice in the player's pack this module's own have room for. */
+  thaws?: number;
   /** 🧶 It grows cotton, or waits for the CO₂ for that: not `sown` then. */
   cotton?: boolean;
   /** May the player say what grows here, and pick the cotton? */
@@ -49,15 +51,22 @@ function shelves({ sown, mayTend }: RackState, now: number): string[] {
   });
 }
 
+const FILLS = `An air scrubber fills them with what the players on the station breathe out, and CO₂ ice is dug ${whereToDig('dryice')}.`;
+
 /** 🌫️ What CO₂ would do for those that still grow. */
 function feeding({ sown, co2 }: RackState, now: number): string {
   if (co2 === undefined || withCo2(sown, 1, now) === null) return '';
   if (co2 === null) return panelLine('With a CO₂ tank outside they can grow faster: what one player breathes out in an hour puts them an hour ahead.');
   const fed = withCo2(sown, co2, now);
-  if (!fed) return panelLine('There is no CO₂ in the tanks outside. An air scrubber fills them with what the players on the station breathe out.');
+  if (!fed) return panelLine(`There is no CO₂ in the tanks outside. ${FILLS}`);
   const ripe = ripeOf(fed.sown, now).map(({ name }) => name.toUpperCase());
   const does = ripe.length === 0 ? `${fed.units === 1 ? 'AN HOUR' : `${fed.units} HOURS`} AHEAD` : `${ripe.join(' AND ')} ${ripe.length > 1 || ripe[0].endsWith('S') ? 'ARE' : 'IS'} RIPE`;
   return panelLine(`There ${co2 === 1 ? 'is' : 'are'} ${co2} CO₂ in the tanks outside. Each puts all that still grows here an hour ahead.`) + panelButton(`GIVE ${fed.units} CO₂: ${does}`, 'co2');
+}
+
+/** 🧊 CO₂ ice out of the pack, for what CO₂ does here. */
+function thawing({ wants, thaws = 0 }: RackState): string {
+  return wants > 0 || thaws === 0 ? '' : panelButton(`PUT YOUR ${thaws} CO₂ ICE INTO THE TANKS`, 'thaw');
 }
 
 const inTanks = (co2: number): string => `${co2 === 0 ? 'none' : co2} in the tanks outside`;
@@ -66,7 +75,7 @@ const inTanks = (co2: number): string => `${co2 === 0 ? 'none' : co2} in the tan
 function cottonPart({ wants, sown, co2, cotton, mayTend }: RackState): string {
   if (wants > 0) return '';
   const enough = (co2 ?? 0) >= COTTON_TAKES;
-  const lacks = co2 === null ? 'The station has no tank for that outside.' : `There is ${inTanks(co2 ?? 0)}. An air scrubber fills them with what the players on the station breathe out.`;
+  const lacks = co2 === null ? 'The station has no tank for that outside.' : `There is ${inTanks(co2 ?? 0)}. ${FILLS}`;
   if (!cotton) {
     if (!mayTend || co2 === undefined || sown.lettuce === undefined) return '';
     const takes = `🧶 Cotton can grow here instead of food: ${COTTON_GIVES} in ${COTTON.hours} hours, for a knitting machine. It is made of CO₂, ${COTTON_TAKES} for each crop.`;
@@ -88,6 +97,7 @@ export function rackPanelHtml(rack: RackState, now: number): string {
     ...shelves(rack, now),
     feeding(rack, now),
     cottonPart(rack),
+    thawing(rack),
     refused ? panelLine(refused, PANEL_BAD) : '',
     panelLine(`Its lights take ${kw(POWER_USE['plant-rack'])}, also while the station is short of power. The plants grow while you are away, they never die, and what is picked grows again.`),
   ].join('');

@@ -13,7 +13,7 @@
  * Pure: the rules and the words. Pinned by travelPlan.test.ts.
  */
 
-import { CLONE_TAKES, amounts, clonesLack } from './cloneCost';
+import { amounts, clonesLack, takesOf } from './cloneCost';
 import { askingWords, feeWords, isReady, type VatAnswer } from './cloneTrip';
 import type { FerryRide } from './ferryRide';
 import { formatRouteSpan } from './helmRoute';
@@ -156,7 +156,7 @@ function cloneView(f: TravelFacts): TravelView['clone'] {
   if (vat.terms === 'free') return on('Free, as you were there just now.');
   if (vat.terms !== 'paid') return off(`The clone vat there needs ${amounts(clonesLack(vat.stores))} for a clone.`);
   if (vat.unpayable !== undefined) return off(`A clone there costs ${vat.unpayable}, which no wallet on this computer can pay.`);
-  return on(vat.stores.full > 0 ? 'The clone vat there stands full, so your clone takes nothing else.' : `Their station gives ${amounts(CLONE_TAKES)} for your clone.`, vat.fee);
+  return on(vat.stores.full > 0 ? 'The clone vat there stands full, so your clone takes nothing else.' : `Their station gives ${amounts(takesOf(vat.stores))} for your clone.`, vat.fee);
 }
 
 export function travelView(f: TravelFacts, now: number): TravelView {

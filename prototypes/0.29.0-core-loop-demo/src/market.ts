@@ -42,7 +42,7 @@ export type GoodKind = ListedCargo | Fluid;
 /** What each is called in short, the same on every screen: the gases as their tanks have it, the
  *  others as short as they can still be read. (No company may have one of these.) */
 const CODES: Record<GoodKind, string> = {
-  iron: 'FE-ORE', silica: 'SIO2', copper: 'CU-ORE', anorthite: 'ANOR', ice: 'ICE', cotton: 'COTTON',
+  iron: 'FE-ORE', silica: 'SIO2', copper: 'CU-ORE', anorthite: 'ANOR', ice: 'ICE', dryice: 'CO2-ICE', cotton: 'COTTON',
   cobalt: 'CO-ORE', gold: 'AU-ORE', willemite: 'WILLEM',
   beam: 'BEAM', plate: 'PLATE', insulation: 'INSUL', pipe: 'PIPE',
   motor: 'E-MOTOR', board: 'C-BOARD',

@@ -49,9 +49,15 @@ describe('CO₂', () => {
   });
 
   it('without any, it says where it comes from', () => {
-    expect(words({ co2: 0 })).toContain('There is no CO₂ in the tanks outside. An air scrubber fills them with what the players on the station breathe out.');
+    expect(words({ co2: 0 })).toContain('There is no CO₂ in the tanks outside. An air scrubber fills them with what the players on the station breathe out, and CO₂ ice is dug at the Silent Ring.');
     expect(words({ co2: null })).toContain('With a CO₂ tank outside they can grow faster: what one player breathes out in an hour puts them an hour ahead.');
     for (const co2 of [0, null]) expect(buttons({ co2 })).toEqual(['pick:lettuce']);
+  });
+
+  it('goes into the tanks out of the pack, as CO₂ ice', () => {
+    expect(words({ co2: 0, thaws: 6 })).toContain('dug at the Silent Ring. PUT YOUR 6 CO₂ ICE INTO THE TANKS Its lights');
+    expect(buttons({ co2: 3, thaws: 6 })).toEqual(['pick:lettuce', 'co2', 'thaw']);
+    for (const over of [{ thaws: 0 }, { thaws: 6, wants: 1, sown: {} }]) expect(buttons({ co2: 3, ...over })).not.toContain('thaw');
   });
 
   it('nothing about it while that is not known, and where nothing grows', () => {
@@ -66,7 +72,7 @@ describe('🧶 cotton', () => {
 
   it('can grow instead of food, for who may furnish the room, once there is CO₂ enough for it', () => {
     expect(words({ mayTend: true, co2: 4 })).toContain(`${TAKES} GROW COTTON WITH 4 CO₂ Its lights`);
-    expect(words({ mayTend: true, co2: 3 })).toContain(`${TAKES} There is 3 in the tanks outside. An air scrubber fills them with what the players on the station breathe out. Its lights`);
+    expect(words({ mayTend: true, co2: 3 })).toContain(`${TAKES} There is 3 in the tanks outside. An air scrubber fills them with what the players on the station breathe out, and CO₂ ice is dug at the Silent Ring. Its lights`);
     expect(words({ mayTend: true, co2: null })).toContain(`${TAKES} The station has no tank for that outside. Its lights`);
     expect([4, 3, null, undefined].map((co2) => buttons({ mayTend: true, co2 }).includes('cotton'))).toEqual([true, false, false, false]);
     for (const not of [{ mayTend: false }, { wants: 1, sown: {} }, { sown: {} }]) expect(words({ mayTend: true, co2: 12, ...not })).not.toContain('otton');
@@ -82,7 +88,7 @@ describe('🧶 cotton', () => {
 
   it('waits for its CO₂, which anybody may give it', () => {
     expect(words(cotton(null))).toContain('The next cotton waits for 4 CO₂, which it is made of. GIVE IT 4 CO₂ GROW FOOD AGAIN');
-    expect(words(cotton(null, { co2: 0 }))).toContain('which it is made of. There is none in the tanks outside. An air scrubber fills them with what the players on the station breathe out. GROW FOOD AGAIN');
+    expect(words(cotton(null, { co2: 0 }))).toContain('which it is made of. There is none in the tanks outside. An air scrubber fills them with what the players on the station breathe out, and CO₂ ice is dug at the Silent Ring. GROW FOOD AGAIN');
     expect(buttons(cotton(null, { mayTend: false }))).toEqual(['cotton']);
   });
 });

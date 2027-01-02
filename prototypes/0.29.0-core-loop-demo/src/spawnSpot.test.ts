@@ -21,7 +21,7 @@ import { OBSTACLES, rebuildObstacles } from './obstacles';
 import { fliesClear, solidAhead } from './planeBuild';
 import { rebakeWalkableGrid } from './pathfinding';
 import { rebuildSeats } from './seats';
-import { findSpawnSpot, spotAhead, spotAtHand, spotFacingPlayer, spotForRug, spotOnWall, type SpotWanted } from './spawnSpot';
+import { findSpawnSpot, spotAhead, spotAtHand, spotFacingPlayer, spotForQuad, spotForRug, spotOnWall, type SpotWanted } from './spawnSpot';
 import type { World } from './world';
 
 const piece = (id: string, kind: FurnitureKind, x = 0, z = 0): FurnitureItem => ({ id, kind, pos: { x, z }, rot: 0, movable: true });
@@ -334,4 +334,29 @@ it('is not in front of what the player looks at, unless there is no other', () =
   const row = Array.from({ length: 12 }, (_, i) => i - 5.5);
   furnish(...row.flatMap((x) => row.filter((z) => Math.abs(z) > 1).map((z) => piece(`t${x}${z}`, 'lamp-table', x, z))));
   expect([free(), free({ eye: { x: 6, z: 0 }, anchor: { x: -6, z: 0 } })]).toEqual([[-1.5, -0.5], [-1.5, -0.5]]);
+});
+
+describe('a quad vat, 10 by 2 m', () => {
+  const quad = () => spotForQuad(world, piece('new', 'quad-vat'));
+  const line = [-5, -3, -1, 1, 3, 5];
+  it('has its front to the player, and the floor before it is free', () => {
+    const at = quad()!;
+    expect([Math.abs(at.x), at.z, at.rot]).toEqual([0, -2, 0]);
+    // A table there, with the player beside it: it looks at them from the side, where nothing is in front of it.
+    furnish(piece('t', 'lamp-table', 2.5, -0.5));
+    expect([quad()!.x, quad()!.rot]).toEqual([-2, 1]);
+    // And between rows of them there is the floor for it, but none to step out on.
+    furnish(...line.flatMap((x) => [-4.5, -1.5, 1.5, 4.5].map((z) => piece(`t${x},${z}`, 'lamp-table', x + 0.5, z))));
+    expect(quad()).toBeNull();
+  });
+  it('is turned as the free floor is', () => {
+    others = line.map((x) => ({ x, z: -3 })).concat(line.map((x) => ({ x, z: 3 })), [{ x: -5, z: 0 }, { x: -3, z: 0 }]);
+    expect(quad()).toBeNull();
+    others = [-5, -3, -1, 1, 3, 5].map((z) => ({ x: -3, z }));
+    expect(quad()!.rot! % 2).toBe(1);
+  });
+  it('and has no place where somebody is in every one', () => {
+    others = line.flatMap((x) => line.map((z) => ({ x, z })));
+    expect(quad()).toBeNull();
+  });
 });

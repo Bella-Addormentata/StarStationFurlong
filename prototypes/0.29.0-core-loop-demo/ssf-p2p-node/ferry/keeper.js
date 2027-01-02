@@ -8677,7 +8677,7 @@ ${err.toString()}`);
   var isWatts = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= MAX_W;
   function cleanPower(v) {
     if (typeof v !== "object" || v === null) return void 0;
-    const { use, make, fuelCells, split: split2, tank, shoreOff, air: said2, co2Tank, water: held, crated, vats, at: at2 } = v;
+    const { use, make, fuelCells, split: split2, tank, shoreOff, air: said2, co2Tank, water: held, crated, vats, quads, at: at2 } = v;
     if (!isWatts(use) || !isWatts(make)) return void 0;
     const off = Array.isArray(shoreOff) ? shoreOff.slice(0, MAX_PORTS).filter((id2) => typeof id2 === "string" && id2.length > 0 && id2.length <= MAX_DOOR_ID) : [];
     const air = cleanAir(said2);
@@ -8694,6 +8694,7 @@ ${err.toString()}`);
       ...water && { water },
       ...isWatts(crated) && crated > 0 && { crated },
       ...isWatts(vats) && vats > 0 && { vats },
+      ...isWatts(quads) && quads > 0 && { quads },
       ...typeof at2 === "number" && Number.isFinite(at2) && at2 > 0 && { at: at2 }
     };
   }
@@ -11746,6 +11747,8 @@ ${err.toString()}`);
     { kind: "copper", name: "copper ore", color: 3133580, css: "#5fdca6", site: "ring" },
     { kind: "anorthite", name: "anorthite", color: 11832575, css: "#cdb4ff", site: "moon" },
     { kind: "ice", name: "ice", color: 7320831, css: "#f2faff", site: "ring" },
+    // Frozen CO₂, as there is in comets.
+    { kind: "dryice", name: "CO\u2082 ice", color: 10128580, css: "#bdb2e0", site: "ring" },
     { kind: "cotton", name: "cotton", color: 16183780, css: "#efe6d2" },
     // The bloom on cobalt ore is crimson; willemite is a stone of zinc that glows green.
     { kind: "cobalt", name: "cobalt ore", color: 14696575, css: "#ff86b4", site: "ring", rare: true },
@@ -11757,9 +11760,10 @@ ${err.toString()}`);
   var MINED = DUG.filter((ore) => !ore.rare);
   var rollsIn = (...counts2) => [...new Set(counts2.flatMap((ore) => Object.keys(ore).filter((kind) => isRoll(kind) && ore[kind] > 0)))].sort((a, b) => `${rollInfo(a).name} ${a}` < `${rollInfo(b).name} ${b}` ? -1 : 1);
   var printsIn = (...counts2) => [...new Set(counts2.flatMap((ore) => Object.keys(ore).filter((kind) => isPrint(kind) && ore[kind] > 0)))].map((kind) => [`${isBook(kind) ? 2 : isPages(kind) ? 1 : 0} ${printInfo(kind).name} ${kind}`, kind]).sort(([a], [b]) => a < b ? -1 : 1).map(([, kind]) => kind);
+  var isIce2 = (kind) => kind === "ice" || kind === "dryice";
   var isRare = (kind) => RARE.some((ore) => ore.kind === kind);
   function noOre() {
-    return { iron: 0, silica: 0, copper: 0, anorthite: 0, ice: 0, cotton: 0, cobalt: 0, gold: 0, willemite: 0 };
+    return { iron: 0, silica: 0, copper: 0, anorthite: 0, ice: 0, dryice: 0, cotton: 0, cobalt: 0, gold: 0, willemite: 0 };
   }
   function eachOre(of, made = []) {
     const out = noOre();
@@ -12132,6 +12136,9 @@ ${err.toString()}`);
     "The Sorbet",
     "Cold Potato"
   ];
+  var CO2_ICE_DAY = 20822;
+  var ICE_ROCK_SEAMS = 5;
+  var CO2_ICE_LOTS = 300;
   var RARE_DAY = 20819;
   var WEEK = 7;
   var RARE_SEAMS = [0, 1];
@@ -12233,11 +12240,12 @@ ${err.toString()}`);
     }
     return out;
   }
+  var someUnits = (amounts) => SEAM_UNITS_MIN + amounts() % (SEAM_UNITS_MAX - SEAM_UNITS_MIN + 1);
   function filled(first, makes, names2, amounts) {
     const seams = shuffled(makes, amounts).map((ores, rock) => shuffled(ores, amounts).map((ore, seam) => ({
       id: `${first + rock}:${seam}`,
       ore,
-      units: SEAM_UNITS_MIN + amounts() % (SEAM_UNITS_MAX - SEAM_UNITS_MIN + 1)
+      units: someUnits(amounts)
     })));
     const named = shuffled(names2, amounts);
     return seams.map((of, rock) => ({ index: first + rock, name: named[rock], seams: of }));
@@ -12245,8 +12253,17 @@ ${err.toString()}`);
   function contentsOf(day, site) {
     const makes = site === "moon" ? MOON_MAKES : day < COPPER_DAY ? MAKES_BEFORE : MAKES;
     const rocks = filled(FIRST[site], makes, NAMES[site], lots(seedOf(day, FIRST[site])));
-    const ice = site === "ring" && day >= ICE_DAY ? filled(ROCKS_A_DAY, ICE_MAKES, ICE_NAMES, lots(seedOf(day, ICE_LOTS))) : [];
-    return [...rocks, ...ice, ...rareAt(day, site)];
+    return [...rocks, ...site === "ring" ? iceOn(day) : [], ...rareAt(day, site)];
+  }
+  function iceOn(day) {
+    if (day < ICE_DAY) return [];
+    const rocks = filled(ROCKS_A_DAY, ICE_MAKES, ICE_NAMES, lots(seedOf(day, ICE_LOTS)));
+    if (day < CO2_ICE_DAY) return rocks;
+    const amounts = lots(seedOf(day, CO2_ICE_LOTS));
+    return rocks.map((rock) => ({
+      ...rock,
+      seams: Array.from({ length: ICE_ROCK_SEAMS }, (_, seam) => rock.seams[seam] ?? { id: `${rock.index}:${seam}`, ore: "dryice", units: someUnits(amounts) })
+    }));
   }
   function rareOn(day) {
     const since = day - RARE_DAY;
@@ -13782,6 +13799,7 @@ ${err.toString()}`);
     cost(3, { plate: 3, copper: 1 })
   ];
   var VAT_STEPS = [cost(6, { beam: 8 }), cost(8, { plate: 8 }), cost(6, { copper: 16 }), cost(4, { insulation: 8 })];
+  var QUAD_VAT_STEPS = [cost(120, { beam: 400 }), cost(160, { plate: 500 }), cost(120, { copper: 400 }), cost(80, { insulation: 300 })];
 
   // src/furnitureDoc.ts
   var import_furniture3 = __toESM(require_furniture());
@@ -14204,12 +14222,12 @@ ${err.toString()}`);
   var laborKeys = (site, dockId) => `${site.includes("#") ? "tank-labor" : "labor"}:${JSON.stringify([site, dockId]).slice(0, -1)},`;
   var isStr = (v, max2) => typeof v === "string" && v.length > 0 && v.length <= max2;
   var layoutOf = (doc3) => doc3.getMap("furniture");
-  var SITE = "vat-site";
+  var SITES2 = ["vat-site", "quad-vat-site"];
   var BENCHES = ["workbench", "workshop", "electronics-bench"];
   var isBenchIn = (doc3, id2) => BENCHES.includes(layoutOf(doc3).get(id2)?.kind);
   function sitesIn(doc3) {
     const sites = /* @__PURE__ */ new Set();
-    for (const [id2, piece] of layoutOf(doc3).entries()) if (piece?.kind === SITE) sites.add(id2);
+    for (const [id2, piece] of layoutOf(doc3).entries()) if (SITES2.includes(piece?.kind)) sites.add(id2);
     return sites;
   }
   function isDoneJob(v) {
@@ -14263,7 +14281,7 @@ ${err.toString()}`);
       record = placeNow(doc3, kept, (r, by) => ({ ...r, panels: r.panels.map((p) => movedWindow(p, by)) }));
     } else if (b.kind === "vat") {
       if (!isStr(b.site, MAX_SITE)) return null;
-      record = { ...job, kind: b.kind, site: b.site };
+      record = { ...job, kind: b.kind, site: b.site, ...b.quad === true && { quad: true } };
     } else if (b.kind === "make") {
       const { bench, box, makes, parts, also, gives, broken, by } = b;
       const maker = asNamed(by);
@@ -19007,7 +19025,7 @@ ${err.toString()}`);
     };
     const hasOre = (r, id2) => {
       const s = rocks.seams.get(id2 ?? "");
-      return s !== void 0 && (r.ore ? s.ore === r.ore : s.ore !== "ice" && !isRare(s.ore)) && s.units > (rocks.byHand.get(s.id) ?? 0) + (dug[s.id] ?? 0);
+      return s !== void 0 && (r.ore ? s.ore === r.ore : !isIce2(s.ore) && !isRare(s.ore)) && s.units > (rocks.byHand.get(s.id) ?? 0) + (dug[s.id] ?? 0);
     };
     const seamFor = (r) => {
       if (hasOre(r, r.at)) return r.at;

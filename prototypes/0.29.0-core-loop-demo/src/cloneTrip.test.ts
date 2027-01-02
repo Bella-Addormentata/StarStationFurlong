@@ -49,6 +49,9 @@ it('tells what the station gives for a clone, before and after', () => {
   expect(tookWords({ ice: 0, co2: 0, hydrogen: 0 })).toBe('');
   expect(tookWords({ ice: 0, co2: 0, hydrogen: 0, full: true })).toBe(
     'Your clone took the water that this vat stood full of. The next one takes 5 ice, 8 CO₂ and 5 kWh of hydrogen.');
+  // 🧬 Out of a quad vat.
+  expect(costWords(answer('paid', { quad: true }))).toBe(' The station there gives 1 ice, 1 CO₂ and 2 kWh of hydrogen for your clone.');
+  expect(tookWords({ ice: 0, co2: 0, hydrogen: 0, full: true, quad: true })).toContain('The next one takes 1 ice, 1 CO₂ and 2 kWh of hydrogen.');
 });
 
 it('tells what stays behind, before and after, and where it is', () => {

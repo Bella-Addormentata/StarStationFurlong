@@ -32,6 +32,8 @@
  * so the gauge and the glass can never drift apart.
  */
 
+import type { VatSpot } from './vatSpots';
+
 // ── Tank geometry (local frame: door faces +z, origin on the floor) ──────────
 
 /** Glass tube radius — the tank fills the 2×2 footprint (±1 m). */
@@ -271,8 +273,17 @@ export interface VatFloorBox {
   z1: number;
 }
 
-/** Half the vat's 2×2 footprint (furniture.ts FURNITURE_DEFS["clone-vat"]). */
+/** Half the vat's 2×2 footprint (furniture.ts FURNITURE_DEFS["clone-vat"]), and half as deep as a quad vat's
+ *  floor is. */
 export const VAT_FOOTPRINT_HALF = 1;
+
+/** The floor that the vat of this tank stands on. */
+function ownFloor({ x, z, left = VAT_FOOTPRINT_HALF, right = VAT_FOOTPRINT_HALF }: VatSpot, facing: number): VatFloorBox {
+  const [ahead, aside] = [{ x: Math.sin(facing), z: Math.cos(facing) }, { x: Math.cos(facing), z: -Math.sin(facing) }];
+  const xs = [left * aside.x, -right * aside.x, VAT_FOOTPRINT_HALF * ahead.x, -VAT_FOOTPRINT_HALF * ahead.x];
+  const zs = [left * aside.z, -right * aside.z, VAT_FOOTPRINT_HALF * ahead.z, -VAT_FOOTPRINT_HALF * ahead.z];
+  return { x0: x + Math.min(...xs), z0: z + Math.min(...zs), x1: x + Math.max(...xs), z1: z + Math.max(...zs) };
+}
 
 /** Is (x, z) off-limits for a player of collision radius `radius`: outside
  *  the walkable box, or inside an obstacle inflated by the radius? */
@@ -310,7 +321,7 @@ function spotBlocked(
  * (vatFallbackRelease).
  */
 export function vatFreeExitAlong(
-  centre: { x: number; z: number },
+  centre: VatSpot,
   facing: number,
   obstacles: readonly VatFloorBox[],
   bounds: { boundX: number; boundZ: number },
@@ -319,16 +330,11 @@ export function vatFreeExitAlong(
 ): number | null {
   const dirX = Math.sin(facing);
   const dirZ = Math.cos(facing);
-  // Skip exactly ONE box: this vat's own footprint (centre ± half). Anything
+  // Skip exactly ONE box: this vat's own footprint. Anything
   // else that merely overlaps the vat — furniture records are peer-written,
   // untrusted data — still blocks the path.
-  const ownIndex = obstacles.findIndex(
-    (b) =>
-      Math.abs(b.x0 - (centre.x - VAT_FOOTPRINT_HALF)) < 1e-6 &&
-      Math.abs(b.x1 - (centre.x + VAT_FOOTPRINT_HALF)) < 1e-6 &&
-      Math.abs(b.z0 - (centre.z - VAT_FOOTPRINT_HALF)) < 1e-6 &&
-      Math.abs(b.z1 - (centre.z + VAT_FOOTPRINT_HALF)) < 1e-6,
-  );
+  const own = ownFloor(centre, facing);
+  const ownIndex = obstacles.findIndex((b) => (['x0', 'x1', 'z0', 'z1'] as const).every((edge) => Math.abs(b[edge] - own[edge]) < 1e-6));
   const others = obstacles.filter((_, i) => i !== ownIndex);
   let free: number | null = null;
   for (
@@ -355,7 +361,7 @@ export function vatFreeExitAlong(
  * the closed door. null when the path gives no such spot.
  */
 export function vatShutDoorReleaseAlong(
-  centre: { x: number; z: number },
+  centre: VatSpot,
   facing: number,
   obstacles: readonly VatFloorBox[],
   bounds: { boundX: number; boundZ: number },
